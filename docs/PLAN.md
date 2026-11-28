@@ -28,20 +28,67 @@ Status: **planning** (nothing implemented yet). Last updated: 2026-11-27.
 
 ## 2. Tech stack
 
+Versions verified on **2026-11-27** against go.dev, proxy.golang.org, Docker Hub, npm and nodejs.org.
+Use these as minimums when scaffolding; run `go get -u` / `npm outdated` before each phase.
+
+### Runtime and infrastructure
+
+| Component | Version | Notes |
+|---|---|---|
+| Go | **1.27.4** | `go 1.27` in `go.mod` |
+| PostgreSQL | **19.0** | Just released |
+| pgvector | **0.8.7** | Docker image `pgvector/pgvector:0.8.7-pg19-trixie` (Postgres 19 + pgvector) |
+| Node.js | **26.13.1 LTS** ("Lithium") | For the frontend |
+
+### Backend (Go modules)
+
+| Purpose | Module | Version | Notes |
+|---|---|---|---|
+| HTTP framework | `github.com/gin-gonic/gin` | v1.12.0 | SSE via `c.Stream` / `c.SSEvent` |
+| CORS | `github.com/gin-contrib/cors` | v1.7.11 | Explicit origin allowlist from config |
+| DB driver | `github.com/jackc/pgx/v5` | v5.13.0 | Connection pool `pgxpool` |
+| Vector types | `github.com/pgvector/pgvector-go` | v0.4.1 | |
+| Query layer | `github.com/sqlc-dev/sqlc` (CLI) | v1.31.1 | SQL in `.sql` files → typed Go code. No ORM. |
+| Migrations | `github.com/pressly/goose/v3` | v3.30.2 | Same SQL files are sqlc's schema source |
+| HTML parsing | `github.com/PuerkitoBio/goquery` | v1.14.0 | |
+| Encoding | `golang.org/x/text` (`encoding/charmap`) | v0.44.0 | Planalto pages are Windows-1252 |
+| LLM client | `github.com/openai/openai-go/v3` | v3.108.0 | Note the **`/v3`** import path. Pointed at OpenCode Go. |
+| YAML (laws, eval) | `go.yaml.in/yaml/v4` | v4.0.0 | Maintained successor of `gopkg.in/yaml.v3` |
+| UUIDs | `github.com/google/uuid` | v1.6.0 | |
+| `.env` loading | `github.com/joho/godotenv` | v1.5.1 | Stable, no recent releases needed |
+
+sqlc and goose are installed as tools: `go get -tool github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1`
+(and the same for goose), then run them with `go tool sqlc` / `go tool goose`.
+
+### Frontend (npm)
+
+| Package | Version |
+|---|---|
+| `@tanstack/react-start` | 1.169.7 |
+| `@tanstack/react-router` | 1.170.46 |
+| `react` / `react-dom` | 19.3.1 |
+| `vite` | 8.4.0 |
+| `@vitejs/plugin-react` | 6.3.0 |
+| `typescript` | 7.0.2 |
+| `tailwindcss` / `@tailwindcss/vite` | 4.3.5 |
+| `react-markdown` | 10.1.0 |
+
+Scaffold with the official TanStack Start template, then bump to the versions above.
+
+### Compatibility to verify in Phase 1
+
+These versions are new, so a few combinations need a quick check:
+- **sqlc v1.31.1** came out (April 2026) before Postgres 19. Its parser should handle our standard SQL.
+  Check that `sqlc generate` accepts the migration and queries.
+- **TypeScript 7** is the new Go-based compiler. Check that the TanStack Start template builds and
+  type-checks with it. If it doesn't, fall back to the latest 6.x until the template catches up.
+- **pgvector 0.8.7 on Postgres 19**: the official image exists. Confirm `CREATE EXTENSION vector` and
+  the HNSW index work.
+
+### Models and provider
+
 | Layer | Choice | Notes |
 |---|---|---|
-| Language (backend) | Go (latest stable, ≥ 1.24) | |
-| HTTP framework | Gin | SSE via `c.Stream` / `c.SSEvent` |
-| Database | PostgreSQL 17 + pgvector | Docker image `pgvector/pgvector:pg17` |
-| DB driver | pgx v5 (`github.com/jackc/pgx/v5`) | Connection pool `pgxpool` |
-| Vector types | `github.com/pgvector/pgvector-go` | |
-| Query layer | sqlc | SQL in `.sql` files → typed Go code. No ORM. |
-| Migrations | goose | Same SQL files are sqlc's schema source |
-| HTML parsing | `github.com/PuerkitoBio/goquery` | |
-| Encoding | `golang.org/x/text/encoding/charmap` | Planalto pages are Windows-1252 |
-| LLM client | `github.com/openai/openai-go` | Pointed at OpenCode Go (OpenAI-compatible) |
-| Frontend | TanStack Start (React, TypeScript) | Browser calls the Go API directly (CORS) |
-| CORS | `github.com/gin-contrib/cors` | Explicit origin allowlist from config |
 | LLM provider | OpenCode Go subscription | Base `https://opencode.ai/inference/go` |
 | Embedding model | `qwen3-embedding-8b` @ **1024 dims** | Default is 4096 — too large for an HNSW index |
 | Chat model | `hy4-flash-free` | Free model; returns a `reasoning` field to ignore |
@@ -513,7 +560,8 @@ rag/
 Each phase ends with something runnable. Don't start the next until the current one's criteria pass.
 
 ### Phase 1 — Setup
-- [ ] `docker-compose.yml` with `pgvector/pgvector:pg17`, volume, healthcheck, port 5432.
+- [ ] `docker-compose.yml` with `pgvector/pgvector:0.8.7-pg19-trixie`, volume, healthcheck, port 5432.
+- [ ] Run the compatibility checks from §2 (sqlc + Postgres 19, pgvector extension).
 - [ ] `backend/go.mod`, `Makefile`, config loader that fails fast on missing vars.
 - [ ] goose migration `00001_init.sql`; `sqlc.yaml`; `make sqlc` generates code.
 - **Done when:** `make db-up migrate` creates the tables; `go build ./...` passes.

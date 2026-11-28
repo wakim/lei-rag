@@ -15,9 +15,12 @@ and do not introduce RAG/LLM frameworks (LangChain, LangChainGo, Genkit, Eino, โ
 
 ## Stack
 
-- Backend: Go + Gin, pgx v5, pgvector-go, **sqlc** (no ORM), goose migrations, goquery.
-- Database: PostgreSQL 17 + pgvector (Docker, `pgvector/pgvector:pg17`).
-- LLM provider: OpenCode Go subscription, OpenAI-compatible API via `openai-go`
+Pinned versions are in [docs/PLAN.md ยง2](docs/PLAN.md). Use the latest stable releases; check before
+adding a dependency and don't downgrade without a reason written in the plan.
+
+- Backend: Go 1.27 + Gin, pgx v5, pgvector-go, **sqlc** (no ORM), goose v3 migrations, goquery.
+- Database: PostgreSQL 19 + pgvector 0.8.7 (Docker, `pgvector/pgvector:0.8.7-pg19-trixie`).
+- LLM provider: OpenCode Go subscription, OpenAI-compatible API via `github.com/openai/openai-go/v3`
   (base `https://opencode.ai/inference/go/openai/v1/`).
   - Embeddings: `qwen3-embedding-8b` with `dimensions: 1024`.
   - Chat: `hy4-flash-free` (streaming).
