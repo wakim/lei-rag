@@ -96,9 +96,12 @@ These versions are new, so a few combinations need a quick check:
 - **pgvector 0.8.7 on Postgres 19**: the official image exists. Confirm `CREATE EXTENSION vector` and
   the HNSW index work.
 
-Verified on **2026-11-28**: sqlc v1.31.1 generated the Postgres 19 schema and queries; the server
-reported `19.0`, pgvector reported `0.8.7`, and `EXPLAIN` used the HNSW index for cosine ordering. The
-TypeScript 7 compatibility check remains pending until the frontend scaffold.
+Verified on **2026-11-28**: sqlc v1.31.1 generated the reconciled Postgres 19 schema (goose migrations
+through `00002`) and all 12 planned queries without errors. PostgreSQL reported `19.0` and pgvector
+reported `0.8.7`. `EXPLAIN ANALYZE` used `Index Scan using chunks_embedding_hnsw` for cosine ordering
+when sequential scans were disabled inside a rolled-back transaction; the default planner chose a
+sequential scan for the current 3,266-row table. The TypeScript 7 compatibility check remains pending
+until the frontend scaffold.
 
 ### Models and provider
 
@@ -270,8 +273,9 @@ DROP TABLE laws;
 prefixed with its length as an unsigned 8-byte big-endian integer, so different field splits cannot
 produce the same byte sequence.
 
-> **Reconciliation note:** the applied `00001_init.sql` predates `laws.aliases`. Add that column with a
-> new migration when article lookup is reconciled; never edit the applied migration.
+> **Reconciliation note:** the applied `00001_init.sql` predates `laws.aliases` and `chunks.source_url`.
+> `00002_reconcile_schema.sql` adds both columns, backfills `source_url` from `laws.url` (the parser's
+> current source URL), then enforces `NOT NULL`; never edit the applied migration.
 
 ### sqlc queries (`backend/internal/store/queries/*.sql`)
 - `UpsertLaw` — insert or update by slug, returns id.
@@ -300,8 +304,8 @@ to_tsquery('portuguese', replace(plainto_tsquery('portuguese', $1)::text, ' & ',
 ```
 If the question has only stopwords the query is empty and the search returns no rows; that is fine.
 The `portuguese` config does not remove accents (`previo` ≠ `prévio`); `unaccent` is a later option.
-The legacy `SearchChunksFTS` implementation uses `websearch_to_tsquery` and must be replaced with this
-OR query when full-text retrieval is reconciled.
+Task 1.4 reconciled `SearchChunksFTS` to use this OR query. Runtime hybrid retrieval and reciprocal
+rank fusion remain pending in task 4.5 (phase 4).
 
 **sqlc config** (`backend/sqlc.yaml`):
 ```yaml
@@ -317,7 +321,10 @@ sql:
         sql_package: pgx/v5
         overrides:
           - db_type: vector
-            go_type: github.com/pgvector/pgvector-go.Vector
+            go_type:
+              import: github.com/pgvector/pgvector-go
+              package: pgvector
+              type: Vector
 ```
 
 **pgx + pgvector:** register the vector type on **every** pool connection, or queries with vectors fail
@@ -842,7 +849,7 @@ Commands below are written for `backend/` as the working directory unless stated
   `TOP_K > 0`, `0 ≤ MIN_SCORE ≤ 1`, no `*` in CORS origins.
   *Verify:* table-driven tests using `t.Setenv` (defaults, overrides, invalid number, `*` rejected,
   missing key reported by `RequireLLM`). `go test ./internal/config/` passes.
-- [ ] **1.4 Migration + sqlc.** Reconcile the schema with §5; `sqlc.yaml` as §5;
+- [x] **1.4 Migration + sqlc.** Reconcile the schema with §5; `sqlc.yaml` as §5;
   `internal/store/queries/laws.sql` and `chunks.sql` with the queries in §5 (all of them now, even ones
   used later, so the schema is checked once). The applied `00001_init.sql` lacks `laws.aliases`: add it
   with a new migration and never edit the applied migration. Commit the generated code.

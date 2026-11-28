@@ -15,6 +15,12 @@ RETURNING id;
 -- name: GetLawIDBySlug :one
 SELECT id FROM laws WHERE slug = $1;
 
+-- Laws and aliases loaded at API startup for article lookup.
+-- name: ListLaws :many
+SELECT id, slug, short_name, aliases
+FROM laws
+ORDER BY id;
+
 -- Count indexed chunks for each law, including laws with no chunks yet.
 -- name: CountChunksByLaw :many
 SELECT

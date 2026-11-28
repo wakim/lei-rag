@@ -73,6 +73,57 @@ func (q *Queries) GetChunkHashes(ctx context.Context, lawID int32) ([]GetChunkHa
 	return items, nil
 }
 
+const getChunksByArticle = `-- name: GetChunksByArticle :many
+SELECT id, article, ordinal, part, path, content, notes
+FROM chunks
+WHERE law_id = $1 AND article = $2
+ORDER BY part
+`
+
+type GetChunksByArticleParams struct {
+	LawID   int32
+	Article string
+}
+
+type GetChunksByArticleRow struct {
+	ID      int64
+	Article string
+	Ordinal int32
+	Part    int32
+	Path    string
+	Content string
+	Notes   pgtype.Text
+}
+
+// All parts of one article in reading order.
+func (q *Queries) GetChunksByArticle(ctx context.Context, arg GetChunksByArticleParams) ([]GetChunksByArticleRow, error) {
+	rows, err := q.db.Query(ctx, getChunksByArticle, arg.LawID, arg.Article)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GetChunksByArticleRow
+	for rows.Next() {
+		var i GetChunksByArticleRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Article,
+			&i.Ordinal,
+			&i.Part,
+			&i.Path,
+			&i.Content,
+			&i.Notes,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getNeighbors = `-- name: GetNeighbors :many
 SELECT c.id, c.article, c.ordinal, c.part, c.path, c.content, c.notes
 FROM chunks c
@@ -207,11 +258,11 @@ SELECT
   l.slug AS law_slug,
   l.short_name AS law_short_name,
   l.url AS law_url,
-  ts_rank_cd(c.tsv, websearch_to_tsquery('portuguese', $1::text))::double precision AS score
+  ts_rank_cd(c.tsv, to_tsquery('portuguese', replace(plainto_tsquery('portuguese', $1::text)::text, ' & ', ' | ')))::double precision AS score
 FROM chunks c
 JOIN laws l ON l.id = c.law_id
-WHERE c.tsv @@ websearch_to_tsquery('portuguese', $1::text)
-ORDER BY ts_rank_cd(c.tsv, websearch_to_tsquery('portuguese', $1::text)) DESC, c.id
+WHERE c.tsv @@ to_tsquery('portuguese', replace(plainto_tsquery('portuguese', $1::text)::text, ' & ', ' | '))
+ORDER BY ts_rank_cd(c.tsv, to_tsquery('portuguese', replace(plainto_tsquery('portuguese', $1::text)::text, ' & ', ' | '))) DESC, c.id
 LIMIT $2
 `
 
@@ -236,8 +287,10 @@ type SearchChunksFTSRow struct {
 	Score        float64
 }
 
-// Full-text top-k search (phase 8). ts_rank_cd returns real; cast it to double
-// precision so FTS and vector scores share a Go type when merged with RRF.
+// Full-text top-k search (phase 8). Convert the AND query produced by
+// plainto_tsquery into an OR query so natural questions can match any word.
+// ts_rank_cd returns real; cast it to double precision so FTS and vector scores
+// share a Go type when merged with RRF.
 func (q *Queries) SearchChunksFTS(ctx context.Context, arg SearchChunksFTSParams) ([]SearchChunksFTSRow, error) {
 	rows, err := q.db.Query(ctx, searchChunksFTS, arg.Column1, arg.Limit)
 	if err != nil {
@@ -310,10 +363,10 @@ func (q *Queries) UpdateChunkMetadata(ctx context.Context, arg UpdateChunkMetada
 
 const upsertChunk = `-- name: UpsertChunk :one
 INSERT INTO chunks (
-  law_id, article, ordinal, part, path, content, notes,
+  law_id, article, ordinal, part, path, content, notes, source_url,
   embed_text, content_hash, embedding
 ) VALUES (
-  $1, $2, $3, $4, $5, $6, $7, $8, $9, $10::vector
+  $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::vector
 )
 ON CONFLICT (law_id, article, part) DO UPDATE SET
   ordinal      = EXCLUDED.ordinal,
@@ -321,6 +374,7 @@ ON CONFLICT (law_id, article, part) DO UPDATE SET
   path         = EXCLUDED.path,
   content      = EXCLUDED.content,
   notes        = EXCLUDED.notes,
+  source_url   = EXCLUDED.source_url,
   embed_text   = EXCLUDED.embed_text,
   content_hash = EXCLUDED.content_hash,
   embedding    = EXCLUDED.embedding
@@ -335,9 +389,10 @@ type UpsertChunkParams struct {
 	Path        string
 	Content     string
 	Notes       pgtype.Text
+	SourceUrl   string
 	EmbedText   string
 	ContentHash string
-	Column10    pgvector.Vector
+	Column11    pgvector.Vector
 }
 
 // Upsert one chunk on the canonical (law_id, article, part) key.
@@ -351,9 +406,10 @@ func (q *Queries) UpsertChunk(ctx context.Context, arg UpsertChunkParams) (int64
 		arg.Path,
 		arg.Content,
 		arg.Notes,
+		arg.SourceUrl,
 		arg.EmbedText,
 		arg.ContentHash,
-		arg.Column10,
+		arg.Column11,
 	)
 	var id int64
 	err := row.Scan(&id)

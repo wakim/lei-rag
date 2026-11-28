@@ -12,11 +12,11 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 1 setup reconciliation — PLAN tasks 1.1–1.3 complete
-- **Next task:** 1.4 Migration + sqlc (first unchecked); 5.6 is next within Phase 5
+- **Current phase:** Phase 1 setup reconciliation — PLAN tasks 1.1–1.4 complete
+- **Next task:** 1.5 Makefile (first unchecked); 5.6 is next within Phase 5
 - **In progress:** None
 - **Blocked:** None
-- **Branch:** `phase-1/config` (task 1.3)
+- **Branch:** `phase-1/migration-sqlc` (task 1.4)
 - **Container runtime:** Podman 6.1.4
 - **Database:** PostgreSQL 19 + pgvector 0.8.7, running in `rag-postgres-1`
 - **Compose file:** `compose.yaml`
@@ -36,7 +36,7 @@ Status values: **Done**, **In progress**, **Pending**, **Blocked**, **Removed**.
 | P1.1 | Done | Podman Compose configuration | `compose.yaml` uses `pgvector/pgvector:0.8.7-pg19-trixie`, port 5432, a named volume, and a healthcheck. `podman compose up -d --wait` reports a healthy container; psql confirms pgvector `0.8.7`. |
 | P1.2 | Done | Compatibility checks from PLAN §2 | Verified 2026-11-28: sqlc v1.31.1 generates against the Postgres 19 migration; server `19.0`, extension `vector 0.8.7`; HNSW index used by `Index Scan` in `EXPLAIN` (rolled-back vector check). Outcomes recorded in PLAN §2. |
 | P1.3 | Done | Config loader | `Config.Load()` reads every PLAN §11 backend variable with the planned defaults and types, uses the nearest `.env` without mutating the process environment, gives explicit environment values precedence (including empty values), applies the condense-model fallback, and validates dimensions, TOP_K, MIN_SCORE and CORS. `RequireDB()` / `RequireLLM()` name missing variables. Table-driven tests cover defaults, overrides, precedence, `.env` discovery/absence, invalid numbers, validation boundaries and required settings. Portable Go 1.27.4 `gofmt`, `go vet`, `go test`, focused config tests, `go build` and `git diff --check` all pass; no external services were called. |
-| P1.4 | Done | Initial goose migration and sqlc generation | `go tool sqlc generate` exits 0 and produces `internal/store/{db,models,chunks.sql,laws.sql}.go`; `vector` maps to `pgvector.Vector`. `go tool goose ... up` applied `00001_init.sql` to version 1; psql confirms tables, stored `tsv`, and the three planned indexes. |
+| P1.4 | Done | Migration + sqlc reconciliation | `00002_reconcile_schema.sql` adds `laws.aliases` and `chunks.source_url`, backfills all 3,266 existing chunk URLs from their law, and enforces `NOT NULL`; `00001_init.sql` is unchanged. All 12 PLAN §5 queries are present, FTS now uses the planned OR query, and generated sqlc code is committed. Goose reached version 2; psql confirms stored `tsv`, HNSW/GIN/law-ordinal indexes, zero null aliases and zero null/mismatched source URLs. sqlc generation, build, vet, tests, gofmt and diff checks pass. HNSW served cosine ordering in `EXPLAIN ANALYZE` with sequential scans disabled; the OR query returned 396 matches versus 0 for the old AND form. |
 
 **Phase exit:** `make db-up migrate` creates the tables; `go build ./...` passes. Verified with raw
 command equivalents on 2026-11-28 (see Recent progress).
@@ -154,6 +154,30 @@ link, and the store follow-up shows the rewritten search question.
 
 ## Recent progress
 
+- **2026-11-28 — PLAN task 1.4 complete (Migration + sqlc):** Reconciled the
+  applied schema with PLAN §5 without editing `00001_init.sql`. The new
+  `00002_reconcile_schema.sql` adds `laws.aliases` with the planned empty-array
+  default and adds `chunks.source_url`, backfilling all 3,266 existing rows from
+  their law's recorded URL before enforcing `NOT NULL`. `rag.Chunk` and ingest
+  now carry the parsed source URL into `UpsertChunk`; no embedding text, hash,
+  chunking rule or stored vector changed, and no re-embedding was run.
+  `laws.sql` and `chunks.sql` now contain all 12 planned queries, including
+  `ListLaws` and `GetChunksByArticle`; `SearchChunksFTS` uses the planned OR
+  conversion instead of `websearch_to_tsquery`. The sqlc vector override remains
+  the equivalent structured form after the shorthand in PLAN §5 produced an
+  invalid generated import.
+  - **Verification:** portable Go 1.27.4 from `backend/`: goose reached version 2;
+    `psql \d chunks` showed `tsv`, `source_url NOT NULL`, and the HNSW, GIN and
+    law-ordinal indexes; all 8 laws had non-null aliases; all 3,266 chunks had
+    non-null source URLs matching `laws.url`. `sqlc generate`, `go build ./...`,
+    `go vet ./...`, `go test ./...` and `git diff --check` exited 0; `gofmt -l .`
+    printed nothing. `EXPLAIN ANALYZE` used `chunks_embedding_hnsw` for cosine
+    ordering with `enable_seqscan=off` in a rolled-back transaction (the default
+    planner chose a sequential scan at the current corpus size). A read-only FTS
+    smoke returned 396 OR matches and 0 old-AND matches. Independent review passed
+    with no remaining findings after documentation corrections.
+  - **Next task:** 1.5 Makefile. No compose, Makefile, `.env`, dependency,
+    runtime retrieval integration, evaluation or infrastructure decision was changed.
 - **2026-11-28 — PLAN task 1.3 complete (Config loader):** Completed
   `backend/internal/config/config.go` for all PLAN §11 backend variables, including
   `EMBED_QUERY_INSTRUCTION`, `RETRIEVE_CANDIDATES`, `RRF_K`, `LOG_LEVEL` and `LAWS_FILE`.

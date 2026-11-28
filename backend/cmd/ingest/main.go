@@ -330,9 +330,10 @@ func persistLaw(ctx context.Context, d *deps, law planalto.Law, planned []planne
 			Path:        chunk.Path,
 			Content:     chunk.Content,
 			Notes:       nullable(chunk.Notes),
+			SourceUrl:   chunk.SourceURL,
 			EmbedText:   chunk.EmbedText,
 			ContentHash: chunk.ContentHash,
-			Column10:    pgvector.NewVector(vectors[pos]),
+			Column11:    pgvector.NewVector(vectors[pos]),
 		})
 		if err != nil {
 			return fmt.Errorf("salvar chunk %s: %w", chunk.Article, err)

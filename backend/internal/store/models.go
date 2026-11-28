@@ -22,6 +22,7 @@ type Chunk struct {
 	ContentHash string
 	Embedding   pgvector.Vector
 	Tsv         interface{}
+	SourceUrl   string
 }
 
 type Law struct {
@@ -31,4 +32,5 @@ type Law struct {
 	ShortName string
 	Url       string
 	FetchedAt pgtype.Timestamptz
+	Aliases   []string
 }

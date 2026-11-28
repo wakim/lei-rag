@@ -40,6 +40,7 @@ type Chunk struct {
 	Path        string
 	Content     string
 	Notes       string
+	SourceURL   string
 	EmbedText   string
 	ContentHash string
 }
@@ -66,6 +67,7 @@ func ChunkArticles(articles []planalto.Article, law planalto.Law, model string, 
 				Path:        article.Path,
 				Content:     content,
 				Notes:       article.Notes,
+				SourceURL:   article.SourceURL,
 				EmbedText:   embedText,
 				ContentHash: ContentHash(embedText, model, dims),
 			})

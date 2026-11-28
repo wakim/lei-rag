@@ -67,6 +67,45 @@ func (q *Queries) GetLawIDBySlug(ctx context.Context, slug string) (int32, error
 	return id, err
 }
 
+const listLaws = `-- name: ListLaws :many
+SELECT id, slug, short_name, aliases
+FROM laws
+ORDER BY id
+`
+
+type ListLawsRow struct {
+	ID        int32
+	Slug      string
+	ShortName string
+	Aliases   []string
+}
+
+// Laws and aliases loaded at API startup for article lookup.
+func (q *Queries) ListLaws(ctx context.Context) ([]ListLawsRow, error) {
+	rows, err := q.db.Query(ctx, listLaws)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListLawsRow
+	for rows.Next() {
+		var i ListLawsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Slug,
+			&i.ShortName,
+			&i.Aliases,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const upsertLaw = `-- name: UpsertLaw :one
 INSERT INTO laws (slug, title, short_name, url, fetched_at)
 VALUES ($1, $2, $3, $4, now())
