@@ -77,6 +77,7 @@ func run(ctx context.Context) error {
 		DB:                 pool,
 		Laws:               queries,
 		Ask:                httpapi.NewHandler(retriever, streamer),
+		Search:             retriever,
 		CORSAllowedOrigins: cfg.CORSAllowedOrigins,
 	})
 

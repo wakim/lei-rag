@@ -938,7 +938,7 @@ Commands below are written for `backend/` as the working directory unless stated
   Routes `GET /health` and `GET /api/laws`.
   *Verify:* `httptest` tests: allowed preflight → 204 + `Access-Control-Allow-Origin`; disallowed →
   no header; `/health` → 200 with a fake DB pinger. Manual: the two `curl` checks in §8.
-- [ ] **5.2 `POST /api/search`.** Body `{"question": "...", "laws": []}`; returns
+- [x] **5.2 `POST /api/search`.** Body `{"question": "...", "laws": []}`; returns
   `{"results": [...same fields as the sources event...]}`. No LLM except the embedding.
 - [ ] **5.3 Prompt builder.** `internal/rag/prompt.go`:
   `BuildMessages(question string, history []Turn, results []Result) []Message` (system, history, user

@@ -29,11 +29,12 @@ type Dependencies struct {
 	DB                 Pinger
 	Laws               LawCounter
 	Ask                AskHandler
+	Search             Searcher
 	CORSAllowedOrigins []string
 }
 
-// NewRouter builds the public HTTP router, including CORS and the legacy ask
-// handler. Request-specific behavior remains in the existing handlers.
+// NewRouter builds the public HTTP router, including CORS, the legacy ask
+// handler and the retrieval-only search endpoint.
 func NewRouter(deps Dependencies) *gin.Engine {
 	router := gin.New()
 	router.Use(gin.Recovery())
@@ -42,6 +43,7 @@ func NewRouter(deps Dependencies) *gin.Engine {
 	router.GET("/health", healthHandler(deps.DB))
 	router.GET("/api/laws", lawsHandler(deps.Laws))
 	router.POST("/api/ask", deps.Ask.Ask)
+	router.POST("/api/search", searchHandler(deps.Search))
 
 	return router
 }
