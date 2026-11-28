@@ -1,0 +1,28 @@
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Cached source data
+backend/data/raw/
+
+# Go
+backend/bin/
+*.test
+*.out
+
+# Frontend
+frontend/node_modules/
+frontend/.output/
+frontend/.vinxi/
+frontend/.tanstack/
+frontend/dist/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local agent settings
+.claude/settings.local.json
