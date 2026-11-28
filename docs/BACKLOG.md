@@ -12,11 +12,11 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 1 setup reconciliation — PLAN tasks 1.1–1.5 complete
-- **Next task:** 2.1 `laws.yaml` + loader (first unchecked); 5.6 is next within Phase 5
+- **Current phase:** Phase 2 fetch + parse reconciliation — PLAN task 2.1 complete
+- **Next task:** 2.2 Canonical article ids (first unchecked); 5.6 is next within Phase 5
 - **In progress:** None
 - **Blocked:** None
-- **Branch:** `phase-1/makefile` (task 1.5)
+- **Branch:** `phase-2/laws-loader` (task 2.1)
 - **Container runtime:** Podman 6.1.4
 - **Database:** PostgreSQL 19 + pgvector 0.8.7, running in `rag-postgres-1`
 - **Compose file:** `compose.yaml`
@@ -155,6 +155,21 @@ link, and the store follow-up shows the rewritten search question.
 
 ## Recent progress
 
+- **2026-11-28 — PLAN task 2.1 complete (`laws.yaml` + loader):** Consolidated the historical
+  `catalog.go` implementation into `internal/planalto/laws.go`. `Law` now includes YAML-tagged aliases,
+  and `LoadLaws` rejects duplicate slugs, missing or whitespace-only required fields, missing/empty alias
+  lists and blank alias entries. `data/laws.yaml` contains exactly the eight PLAN §4 laws with their
+  planned titles and URLs plus lowercase aliases. The ingest call site now uses `LoadLaws`; no other
+  ingestion behavior changed. Added a small YAML fixture and unit tests for valid loading with aliases,
+  duplicate slugs, every required field, invalid YAML and missing files, plus a repository-catalog
+  contract test.
+  - **Verification:** Go 1.27.4 and GNU Make 4.4.1 from Git Bash, with both tools supplied only through
+    the session PATH: `go test ./internal/planalto/`, the repository-catalog test,
+    `make check` and `git diff --check` all passed. No Planalto, PostgreSQL, LLM, ingest or eval call
+    was made.
+  - **Independent review:** PASS — no findings.
+  - **Next task:** 2.2 Canonical article ids. No tasks 2.2–2.9, infrastructure, dependencies,
+    migrations, Compose or `.env` files were changed.
 - **2026-11-28 — PLAN task 1.5 complete (Makefile):** Reconciled the existing backend Makefile
   with `AGENTS.md` → Commands. `db-up` now runs the exact Compose command without restricting the
   service, and `api` runs without forwarding `ARGS`; ingest and eval retain `ARGS` support. The

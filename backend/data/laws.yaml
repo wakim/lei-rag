@@ -1,34 +1,43 @@
 # Consolidated federal laws indexed by Lei RAG.
 # Titles and URLs follow docs/PLAN.md §4; short_name is used in citations.
+# Aliases are lowercase names used to recognize laws in questions.
 - slug: "cf"
   title: "Constituição Federal de 1988"
   short_name: "CF"
   url: "https://www.planalto.gov.br/ccivil_03/constituicao/constituicao.htm"
+  aliases: ["constituição", "constituição federal", "constituição de 1988"]
 - slug: "cdc"
   title: "Código de Defesa do Consumidor (Lei 8.078/1990)"
   short_name: "CDC"
   url: "https://www.planalto.gov.br/ccivil_03/leis/l8078compilado.htm"
+  aliases: ["código de defesa do consumidor", "código do consumidor"]
 - slug: "clt"
   title: "CLT (Decreto-Lei 5.452/1943)"
   short_name: "CLT"
   url: "https://www.planalto.gov.br/ccivil_03/decreto-lei/del5452compilado.htm"
+  aliases: ["clt", "consolidação das leis do trabalho", "decreto-lei 5.452", "lei 5.452"]
 - slug: "cc"
   title: "Código Civil (Lei 10.406/2002)"
   short_name: "CC"
   url: "https://www.planalto.gov.br/ccivil_03/leis/2002/l10406compilada.htm"
+  aliases: ["código civil", "lei 10.406"]
 - slug: "cp"
   title: "Código Penal (Decreto-Lei 2.848/1940)"
   short_name: "CP"
   url: "https://www.planalto.gov.br/ccivil_03/decreto-lei/del2848compilado.htm"
+  aliases: ["código penal", "decreto-lei 2.848", "lei 2.848"]
 - slug: "lgpd"
   title: "LGPD (Lei 13.709/2018)"
   short_name: "LGPD"
   url: "https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm"
+  aliases: ["lgpd", "lei geral de proteção de dados", "lei 13.709"]
 - slug: "eca"
   title: "ECA (Lei 8.069/1990)"
   short_name: "ECA"
   url: "https://www.planalto.gov.br/ccivil_03/leis/l8069compilado.htm"
+  aliases: ["eca", "estatuto da criança e do adolescente", "lei 8.069"]
 - slug: "inquilinato"
   title: "Lei do Inquilinato (Lei 8.245/1991)"
   short_name: "Lei do Inquilinato"
   url: "https://www.planalto.gov.br/ccivil_03/leis/l8245compilado.htm"
+  aliases: ["lei do inquilinato", "lei 8.245"]

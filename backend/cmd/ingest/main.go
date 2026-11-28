@@ -85,7 +85,7 @@ func main() {
 }
 
 func run(ctx context.Context, slug string, dryRun, refetch bool) error {
-	laws, err := planalto.LoadCatalog(catalogPath)
+	laws, err := planalto.LoadLaws(catalogPath)
 	if err != nil {
 		return err
 	}

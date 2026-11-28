@@ -9,19 +9,20 @@ import (
 	"go.yaml.in/yaml/v4"
 )
 
-// Law is one entry of laws.yaml: its identity, the name used in citations and
-// the official URL of its consolidated text.
+// Law is one entry of laws.yaml: its identity, citation name, official URL and
+// the lowercase names used to recognize it in questions.
 type Law struct {
-	Slug      string `yaml:"slug"`
-	Title     string `yaml:"title"`
-	ShortName string `yaml:"short_name"`
-	URL       string `yaml:"url"`
+	Slug      string   `yaml:"slug"`
+	Title     string   `yaml:"title"`
+	ShortName string   `yaml:"short_name"`
+	URL       string   `yaml:"url"`
+	Aliases   []string `yaml:"aliases"`
 }
 
-// LoadCatalog reads the law catalog at path and validates every entry. Every
+// LoadLaws reads the law catalog at path and validates every entry. Every
 // required field must be non-empty (whitespace-only counts as empty) and slugs
 // must be unique. Values are returned as written in the file.
-func LoadCatalog(path string) ([]Law, error) {
+func LoadLaws(path string) ([]Law, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read law catalog %s: %w", path, err)
@@ -40,7 +41,15 @@ func LoadCatalog(path string) ([]Law, error) {
 			{"url", law.URL},
 		} {
 			if strings.TrimSpace(field.value) == "" {
-				return nil, fmt.Errorf("law %d (%q): %s is empty", i, law.Slug, field.name)
+				return nil, fmt.Errorf("law %d (%q): %s is empty", i+1, law.Slug, field.name)
+			}
+		}
+		if len(law.Aliases) == 0 {
+			return nil, fmt.Errorf("law %d (%q): aliases is empty", i+1, law.Slug)
+		}
+		for j, alias := range law.Aliases {
+			if strings.TrimSpace(alias) == "" {
+				return nil, fmt.Errorf("law %d (%q): aliases[%d] is empty", i+1, law.Slug, j)
 			}
 		}
 		if _, ok := seen[law.Slug]; ok {

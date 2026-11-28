@@ -865,7 +865,7 @@ Commands below are written for `backend/` as the working directory unless stated
 
 ### Phase 2 — Fetch + parse (no embeddings)
 
-- [ ] **2.1 `laws.yaml` + loader.** `data/laws.yaml` with all 8 laws from §4: `slug`, `title`,
+- [x] **2.1 `laws.yaml` + loader.** `data/laws.yaml` with all 8 laws from §4: `slug`, `title`,
   `short_name`, `url`, `aliases` (lowercase). Loader `internal/planalto/laws.go`:
   `LoadLaws(path) ([]Law, error)`; error on duplicate slug or empty field.
   *Verify:* unit test loading a small YAML from `testdata/`.
