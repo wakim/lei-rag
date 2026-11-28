@@ -869,7 +869,7 @@ Commands below are written for `backend/` as the working directory unless stated
   `short_name`, `url`, `aliases` (lowercase). Loader `internal/planalto/laws.go`:
   `LoadLaws(path) ([]Law, error)`; error on duplicate slug or empty field.
   *Verify:* unit test loading a small YAML from `testdata/`.
-- [ ] **2.2 Canonical article ids.** `internal/lawref/lawref.go`: `NormalizeArticle`, `ArticleNumber`
+- [x] **2.2 Canonical article ids.** `internal/lawref/lawref.go`: `NormalizeArticle`, `ArticleNumber`
   (§4).
   *Verify:* table test with every example in §4 passes.
 - [ ] **2.3 Fetcher with cache.** `internal/planalto/fetch.go`: `Fetcher{Client *http.Client, CacheDir,
