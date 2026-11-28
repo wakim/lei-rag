@@ -12,11 +12,11 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 2 fetch + parse reconciliation — PLAN tasks 2.1–2.3 complete
-- **Next task:** 2.4 Decode + clean (first unchecked); 5.6 is next within Phase 5
+- **Current phase:** Phase 2 fetch + parse reconciliation — PLAN tasks 2.1–2.4 complete
+- **Next task:** 2.5 Real fixtures (first unchecked); 5.6 is next within Phase 5
 - **In progress:** None
 - **Blocked:** None
-- **Branch:** `phase-2/fetcher` (task 2.3)
+- **Branch:** `phase-2/decode-clean` (task 2.4)
 - **Container runtime:** Podman 6.1.4
 - **Database:** PostgreSQL 19 + pgvector 0.8.7, running in `rag-postgres-1`
 - **Compose file:** `compose.yaml`
@@ -51,7 +51,7 @@ Makefile targets on 2026-11-28 (see Recent progress).
 | P2.1 | Done | Laws catalog and cached fetcher | Eight-law catalog with YAML v4.0.0 loader validation; Chrome 159 browser User-Agent; disk cache with `--refetch`; 60 s timeout, ≥ 2 s delay, 3-attempt retry with backoff. Final `gofmt -l .`, `go vet ./...`, `go build ./...` all exit 0. |
 | P2.2 | Done | Windows-1252 decoding and HTML cleaning | New `internal/planalto/decode.go` (charmap.Windows1252 → UTF-8) and `clean.go` (goquery: strips revoked `strike`/`s`/`del`/`line-through`, header table, scripts, images; normalized `<p>` blocks joined by newlines). goquery v1.14.0 and x/text v0.44.0 added. Manual check on cached CDC HTML: 547 cleaned blocks, accents and Art. 6 / Art. 49 intact, header and revoked text absent; synthetic edge checks passed. Independent review passed with no findings. Portable Go 1.27.4 checks from `backend/`: `gofmt -l .` empty, `go vet ./...`, `go build ./...`, `git diff --check` all exit 0. No automated tests or `go test` run. |
 | P2.3 | Done | Structure parser | Hierarchy parser for PARTE / LIVRO / TÍTULO / CAPÍTULO / SEÇÃO / SUBSEÇÃO paths; canonical and suffixed articles; caput, `§`, `§ único`, incisos and alíneas in one article; annotations in separate `notes`; fully revoked articles discarded; official `SourceURL`. Minimal CLI `--law --dry-run`. CDC parsed from cache with no network. Verified 2026-11-28: CDC dry run exit 0 with 130 articles, all with paths and source links, no empty previews; all eight laws parse. See Recent progress for details. |
-| P2.4 | Removed | Fixture-based parser tests | No longer planned under the no-tests policy; manual dry-run spot checks cover revoked text, `Art. 7º-A`, `§ único`, incisos, and accents. |
+| P2.4 | Done | Decode + clean | Reconciled `clean.go` with `Decode([]byte) (string, error)` and `Blocks(html string) ([]string, error)`; kept `CleanText` as a thin compatibility wrapper and preserved parser/dry-run behavior. A 728-byte Windows-1252 fixture verifies `ção` (`E7 E3 6F`), accents, all revoked-text forms, header/script/image removal, NBSP/whitespace normalization, empty-block removal and document order. Focused tests, `make check`, `git diff --check` and the cache-only CDC dry run (130 articles/chunks, zero embeddings/tokens, unreachable proxies, unchanged cache hash) passed. This supersedes the historical no-tests `Removed` entry. |
 
 **Phase exit:** CDC dry run prints about 119 articles with correct paths and clean text; Art. 49 and
 Art. 6 are spot-checked; all eight laws parse without errors. **Verified on 2026-11-28:** the dry run
@@ -155,6 +155,43 @@ link, and the store follow-up shows the rewritten search question.
 
 ## Recent progress
 
+- **2026-11-28 — PLAN task 2.4 complete (Decode + clean):** Consolidated
+  `Decode` and the new `Blocks` contract in `internal/planalto/clean.go`, keeping
+  `CleanText` as a thin newline-joined wrapper. `cmd/ingest` now consumes `Blocks`
+  and joins them only at the unchanged parser boundary. Added a 728-byte
+  Windows-1252 fixture with the literal `E7 E3 6F` bytes for `ção`, plus deterministic
+  tests for accents, `<strike>`, `<s>`, `<del>`, inline `line-through`, header table,
+  scripts, images, NBSP/whitespace normalization, empty blocks and document order.
+  - **Verification:** Go 1.27.4 and GNU Make 4.4.1 from Git Bash, supplied only
+    through the session PATH: `go test ./internal/planalto/`, `make check` and
+    `git diff --check` passed. Tests make no network or provider calls. A manual
+    `go run ./cmd/ingest --law cdc --dry-run` with unreachable HTTP/HTTPS/ALL
+    proxies and `GOPROXY=off` logged a cache hit, printed 130 article labels and
+    130 chunks with zero embeddings/tokens, and left the cache SHA-256 unchanged
+    (`850e5d6d5051cc43c25eb6f47a91cccf0f14ce0fbc2d65a6e96656241cf229e7`).
+  - **Independent review:** PASS — no findings. Static/read-only review; no tests,
+    ingest/eval, network, provider or database calls were run.
+  - **Next task:** 2.5 Real fixtures. Parser, lawref, chunking, retrieval,
+    evaluation, fetch, dependencies, Compose, `.env`, migrations and Makefile were
+    not changed; no full ingest, eval or embedding call was made.
+- **2026-11-28 — PLAN §13 checklist status audit:** Rechecked all 41 task
+  checkboxes against the current contracts, tests and recorded evidence. No
+  additional unchecked task satisfies every current Verify requirement, so no
+  PLAN checkbox changed: 15 are complete and 26 remain.
+  - **Partial implementations (11):** 2.4, 2.6–2.9, 3.1–3.2, 4.1–4.2, 5.6 and
+    8.1. These have code or manual evidence but still miss required APIs,
+    fixtures, unit/integration tests, output contracts or evaluation steps.
+  - **Not started (15):** 2.5, 4.4–4.7, 5.7–5.8, 6.1–6.4, 7.1–7.3 and 8.2.
+  - **Current dry-run evidence:** all eight laws parse from cache with proxies
+    blocked (CF 411, CDC 130, CLT 836, CC 956, CP 416, LGPD 79, ECA 328,
+    Inquilinato 91 articles), but this does not satisfy 2.9: the CC output ends at
+    `Art. 1337` instead of `Art. 2046`, and 11 standalone `(VETADO)` contents
+    remain across the dry runs. The PLAN §4 parsed-count column is also absent.
+  - **Verification:** three independent read-only phase audits, cache-only dry
+    runs for all eight laws, and a checkbox count check. No code, dependency,
+    database, provider or infrastructure change was made.
+  - **Independent review:** PASS — no additional task is safe to tick.
+  - **Next task:** 2.4 Decode + clean.
 - **2026-11-28 — PLAN task 2.3 complete (Fetcher with cache):** Reconciled
   `internal/planalto/fetch.go` with the four-field exported `Fetcher` contract and
   kept the existing 60 s request timeout, desktop Chrome User-Agent, sequential

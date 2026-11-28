@@ -878,7 +878,7 @@ Commands below are written for `backend/` as the working directory unless stated
   *Verify:* unit tests against `httptest.Server` (cache hit makes no request; retry after a 500;
   User-Agent header sent). Then once, by hand: `go run ./cmd/ingest --law cdc --dry-run` creates
   `data/raw/cdc.htm`; a second run logs a cache hit and makes no request.
-- [ ] **2.4 Decode + clean.** `internal/planalto/clean.go`: `Decode([]byte) (string, error)`
+- [x] **2.4 Decode + clean.** `internal/planalto/clean.go`: `Decode([]byte) (string, error)`
   (Windows-1252 → UTF-8) and `Blocks(html string) ([]string, error)` (§6 steps 2–3).
   *Verify:* fixture test: a hand-written Windows-1252 file containing `ção` (bytes `E7 E3 6F`), a
   `<strike>`, an `<s>`, a `<del>` and a `style="text-decoration: line-through"` span. Output has correct

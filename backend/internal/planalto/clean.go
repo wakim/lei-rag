@@ -5,16 +5,28 @@ import (
 	"strings"
 
 	"github.com/PuerkitoBio/goquery"
+	"golang.org/x/text/encoding/charmap"
 )
 
-// CleanText strips Planalto-specific markup from decoded HTML and returns the
-// legal text as one normalized block per <p> element, joined by single newlines.
-// Revoked text (strike/s/del/line-through), the header table, scripts and images
-// are removed. Empty blocks are discarded.
-func CleanText(html string) (string, error) {
+// Decode converts the raw bytes of a Planalto page from Windows-1252 to UTF-8.
+// Planalto serves these pages without a charset declaration, so the encoding
+// must be applied explicitly before the HTML is parsed.
+func Decode(data []byte) (string, error) {
+	decoded, err := charmap.Windows1252.NewDecoder().Bytes(data)
+	if err != nil {
+		return "", fmt.Errorf("decode Windows-1252: %w", err)
+	}
+	return string(decoded), nil
+}
+
+// Blocks strips Planalto-specific markup from decoded HTML and returns one
+// normalized block per <p> element, in document order. Revoked text
+// (strike/s/del/line-through), the header table, scripts and images are removed.
+// Empty blocks are discarded.
+func Blocks(html string) ([]string, error) {
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
 	if err != nil {
-		return "", fmt.Errorf("parse Planalto HTML: %w", err)
+		return nil, fmt.Errorf("parse Planalto HTML: %w", err)
 	}
 
 	removeRevoked(doc)
@@ -27,12 +39,22 @@ func CleanText(html string) (string, error) {
 		br.ReplaceWithHtml(" ")
 	})
 
-	var blocks []string
+	blocks := make([]string, 0)
 	doc.Find("p").Each(func(_ int, p *goquery.Selection) {
 		if block := normalizeSpace(p.Text()); block != "" {
 			blocks = append(blocks, block)
 		}
 	})
+	return blocks, nil
+}
+
+// CleanText preserves the legacy newline-joined representation used by Parse.
+// New callers should use Blocks to keep block boundaries explicit.
+func CleanText(html string) (string, error) {
+	blocks, err := Blocks(html)
+	if err != nil {
+		return "", err
+	}
 	return strings.Join(blocks, "\n"), nil
 }
 

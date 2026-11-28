@@ -194,10 +194,12 @@ func ingestLaw(ctx context.Context, d *deps, law planalto.Law) (lawReport, error
 	if err != nil {
 		return report, err
 	}
-	cleaned, err := planalto.CleanText(decoded)
+	blocks, err := planalto.Blocks(decoded)
 	if err != nil {
 		return report, err
 	}
+	// Parse still accepts the legacy newline-joined representation.
+	cleaned := strings.Join(blocks, "\n")
 	articles := planalto.Parse(cleaned, law.URL)
 	chunks := rag.ChunkArticles(articles, law, d.cfg.EmbedModel, d.cfg.EmbedDims)
 	report.Articles = len(articles)
