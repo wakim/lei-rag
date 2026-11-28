@@ -3,7 +3,7 @@
 A learning project: a Retrieval-Augmented Generation (RAG) assistant that answers questions about
 Brazilian **federal** legislation, citing the exact articles it used.
 
-Status: **Phase 4 complete — P4.2 and baseline verified; P5.1 complete, remaining Phase 5 work pending**.
+Status: **Phase 5 in progress — P5.1 verified; P5.2–P5.5 pending**.
 Last updated: 2026-11-28.
 
 Implementation progress is tracked in [BACKLOG.md](BACKLOG.md).
@@ -647,6 +647,9 @@ the manual dry-run or smoke checks listed for the phase.
 
 ### Phase 5 — API with streaming + conversation memory
 - [x] Prompt builder, streaming chat client, SSE handler, not-found guardrail, disconnect handling.
+  **Verified on 2026-11-28:** real PostgreSQL/provider smoke streamed CDC Art. 49 sources, content
+  tokens and done with usage/cost/latency; not-found skipped chat, disconnect cancelled upstream,
+  and a mid-stream failure emitted `error`.
 - [ ] CORS middleware from `CORS_ALLOWED_ORIGINS`, with manual allowed/disallowed preflight checks (`curl`).
 - [ ] Conversation memory: `history` + `conversation_id` in the request, condense step with fallback,
       history window in the answer prompt, `meta` event.

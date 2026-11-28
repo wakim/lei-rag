@@ -88,7 +88,7 @@ no-answer false positives are recorded in `EVAL_LOG.md`.
 
 | ID | Status | Work item | Acceptance / verification |
 |---|---|---|---|
-| P5.1 | Done | Prompt, streaming chat, SSE, and guardrails | First-turn `/api/ask` validates UUID/question/history, retrieves with the existing `rag.Retriever`, streams `meta → sources → token… → done`, and handles not-found, upstream errors and disconnect cancellation. Real provider/PostgreSQL smoke returned CDC Art. 49 first, 45 content tokens, usage `2018/1785` with cost `0`, and `latency_ms` `13061`; no reasoning reached the client. A process-only `MIN_SCORE=1` check produced empty retrieval and no chat call. Independent review PASS; portable Go checks and `git diff --check` pass. |
+| P5.1 | Done | Prompt, streaming chat, SSE, and guardrails | First-turn `/api/ask` validates UUID/question/history, retrieves with the existing `rag.Retriever`, streams `meta → sources → token… → done`, and handles not-found, upstream errors and disconnect cancellation. Real provider/PostgreSQL smoke returned CDC Art. 49 first (score `0.6059`), 67 content tokens, usage `2432/2246` with cost `0`, and `latency_ms` `15873`; no reasoning reached the client. Five invalid-request cases returned JSON 400. A process-only `MIN_SCORE=1` check produced empty retrieval and no chat call; client disconnect cancelled the upstream context, and an interrupted upstream emitted SSE `error`. Independent review PASS with no blocking findings; portable Go checks and `git diff --check` pass. |
 | P5.2 | Pending | CORS configuration | Allowed and disallowed preflights have the expected headers and status codes when checked manually with `curl`. |
 | P5.3 | Pending | Conversation memory | History, question condensing, fallback, history window, and the `meta` event work. |
 | P5.4 | Pending | Structured request logging | One `slog` record captures the planned fields without secrets or full history. |
@@ -329,35 +329,38 @@ link, and the store follow-up shows the rewritten search question.
   - Portable Go 1.27.4 checks from `backend/`: `gofmt -l .`, `go vet ./...`,
     `go build ./...` and `git diff --check` all pass. No tests, fixtures or
     `go test`; no schema/migration/sqlc/P3.2/P4.1/P5 changes and no commit.
-- **2026-11-28 — P5.1 complete (prompt, streaming chat, first-turn SSE API and guardrails):**
-  Added `backend/internal/rag/prompt.go` with the PLAN §7 system rules and numbered
-  retrieval context; `backend/internal/llm/chat.go` with `ChatStreamer`, config-driven
-  OpenAI-compatible streaming, `x-opencode-session`, `User-Agent: lei-rag/0.1.0`, and
-  content-only deltas; `backend/internal/httpapi/ask.go` with strict first-turn validation,
-  retrieval, SSE and error handling; and `backend/cmd/api/main.go` with the Gin wiring,
-  startup DB ping, `/health`, `/api/ask` and graceful shutdown. Non-empty `history` gets an
-  explicit Portuguese 400 until P5.3. Gin v1.12.0 was added at the planned pin and
-  google/uuid v1.6.0 promoted to a direct requirement; no schema, migration, sqlc,
-  P3.2, P4.1 or P4.2 file changed.
-  - **Independent review:** PASS, no blocking findings. Low-severity observations were
-    non-blocking: standard JSON duplicate-key behavior, `laws` accepted but not filtered
+- **2026-11-28 — P5.1 verified (prompt, streaming chat, first-turn SSE API and guardrails):**
+  The P5.1 implementation already present in `71c6d7e` was reviewed against the requested
+  scope and required no code changes. It includes `backend/internal/rag/prompt.go` with the
+  PLAN §7 rules and numbered context; `backend/internal/llm/chat.go` with config-driven
+  OpenAI-compatible streaming, `x-opencode-session`, `User-Agent: lei-rag/0.1.0` and
+  content-only deltas; `backend/internal/httpapi/ask.go` with first-turn validation,
+  retrieval, SSE and error handling; and `backend/cmd/api/main.go` with Gin wiring, startup
+  DB ping, `/health`, `/api/ask` and graceful shutdown. Non-empty `history` gets an explicit
+  Portuguese 400 until P5.3. No schema, migration, sqlc, P3.2, P4.1 or P4.2 file changed.
+  - **Independent review:** PASS, no blocking findings. Non-blocking observations remain
+    outside P5.1: standard JSON duplicate-key behavior, `laws` accepted but not filtered
     until P8, cost read only from `usage.cost`, and provider-reported zero usage omitted.
   - **Real provider/PostgreSQL smoke:** `curl -N` for the online-purchase question returned
-    `meta → sources → 45 token events → done`; CDC Art. 49 was source 1 (score 0.6332), the
-    answer cited `[CDC, art. 49]`, and done contained prompt/completion usage `2018/1785`,
-    cost `0` and `latency_ms` `13061`. SSE headers were correct and no `reasoning` field
+    `meta → sources → 67 token events → done`; CDC Art. 49 was source 1 (score `0.6059`), the
+    answer cited `[CDC, art. 49]`, and done contained prompt/completion usage `2432/2246`,
+    cost `0` and `latency_ms` `15873`. SSE headers were correct and no `reasoning` field
     appeared. A metadata-only temporary proxy confirmed the conversation header and project
     User-Agent on the real upstream chat request without logging keys or bodies.
+  - **Validation:** empty/whitespace question, 1001-character question, missing/invalid UUID
+    and non-empty history each returned JSON 400 before streaming.
   - **Guardrail:** with `MIN_SCORE=1` overridden only in the smoke process, the same question
     returned `sources: []`, the not-found token and done without usage; the proxy confirmed
-    no additional `/chat/completions` call. No `.env` or retrieval setting was edited.
-  - **Disconnect and mid-stream error:** killing curl after five tokens made the proxy log
-    `upstream_context_cancelled` / `context canceled`; no done/error followed. Interrupting
-    the upstream proxy after real tokens produced an SSE `error` event and clean close.
+    no `/chat/completions` call for that conversation. No `.env` or retrieval setting was
+    edited.
+  - **Disconnect and mid-stream error:** interrupting curl after content tokens made the
+    proxy log `upstream_context_done` / `context canceled`; no done/error followed.
+    Interrupting the upstream proxy after real tokens produced an SSE `error` event and
+    clean close without done.
   - Portable Go 1.27.4 checks from `backend/`: `gofmt -l .`, `go vet ./...`,
-    `go build ./...` and `git diff --check` all pass. No tests, fixtures or `go test`; no
-    commit. P5.2–P5.5, Phase 6, P7.1 and retrieval tuning remain untouched, and the Phase 5
-    exit criterion remains open.
+    `go build ./...` and `git diff --check` all pass. No tests, fixtures or `go test`; no new
+    commit or push. P5.2–P5.5, Phase 6, P7.1 and retrieval tuning remain untouched, and the
+    Phase 5 exit criterion remains open.
 
 ---
 
