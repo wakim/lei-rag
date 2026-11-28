@@ -3,7 +3,7 @@
 A learning project: a Retrieval-Augmented Generation (RAG) assistant that answers questions about
 Brazilian **federal** legislation, citing the exact articles it used.
 
-Status: **Phase 2 complete — P2.1, P2.2 and P2.3 done, exit criteria verified; Phase 3 not started**.
+Status: **Phase 2 complete — P2.1, P2.2 and P2.3 done, exit criteria verified; Phase 3 started — P3.1 done, P3.2 pending**.
 Last updated: 2026-11-28.
 
 Implementation progress is tracked in [BACKLOG.md](BACKLOG.md).
@@ -600,7 +600,7 @@ the manual dry-run or smoke checks listed for the phase.
   parsed without errors (see BACKLOG, P2.3).
 
 ### Phase 3 — Embed + store
-- [ ] OpenCode embeddings client (batching, `dimensions`, retries).
+- [x] OpenCode embeddings client (batching, `dimensions`, retries).
 - [ ] Hash-based skip; upsert; stale deletion; per-law transaction.
 - **Done when:** full ingest completes; second run embeds **0** chunks; `SELECT count(*) FROM chunks`
   matches the parsed article count.

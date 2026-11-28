@@ -8,8 +8,8 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 2 — Fetch and parse
-- **Completed:** 7 of 21 active planned items (22 original; P2.4 Removed)
+- **Current phase:** Phase 3 — Embed and store
+- **Completed:** 8 of 21 active planned items (22 original; P2.4 Removed)
 - **In progress:** None
 - **Blocked:** None
 - **Branch:** `phase-2/fetch-parse`
@@ -59,7 +59,7 @@ Art. 6 were spot-checked and all eight laws parsed without errors (see P2.3).
 
 | ID | Status | Work item | Acceptance / verification |
 |---|---|---|---|
-| P3.1 | Pending | OpenCode embeddings client | Batching, dimensions, and retries follow the plan; validated with a manual ingest smoke check. |
+| P3.1 | Done | OpenCode embeddings client | Added `internal/llm/embed.go`: `Embedder.Embed(ctx, texts) ([][]float32, error)` using `openai-go/v3` v3.108.0; model/dims/base URL from config, API key never logged. Sequential batches of ≤64, output order preserved via provider indices; empty input returns no vectors (no request), empty-string input rejected. SDK retries disabled; bounded retries only on 429/5xx with exponential backoff and context cancellation; other 4xx/transport errors fail immediately. Response validation: nil response, count, index range/duplicates, exact `EMBED_DIMS`, non-finite values. Independent review: PASS, no findings. Real-provider smoke: empty input → 0 vectors; 65 inputs → 65 finite vectors of 1024 dims, batches `[64, 1]`, prompt_tokens 695 and 11, 2.635 s. Portable Go 1.27.4 checks from `backend/`: `gofmt -l .`, `go vet ./...`, `go build ./...`, `git diff --check` all exit 0. No automated tests or `go test`; no artificial 429/5xx calls, mocks, tests, or fixtures. |
 | P3.2 | Pending | Hash-based ingestion and persistence | Unchanged chunks are skipped; upserts and stale deletion run in a per-law transaction. |
 
 **Phase exit:** Full ingest completes; a second run embeds zero chunks; database counts match parsed
@@ -220,6 +220,24 @@ link, and the store follow-up shows the rewritten search question.
     all eight laws parse without errors.
   - No automated tests or fixtures were created and `go test` was not run. No new dependency was
     added in P2.3. P2.4 remains **Removed** and Phase 3 has not started.
+- **2026-11-28 — P3.1 landed (OpenCode embeddings client):**
+  `backend/internal/llm/embed.go` adds the `Embedder` interface with
+  `Embed(ctx, texts) ([][]float32, error)` and the OpenCode embeddings client built on
+  `github.com/openai/openai-go/v3` v3.108.0. Model, dimensions, and base URL come from config; the
+  API key is never logged. Inputs are sent in sequential batches of at most 64; output order is
+  preserved via provider indices. Empty input returns no vectors without a request; empty-string
+  input is rejected. The SDK's retries are disabled: explicit bounded retries apply only to 429
+  and 5xx with exponential backoff and context cancellation, while other 4xx and transport errors
+  fail immediately. Provider responses are validated for nil response, count, index range and
+  duplicates, exact `EMBED_DIMS`, and non-finite values.
+  - **Independent objective review:** PASS, no findings.
+  - **Orchestrator checks from `backend/`** with the portable Go 1.27.4 toolchain: `gofmt -l .`
+    clean; `go vet ./...` exit 0; `go build ./...` exit 0; `git diff --check` exit 0.
+  - **Real-provider manual smoke** using the ignored local `.env` and `OPENCODE_API_KEY` without
+    exposing it: empty input returned 0 vectors; 65 inputs returned 65 finite vectors of 1024
+    dimensions each; observed batches `[64, 1]`; `prompt_tokens` 695 and 11; elapsed 2.635 s.
+    No artificial 429/5xx calls, mocks, tests, or fixtures were used.
+  - No automated tests or `go test`; no P3.2 work; Phase 3 is not complete. P3.2 remains Pending.
 
 ---
 
