@@ -19,13 +19,13 @@ DATABASE_URL ?= postgres://rag:rag@localhost:5432/rag?sslmode=disable
 
 export $(ENV_VARS)
 
-# Extra flags for the Go commands, e.g. make ingest ARGS="--law cdc --dry-run".
+# Extra flags for ingest and eval, e.g. make ingest ARGS="--law cdc --dry-run".
 ARGS ?=
 
 .PHONY: db-up db-down migrate sqlc ingest api eval test test-integration check
 
 db-up:
-	podman compose -f ../compose.yaml up -d --wait postgres
+	podman compose -f ../compose.yaml up -d --wait
 
 # Plain "down" removes containers and networks but keeps the named pgdata volume.
 db-down:
@@ -41,7 +41,7 @@ ingest:
 	go run ./cmd/ingest $(ARGS)
 
 api:
-	go run ./cmd/api $(ARGS)
+	go run ./cmd/api
 
 eval:
 	go run ./cmd/eval $(ARGS)

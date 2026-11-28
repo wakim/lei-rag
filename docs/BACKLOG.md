@@ -12,18 +12,18 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 1 setup reconciliation — PLAN tasks 1.1–1.4 complete
-- **Next task:** 1.5 Makefile (first unchecked); 5.6 is next within Phase 5
+- **Current phase:** Phase 1 setup reconciliation — PLAN tasks 1.1–1.5 complete
+- **Next task:** 2.1 `laws.yaml` + loader (first unchecked); 5.6 is next within Phase 5
 - **In progress:** None
 - **Blocked:** None
-- **Branch:** `phase-1/migration-sqlc` (task 1.4)
+- **Branch:** `phase-1/makefile` (task 1.5)
 - **Container runtime:** Podman 6.1.4
 - **Database:** PostgreSQL 19 + pgvector 0.8.7, running in `rag-postgres-1`
 - **Compose file:** `compose.yaml`
 - **Persistent volume:** `rag_pgdata`
 - **Local tooling:** No system-wide Go install; checks use the portable Go 1.27.4 toolchain at
-  `C:\Users\wakim\AppData\Local\Temp\opencode\gotoolchain`. GNU make is still not installed on this
-  Windows machine, so the Makefile targets are verified through their raw command equivalents.
+  `C:\Users\wakim\AppData\Local\Temp\opencode\gotoolchain`. GNU make 4.4.1 is installed locally via
+  winget; Makefile checks run from Git Bash with the local tools supplied through the session PATH.
 
 Status values: **Done**, **In progress**, **Pending**, **Blocked**, **Removed**.
 
@@ -37,9 +37,10 @@ Status values: **Done**, **In progress**, **Pending**, **Blocked**, **Removed**.
 | P1.2 | Done | Compatibility checks from PLAN §2 | Verified 2026-11-28: sqlc v1.31.1 generates against the Postgres 19 migration; server `19.0`, extension `vector 0.8.7`; HNSW index used by `Index Scan` in `EXPLAIN` (rolled-back vector check). Outcomes recorded in PLAN §2. |
 | P1.3 | Done | Config loader | `Config.Load()` reads every PLAN §11 backend variable with the planned defaults and types, uses the nearest `.env` without mutating the process environment, gives explicit environment values precedence (including empty values), applies the condense-model fallback, and validates dimensions, TOP_K, MIN_SCORE and CORS. `RequireDB()` / `RequireLLM()` name missing variables. Table-driven tests cover defaults, overrides, precedence, `.env` discovery/absence, invalid numbers, validation boundaries and required settings. Portable Go 1.27.4 `gofmt`, `go vet`, `go test`, focused config tests, `go build` and `git diff --check` all pass; no external services were called. |
 | P1.4 | Done | Migration + sqlc reconciliation | `00002_reconcile_schema.sql` adds `laws.aliases` and `chunks.source_url`, backfills all 3,266 existing chunk URLs from their law, and enforces `NOT NULL`; `00001_init.sql` is unchanged. All 12 PLAN §5 queries are present, FTS now uses the planned OR query, and generated sqlc code is committed. Goose reached version 2; psql confirms stored `tsv`, HNSW/GIN/law-ordinal indexes, zero null aliases and zero null/mismatched source URLs. sqlc generation, build, vet, tests, gofmt and diff checks pass. HNSW served cosine ordering in `EXPLAIN ANALYZE` with sequential scans disabled; the OR query returned 396 matches versus 0 for the old AND form. |
+| P1.5 | Done | Makefile | All ten targets match `AGENTS.md` → Commands; `../.env` is included and exported when present; only ingest and eval forward `ARGS`. Recipes run under POSIX `sh` in Git Bash. Verified with GNU make 4.4.1 and portable Go 1.27.4: `make db-up migrate sqlc test`, `make check`, `git diff --check`, an environment-only check confirming `DATABASE_URL` came from `../.env`, goose reporting no migrations to run at version 2, and sqlc leaving generated code unchanged. No ingest/eval/provider call was made. |
 
-**Phase exit:** `make db-up migrate` creates the tables; `go build ./...` passes. Verified with raw
-command equivalents on 2026-11-28 (see Recent progress).
+**Phase exit:** `make db-up migrate` creates the tables; `go build ./...` passes. Verified through the
+Makefile targets on 2026-11-28 (see Recent progress).
 
 ---
 
@@ -154,6 +155,22 @@ link, and the store follow-up shows the rewritten search question.
 
 ## Recent progress
 
+- **2026-11-28 — PLAN task 1.5 complete (Makefile):** Reconciled the existing backend Makefile
+  with `AGENTS.md` → Commands. `db-up` now runs the exact Compose command without restricting the
+  service, and `api` runs without forwarding `ARGS`; ingest and eval retain `ARGS` support. The
+  Makefile continues to include `../.env`, export backend configuration variables and fail `check`
+  when `gofmt -l .` reports files. No machine-specific toolchain or make path was added.
+  - **Verification:** GNU make 4.4.1 installed locally with winget. From Git Bash, with portable Go
+    1.27.4 and the local make link supplied only through the session PATH,
+    `make db-up migrate sqlc test` and `make check` exited 0. Goose reported
+    `no migrations to run. current version: 2`;
+    sqlc left `internal/store` unchanged; `gofmt -l .` was empty; `git diff --check` exited 0.
+    An environment-only check, with `DATABASE_URL` first unset, confirmed that make loaded and
+    exported it from `../.env` without printing the value. Dry runs confirmed all targets and
+    ingest/eval `ARGS` forwarding; no ingest, eval or real-provider command was executed.
+  - **Independent review:** PASS — no findings.
+  - **Next task:** 2.1 `laws.yaml` + loader. No Compose, `.env`, migration, dependency or
+    infrastructure decision changed.
 - **2026-11-28 — PLAN task 1.4 complete (Migration + sqlc):** Reconciled the
   applied schema with PLAN §5 without editing `00001_init.sql`. The new
   `00002_reconcile_schema.sql` adds `laws.aliases` with the planned empty-array

@@ -857,7 +857,7 @@ Commands below are written for `backend/` as the working directory unless stated
   `podman compose exec postgres psql -U rag -d rag -c "\d chunks"` shows both indexes and `tsv`;
   `go tool sqlc generate` has no errors; `go build ./...` passes. This also covers the sqlc + Postgres 19
   and HNSW compatibility checks from §2. Record the outcome in §2.
-- [ ] **1.5 Makefile.** `backend/Makefile` with the targets listed in `AGENTS.md` → Commands. It loads
+- [x] **1.5 Makefile.** `backend/Makefile` with the targets listed in `AGENTS.md` → Commands. It loads
   `../.env` if present (`-include ../.env` + `export`). Recipes must work in Git Bash on Windows (no
   bash-only syntax beyond POSIX sh).
   *Verify:* `make db-up migrate sqlc test` runs cleanly from `backend/`.
