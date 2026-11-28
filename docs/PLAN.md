@@ -3,7 +3,7 @@
 A learning project: a Retrieval-Augmented Generation (RAG) assistant that answers questions about
 Brazilian **federal** legislation, citing the exact articles it used.
 
-Status: **Phase 4 in progress — P4.1 complete and verified; P4.2 and phase exit criteria pending**.
+Status: **Phase 4 complete — P4.2 and baseline verified; Phase 5 pending**.
 Last updated: 2026-11-28.
 
 Implementation progress is tracked in [BACKLOG.md](BACKLOG.md).
@@ -639,9 +639,11 @@ the manual dry-run or smoke checks listed for the phase.
 
 ### Phase 4 — Retrieval + eval
 - [x] `SearchChunks`; `/api/search` or a CLI `search "pergunta"`.
-- [ ] `eval/questions.yaml` + `cmd/eval`.
+- [x] `eval/questions.yaml` + `cmd/eval`.
 - **Done when:** eval runs and baseline metrics are recorded in `docs/EVAL_LOG.md`. Target to aim for:
-  Hit@6 ≥ 0.8.
+  Hit@6 ≥ 0.8. **Verified on 2026-11-28:** Hit@1 0.8750, Hit@3 0.9583, Hit@6 1.0000 and
+  MRR 0.9250 on 24 answerable questions; the target was met. Four no-answer questions produced
+  retrieval false positives, recorded separately in `EVAL_LOG.md` without tuning.
 
 ### Phase 5 — API with streaming + conversation memory
 - [ ] Prompt builder, streaming chat client, SSE handler, not-found guardrail, disconnect handling.

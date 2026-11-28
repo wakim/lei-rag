@@ -8,9 +8,9 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 3 complete — Phase 4 (retrieval and eval) in progress (P4.1 complete; P4.2 pending)
-- **Completed:** 10 of 21 active planned items (22 original; P2.4 Removed)
-- **In progress:** None (P4.1 complete; P4.2 pending)
+- **Current phase:** Phase 4 complete — Phase 5 pending
+- **Completed:** 11 of 21 active planned items (22 original; P2.4 Removed)
+- **In progress:** None (P4.2 complete)
 - **Blocked:** None
 - **Branch:** `phase-2/fetch-parse`
 - **Container runtime:** Podman 6.1.4
@@ -76,9 +76,11 @@ fingerprints for ids, content hashes and embedding vectors (see P3.2).
 | ID | Status | Work item | Acceptance / verification |
 |---|---|---|---|
 | P4.1 | Done | Vector search and debug interface | Implemented `internal/rag/retrieve.go` and the `cmd/search` CLI using the existing `SearchChunks` query, with TOP_K/MIN_SCORE from config. Independent review found no code issues; its documentation-status finding was fixed. Portable Go 1.27.4 `gofmt -l .`, `go vet ./...`, `go build ./...` and `git diff --check` pass. Real provider/PostgreSQL search returned six hits with CDC Art. 49 first (score 0.6910); TOP_K=2 returned two hits and MIN_SCORE=0.99 returned the not-found message. No tests or `go test`; P4.2 and `EVAL_LOG.md` untouched. |
-| P4.2 | Pending | Evaluation set and runner | `eval/questions.yaml` and `cmd/eval` run; baseline metrics are recorded in `EVAL_LOG.md`. |
+| P4.2 | Done | Evaluation set and runner | Added `eval/questions.yaml` (28 questions: 24 answerable across all eight laws, four with no answer, no history) and `cmd/eval` using existing config, `llm.Embedder`, PostgreSQL and `rag.Retriever`. Real provider/PostgreSQL baseline: Hit@1 0.8750, Hit@3 0.9583, Hit@6 1.0000, MRR 0.9250; target met. All four no-answer cases were retrieval false positives, recorded separately without tuning. Independent review PASS with no findings; portable Go checks and `git diff --check` pass. Baseline recorded in `EVAL_LOG.md`. |
 
-**Phase exit:** Baseline evaluation runs with a target of Hit@6 ≥ 0.8.
+**Phase exit:** Baseline evaluation runs with a target of Hit@6 ≥ 0.8. **Verified on 2026-11-28:**
+Hit@6 1.0000 (24/24), with Hit@1 0.8750, Hit@3 0.9583 and MRR 0.9250; results and the four
+no-answer false positives are recorded in `EVAL_LOG.md`.
 
 ---
 
@@ -304,6 +306,29 @@ link, and the store follow-up shows the rewritten search question.
     excerpt and official URL. `TOP_K=2` returned exactly two hits and
     `MIN_SCORE=0.99` returned the not-found message. P4.1 is **Done**; P4.2 and
     `docs/EVAL_LOG.md` remain pending/untouched.
+- **2026-11-28 — P4.2 complete (evaluation set, runner and baseline):** Added
+  `backend/eval/questions.yaml` with 28 Portuguese questions: 24 answerable
+  (three per indexed law, mixing exact article terms and paraphrases) and four
+  with `expect: []`; no history/follow-up cases were added. Added
+  `backend/cmd/eval/main.go`, which validates the YAML, uses the existing config,
+  `llm.Embedder`, PostgreSQL and `rag.Retriever`, scores only law/article pairs
+  (ignoring chunk parts), reports Hit@1/3/6 and MRR, lists misses with retrieved
+  articles, and reports no-answer abstentions/false positives separately.
+  Execution errors fail explicitly; below-target quality is reported without
+  tuning or a nonzero quality exit.
+  - **Independent review:** PASS, no findings; all 24 expected law/article pairs
+    were confirmed in PostgreSQL and the legal mappings were checked against the
+    persisted text.
+  - **Real baseline:** `go run ./cmd/eval` exited 0 against the real provider and
+    Podman PostgreSQL. Hit@1 **0.8750** (21/24), Hit@3 **0.9583** (23/24), Hit@6
+    **1.0000** (24/24), MRR **0.9250**; the Hit@6 ≥ 0.8 target was met and there
+    were no top-six misses. All four no-answer questions produced irrelevant
+    retrievals (0 abstentions, 4 false positives), recorded honestly in
+    `docs/EVAL_LOG.md`; no threshold, embed text, chunking or retrieval tuning was
+    performed.
+  - Portable Go 1.27.4 checks from `backend/`: `gofmt -l .`, `go vet ./...`,
+    `go build ./...` and `git diff --check` all pass. No tests, fixtures or
+    `go test`; no schema/migration/sqlc/P3.2/P4.1/P5 changes and no commit.
 
 ---
 
