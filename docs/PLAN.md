@@ -883,7 +883,7 @@ Commands below are written for `backend/` as the working directory unless stated
   *Verify:* fixture test: a hand-written Windows-1252 file containing `ção` (bytes `E7 E3 6F`), a
   `<strike>`, an `<s>`, a `<del>` and a `style="text-decoration: line-through"` span. Output has correct
   accents and none of the revoked text.
-- [ ] **2.5 Real fixtures.** Cut small excerpts (< 20 KB each) from the cached raw files into
+- [x] **2.5 Real fixtures.** Cut small excerpts (< 20 KB each) from the cached raw files into
   `internal/planalto/testdata/`: CDC arts. 1–7 and 49, LGPD art. 7 (has revoked text and `line-through`),
   CLT around art. 59-A, CC around art. 1.000, CF arts. 249–250 plus the ADCT heading and its first
   article, one quoted-article block (CDC art. 110). **Copy bytes, don't re-save through an editor** (that converts to UTF-8): use a

@@ -12,11 +12,11 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 2 fetch + parse reconciliation — PLAN tasks 2.1–2.4 complete
-- **Next task:** 2.5 Real fixtures (first unchecked); 5.6 is next within Phase 5
+- **Current phase:** Phase 2 fetch + parse reconciliation — PLAN tasks 2.1–2.5 complete
+- **Next task:** 2.6 Parser (first unchecked); 5.6 is next within Phase 5
 - **In progress:** None
 - **Blocked:** None
-- **Branch:** `phase-2/decode-clean` (task 2.4)
+- **Branch:** `phase-2/real-fixtures` (task 2.5)
 - **Container runtime:** Podman 6.1.4
 - **Database:** PostgreSQL 19 + pgvector 0.8.7, running in `rag-postgres-1`
 - **Compose file:** `compose.yaml`
@@ -52,6 +52,7 @@ Makefile targets on 2026-11-28 (see Recent progress).
 | P2.2 | Done | Windows-1252 decoding and HTML cleaning | New `internal/planalto/decode.go` (charmap.Windows1252 → UTF-8) and `clean.go` (goquery: strips revoked `strike`/`s`/`del`/`line-through`, header table, scripts, images; normalized `<p>` blocks joined by newlines). goquery v1.14.0 and x/text v0.44.0 added. Manual check on cached CDC HTML: 547 cleaned blocks, accents and Art. 6 / Art. 49 intact, header and revoked text absent; synthetic edge checks passed. Independent review passed with no findings. Portable Go 1.27.4 checks from `backend/`: `gofmt -l .` empty, `go vet ./...`, `go build ./...`, `git diff --check` all exit 0. No automated tests or `go test` run. |
 | P2.3 | Done | Structure parser | Hierarchy parser for PARTE / LIVRO / TÍTULO / CAPÍTULO / SEÇÃO / SUBSEÇÃO paths; canonical and suffixed articles; caput, `§`, `§ único`, incisos and alíneas in one article; annotations in separate `notes`; fully revoked articles discarded; official `SourceURL`. Minimal CLI `--law --dry-run`. CDC parsed from cache with no network. Verified 2026-11-28: CDC dry run exit 0 with 130 articles, all with paths and source links, no empty previews; all eight laws parse. See Recent progress for details. |
 | P2.4 | Done | Decode + clean | Reconciled `clean.go` with `Decode([]byte) (string, error)` and `Blocks(html string) ([]string, error)`; kept `CleanText` as a thin compatibility wrapper and preserved parser/dry-run behavior. A 728-byte Windows-1252 fixture verifies `ção` (`E7 E3 6F`), accents, all revoked-text forms, header/script/image removal, NBSP/whitespace normalization, empty-block removal and document order. Focused tests, `make check`, `git diff --check` and the cache-only CDC dry run (130 articles/chunks, zero embeddings/tokens, unreachable proxies, unchanged cache hash) passed. This supersedes the historical no-tests `Removed` entry. |
+| P2.5 | Done | Real fixtures | Added seven binary Windows-1252 excerpts copied byte-for-byte from the existing raw cache: CDC arts. 1–7 and 49, LGPD art. 7 with `<strike>` and `line-through`, CLT around art. 59-A, CC around art. 1.000, CF arts. 249–250 plus the ADCT heading and art. 1, and CDC art. 110 with its quoted block. Every fixture is below 20,000 bytes; required markers, exact source slices, unchanged cache hashes and non-UTF-8 accent bytes were checked programmatically. `go test ./internal/planalto/`, `make check` and `git diff --check` passed without external service calls. |
 
 **Phase exit:** CDC dry run prints about 119 articles with correct paths and clean text; Art. 49 and
 Art. 6 are spot-checked; all eight laws parse without errors. **Verified on 2026-11-28:** the dry run
@@ -155,6 +156,28 @@ link, and the store follow-up shows the rewritten search question.
 
 ## Recent progress
 
+- **2026-11-28 — PLAN task 2.5 complete (Real fixtures):** Added seven
+  raw Windows-1252 fixtures while preserving `decode_clean.htm`:
+  `cdc_arts_1_7.htm` (15,421 bytes), `cdc_art_49.htm` (1,913),
+  `lgpd_art_7.htm` (10,328), `clt_art_59_a.htm` (7,779),
+  `cc_art_1000.htm` (1,121), `cf_arts_249_250_adct_1.htm` (14,361) and
+  `cdc_art_110_quoted.htm` (480).
+  - **Coverage and bytes:** each file is a contiguous slice copied directly
+    from its cached source, with the required articles, headings, quoted block
+    and LGPD revocation markers verified programmatically. All are below
+    20,000 bytes. `file` reported non-UTF-8 encodings; hex dumps show `E7` for
+    `ç` and zero `C3 A7` sequences. The source-cache SHA-256 values remained
+    unchanged.
+  - **Verification:** Go 1.27.4 and GNU Make 4.4.1 from Git Bash, supplied only
+    through the session PATH: `go test ./internal/planalto/`, `make check` and
+    `git diff --check` passed. No parser tests or implementation were added;
+    no Planalto, PostgreSQL, LLM, embedding, ingest or eval call was made.
+  - **Independent review:** PASS — no findings. The read-only review confirmed
+    scope, fixture coverage, exact cache slices, sizes, Windows-1252 bytes,
+    binary attributes and preservation of historical backlog entries.
+  - **Next task:** 2.6 Parser. Parser, lawref, decode/clean, chunking, retrieval,
+    evaluation, fetch, dependencies, Compose, `.env`, migrations and Makefile
+    were not changed.
 - **2026-11-28 — PLAN task 2.4 complete (Decode + clean):** Consolidated
   `Decode` and the new `Blocks` contract in `internal/planalto/clean.go`, keeping
   `CleanText` as a thin newline-joined wrapper. `cmd/ingest` now consumes `Blocks`
