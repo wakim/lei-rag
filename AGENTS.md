@@ -32,6 +32,7 @@ adding a dependency and don't downgrade without a reason written in the plan.
 ```
 backend/cmd/{ingest,api,eval}   entrypoints
 backend/internal/config         env loading
+backend/internal/lawref         canonical article ids (NormalizeArticle) used everywhere
 backend/internal/planalto       fetch, decode, clean, parse Planalto HTML
 backend/internal/llm            embeddings + streaming chat client
 backend/internal/store          sqlc queries (queries/*.sql) + generated code
@@ -47,21 +48,68 @@ docs/                           PLAN.md, EVAL_LOG.md
 
 ## Commands
 
-The project isn't scaffolded yet. These are the planned Makefile targets, run from `backend/`:
+The project isn't scaffolded yet (Phase 1 creates these). Makefile targets, run from `backend/`:
 
-```
-make db-up        # docker compose up -d postgres
-make migrate      # goose up
-make sqlc         # sqlc generate
-make ingest       # go run ./cmd/ingest            (flags: --law cdc --dry-run --refetch)
-make api          # go run ./cmd/api
-make eval         # go run ./cmd/eval
-make test         # go test ./...
-```
+| Target | Raw command (run from `backend/`) |
+|---|---|
+| `make db-up` | `docker compose -f ../docker-compose.yml up -d --wait` |
+| `make db-down` | `docker compose -f ../docker-compose.yml down` (keeps the volume) |
+| `make migrate` | `go tool goose -dir migrations postgres "$DATABASE_URL" up` |
+| `make sqlc` | `go tool sqlc generate` |
+| `make ingest` | `go run ./cmd/ingest` (flags: `--law cdc --dry-run --refetch`; pass with `ARGS="..."`) |
+| `make api` | `go run ./cmd/api` |
+| `make eval` | `go run ./cmd/eval` (flags: see PLAN §10; `ARGS="..."`) |
+| `make test` | `go test ./...` |
+| `make test-integration` | `go test -tags integration ./...` (needs `make db-up migrate`) |
+| `make check` | `gofmt -l .` (must print nothing) + `go vet ./...` + `go test ./...` |
 
-Frontend (from `frontend/`): `npm install`, `npm run dev`.
+Frontend (from `frontend/`): `npm install`, `npm run dev`, `npm run build`.
+
+### Windows notes
+The dev machine is Windows 11 (PowerShell + Git Bash, Docker Desktop).
+- `make` needs GNU make (`winget install ezwinports.make`) and runs recipes with `sh` from Git Bash.
+  If `make` is missing, run the raw command from the table instead.
+- In PowerShell, `$DATABASE_URL` is `$env:DATABASE_URL`, or paste the URL from `.env.example`.
+- Line endings are LF (`.gitattributes`). Fixtures in `internal/planalto/testdata/` are binary on
+  purpose: never open and re-save them in an editor.
 
 Update this section when commands change.
+
+## Workflow (follow for every task)
+
+Weaker models may do this work, so the process is strict. When in doubt, stop and ask.
+
+1. **Pick the task.** Take the first unchecked task in [PLAN §13](docs/PLAN.md) unless the user names
+   another. One task per turn of work. Do not build ahead (no "while I'm here" features).
+2. **Read before coding.** Read the PLAN sections the task references, and the existing code it builds
+   on. Use the exact names, signatures, file paths and texts given in the plan.
+3. **Branch.** Work on `phase-N/<short-name>` created from `main` (one branch per phase is fine). Never
+   commit directly to `main`.
+4. **Implement + test.** Write the tests the task's *Verify* asks for in the same change.
+5. **Check.** Run `make check` (or its raw commands) and the task's *Verify* steps. All must pass.
+   Paste the relevant output in your report. Do not claim a check passed if you did not run it.
+6. **Record.** Tick the task's checkbox in PLAN §13. If anything in the plan turned out wrong or you had
+   to decide something it doesn't cover, update the plan in the same commit. Eval runs go to
+   `docs/EVAL_LOG.md`.
+7. **Commit** with a Conventional Commit message (`feat(planalto): parse article headings`), one commit
+   per task. Commit generated sqlc code with the change that caused it.
+8. **Report** to the user: what was done, the Verify output, any surprises, and the next task.
+
+### Stop and ask the user when
+- a *Verify* step still fails after two honest attempts at fixing the code;
+- doing the task would mean changing something decided in the plan (versions, schema, API contract,
+  models, chunking rules, prompts) or adding a dependency not in PLAN §2;
+- real data contradicts the plan (different HTML structure, article counts far from the expected ones);
+- a step would spend many tokens: full re-embed, changing `EMBED_MODEL`/`EMBED_DIMS`, the embed-text
+  prefix or chunking (all re-embed every chunk);
+- you are not sure which article answers an eval question.
+
+### Never
+- change a test's expected value just to make it pass without understanding why it failed;
+- invent article numbers or law text (eval set, fixtures, prompts) — check the parsed text;
+- call Planalto or the LLM from unit tests, or in loops; delete `backend/data/raw/`;
+- edit an applied migration, commit `.env`, log the API key;
+- leave `TODO`s for things the current task was supposed to do.
 
 ## Rules
 
@@ -82,6 +130,7 @@ Update this section when commands change.
 - Use the disk cache in `backend/data/raw/`. Do not re-download in tests or loops. Keep ≥ 2 s between
   requests.
 - Parser changes need fixture-based tests in `internal/planalto/testdata/`.
+- Article ids always go through `lawref.NormalizeArticle` (PLAN §4). Never compare raw strings.
 
 ### LLM calls
 - Go through the `Embedder` / `ChatStreamer` interfaces in `internal/llm`. Unit tests use fakes and make

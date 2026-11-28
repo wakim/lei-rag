@@ -5,6 +5,8 @@ Brazilian **federal** legislation, citing the exact articles it used.
 
 Status: **planning** (nothing implemented yet). Last updated: 2026-11-28.
 
+Work is done task by task from §13, following the workflow in `AGENTS.md`.
+
 ---
 
 ## 1. Goals and non-goals
@@ -89,7 +91,7 @@ These versions are new, so a few combinations need a quick check:
 
 | Layer | Choice | Notes |
 |---|---|---|
-| LLM provider | OpenCode Go subscription | Base `https://opencode.ai/inference/go` |
+| LLM provider | OpenCode Go subscription | OpenAI-compatible base `OPENCODE_BASE_URL` = `https://opencode.ai/inference/go/openai/v1/` |
 | Embedding model | `qwen3-embedding-8b` @ **1024 dims** | Default is 4096 — too large for an HNSW index |
 | Chat model | `hy4-flash-free` | Free model; returns a `reasoning` field to ignore |
 
@@ -175,6 +177,34 @@ The list lives in `backend/data/laws.yaml` (slug, title, short name for citation
   (`Art. 49.`, `Art. 1º`, `Art. 7º-A`), not reliable anchors.
 - Annotations like `(Redação dada pela Lei nº …)`, `(Incluído pela Lei nº …)`, `(Vide …)` are kept in
   a separate `notes` field, stripped from the embedded text.
+- **Quoted articles:** laws that amend other laws quote the new text, e.g. `"Art. 7º …"` (CDC arts.
+  110–117, LGPD art. 60). These quoted articles belong to *another* law. A block whose text starts with
+  a quote character (`"`, `“`, `”`, `'`) is **not** a new article: it is appended to the current
+  article's content.
+- **Constitution + ADCT:** after art. 250, the CF has the *Ato das Disposições Constitucionais
+  Transitórias* (ADCT), which restarts numbering at Art. 1. **Decision for v1:** stop parsing the CF at
+  the heading `ATO DAS DISPOSIÇÕES CONSTITUCIONAIS TRANSITÓRIAS`. The ADCT is a later option.
+- **Vetoed / revoked articles** look like `Art. 3º (VETADO).` or `Art. 12. (Revogado pela Lei nº …)`.
+  They are dropped (see §6 step 4).
+
+### Article identifiers (one format everywhere)
+
+Article numbers appear in many shapes: `Art. 1º`, `Art. 1o`, `Art. 1°`, `Art. 10.`, `Art. 1.000`,
+`Art. 7º-A`, `art. 7`, `artigo 49`. Everything that stores, compares or looks up an article uses **one
+canonical form**, produced by a single function `lawref.NormalizeArticle` in
+`backend/internal/lawref/`. The parser, the article lookup (§7), the citation post-check (phase 7) and
+the eval all call it. Never compare raw article strings.
+
+- Canonical form: `Art. {number}` or `Art. {number}-{LETTERS}`: digits only (thousands dot removed),
+  no `º`/`o`/`°`, letter suffix uppercase.
+- Examples: `Art. 1º` → `Art. 1`; `Art. 1.000` → `Art. 1000`; `Art. 7º-A` → `Art. 7-A`;
+  `art. 59-a` → `Art. 59-A`; `artigo 49` → `Art. 49`.
+- Number regex: `\d{1,3}(?:\.\d{3})*` then remove the dots. The Código Civil goes up to `Art. 2.046`;
+  a plain `\d+` would read `Art. 1.000` as `Art. 1`.
+- `chunks.article`, `expect.article` in `eval/questions.yaml` and the `GetChunksByArticle` parameter
+  are always canonical. The UI shows the canonical form too (`[CC, art. 1000]` is fine).
+- `lawref` also has `ArticleNumber(canonical) (int, suffix string)` for sorting and range checks.
+- Covered by a table-driven unit test with every shape listed above.
 
 ---
 
@@ -199,7 +229,7 @@ CREATE TABLE laws (
 CREATE TABLE chunks (
   id           bigserial PRIMARY KEY,
   law_id       int  NOT NULL REFERENCES laws(id) ON DELETE CASCADE,
-  article      text NOT NULL,                -- 'Art. 49'
+  article      text NOT NULL,                -- canonical, see §4: 'Art. 49', 'Art. 7-A', 'Art. 1000'
   ordinal      int  NOT NULL,                -- position within the law (for neighbor lookup)
   part         int  NOT NULL DEFAULT 0,      -- >0 when a long article was split
   path         text NOT NULL,                -- 'Título I > Capítulo VI > Seção II'
@@ -207,7 +237,7 @@ CREATE TABLE chunks (
   notes        text,                         -- '(Redação dada pela Lei ...)' annotations
   source_url   text NOT NULL,                -- link to this article on Planalto (see §6 step 4)
   embed_text   text NOT NULL,                -- what was actually embedded (with context prefix)
-  content_hash text NOT NULL,                -- sha256(embed_text + model + dims)
+  content_hash text NOT NULL,                -- hex sha256(model + "\n" + dims + "\n" + embed_text)
   embedding    vector(1024) NOT NULL,
   tsv          tsvector GENERATED ALWAYS AS (to_tsvector('portuguese', content)) STORED,
   UNIQUE (law_id, article, part)
@@ -225,15 +255,54 @@ DROP TABLE laws;
 ### sqlc queries (`backend/internal/store/queries/*.sql`)
 - `UpsertLaw` — insert or update by slug, returns id.
 - `GetChunkHashes(law_id)` — `article, part, content_hash` (for skip-if-unchanged).
-- `UpsertChunk` — `ON CONFLICT (law_id, article, part) DO UPDATE`.
-- `DeleteStaleChunks(law_id, keep_ids[])` — remove articles no longer present.
-- `SearchChunks(query vector, k)` — vector top-k with `1 - (embedding <=> $1) AS score`.
-- `SearchChunksFTS(query text, k)` — `websearch_to_tsquery('portuguese', $1)`, `ts_rank_cd`.
-- `GetChunksByArticle(law_id, article)` — all parts of one article (direct article lookup).
+- `UpsertChunk` — insert every column except `tsv` (it is generated);
+  `ON CONFLICT (law_id, article, part) DO UPDATE`.
+- `UpdateChunkMeta(law_id, article, part, ordinal, notes, source_url)` — for chunks whose hash did not
+  change: refresh the fields that are not part of `embed_text`, keep the embedding.
+- `DeleteStaleChunks(law_id, keep_keys text[])` — delete rows of this law whose
+  `article || '#' || part` is not in `keep_keys`.
+- `SearchChunks(query vector, k)` — `SELECT …, 1 - (embedding <=> $1) AS score … ORDER BY embedding <=> $1
+  LIMIT $2`. Order by the **distance operator**, not by the `score` alias, or the HNSW index is not used.
+- `SearchChunksFTS(query text, k)` — OR-query over the question's words (see note below), rank with
+  `ts_rank_cd`, filter `tsv @@ query`.
+- `GetChunksByArticle(law_id, article)` — all parts of one article, ordered by `part`.
 - `ListLaws` — id, slug, short_name, aliases (loaded at API startup for article lookup).
+- `CountChunksByLaw` — slug, short_name, title, chunk count (for `GET /api/laws`).
 - `GetNeighbors(law_id, ordinal, radius)` — adjacent articles (optional context expansion).
 
-sqlc config maps `vector` → `github.com/pgvector/pgvector-go.Vector`.
+**Full-text query note.** `websearch_to_tsquery` and `plainto_tsquery` **AND** every word, so a natural
+question ("Quanto tempo dura o aviso prévio?") almost never matches any article. Build an **OR** query
+instead:
+```sql
+to_tsquery('portuguese', replace(plainto_tsquery('portuguese', $1)::text, ' & ', ' | '))
+```
+If the question has only stopwords the query is empty and the search returns no rows; that is fine.
+The `portuguese` config does not remove accents (`previo` ≠ `prévio`); `unaccent` is a later option.
+
+**sqlc config** (`backend/sqlc.yaml`):
+```yaml
+version: "2"
+sql:
+  - engine: postgresql
+    schema: migrations
+    queries: internal/store/queries
+    gen:
+      go:
+        package: store
+        out: internal/store
+        sql_package: pgx/v5
+        overrides:
+          - db_type: vector
+            go_type: github.com/pgvector/pgvector-go.Vector
+```
+
+**pgx + pgvector:** register the vector type on **every** pool connection, or queries with vectors fail
+at runtime:
+```go
+cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+    return pgxvec.RegisterTypes(ctx, conn) // github.com/pgvector/pgvector-go/pgx
+}
+```
 
 ---
 
@@ -253,13 +322,31 @@ ingest [--law cdc] [--refetch] [--dry-run]
    - Drop header table (brasão / "Presidência da República"), scripts, images.
    - Extract text per `<p>` block, normalize whitespace and NBSP, keep line breaks between blocks.
 4. **Parse structure** (`internal/planalto/parse.go`)
-   - Walk blocks in order, tracking the current hierarchy from headings:
-     `PARTE`, `LIVRO`, `TÍTULO`, `CAPÍTULO`, `SEÇÃO`, `SUBSEÇÃO` (+ the heading's name on the next line).
-   - Article start regex (on block start): `^Art\.\s*(\d+)(?:º|o)?(?:-([A-Z]))?\.?\s`
-   - An article = its caput + all following `§`, incisos (`I –`), alíneas (`a)`) until the next article
-     or heading.
-   - Extract annotations `\((Redação dada|Incluído|Revogado|Vide|Vigência)[^)]*\)` into `notes`.
-   - Drop articles whose whole content is revoked (e.g. only `(Revogado)`).
+   - Normalize each block first: NBSP → space, collapse runs of whitespace, trim. Run the regexes below
+     only on normalized text.
+   - Walk blocks in order, tracking the current hierarchy from headings. Levels, highest first:
+     `PARTE`, `LIVRO`, `TÍTULO`, `CAPÍTULO`, `SEÇÃO`, `SUBSEÇÃO`. A new heading **clears all lower
+     levels** (a new `CAPÍTULO` clears `SEÇÃO` and `SUBSEÇÃO`).
+   - Heading regex (case-insensitive, on block start):
+     `^(PARTE|LIVRO|T[IÍ]TULO|CAP[IÍ]TULO|SE[CÇ][AÃ]O|SUBSE[CÇ][AÃ]O)\s+([IVXLCDM]+|[ÚU]NIC[OA]|\w+)\b`.
+     The heading's name ("DOS DIREITOS BÁSICOS DO CONSUMIDOR") is either the rest of the same block or
+     the next block if that block is all uppercase and is not an article. Path element format:
+     `Capítulo III — Dos Direitos Básicos do Consumidor` is nice but optional; plain
+     `CAPÍTULO III - DOS DIREITOS BÁSICOS DO CONSUMIDOR` is acceptable. Join levels with ` > `.
+   - Article start regex (on block start):
+     `^Art\.?\s*(\d{1,3}(?:\.\d{3})*)\s*(?:º|o|°)?\s*(?:-\s*([A-Za-z]{1,2}))?\s*[.:]?\s+`
+     then build the canonical id with `lawref.NormalizeArticle` (§4).
+   - An article = its caput + all following blocks (`§`, incisos `I –`, alíneas `a)`, quoted text) until
+     the next article start or heading.
+   - Extract annotations into `notes` (case-insensitive):
+     `\((Redação dada|Incluíd[oa]|Acrescid[oa]|Renumerad[oa]|Revogad[oa]|Vide|Vigência|Regulamento|Produção de efeitos?)[^)]*\)`.
+     Several notes are joined with `\n`. Then normalize whitespace again.
+   - Drop an article if, after removing notes, its text is only the article label plus `(VETADO)`,
+     `VETADO`, `(Revogado)` or `Revogado` (any case, any trailing punctuation). Count dropped articles in
+     the report.
+   - Do not treat quoted blocks as new articles (§4). For the CF, stop at the ADCT heading (§4).
+   - Two chunks with the same `(article, part)` in one law → **return an error** listing them. Never
+     overwrite silently.
    - **Source link:** if the article's block has a real anchor (`<a name="art49">` or similar), set
      `source_url = law.url + "#" + anchor`. Otherwise use a text fragment:
      `law.url + "#:~:text=" + urlencode("Art. 49")` (works in Chromium and Safari; other browsers just
@@ -270,13 +357,24 @@ ingest [--law cdc] [--refetch] [--dry-run]
    - `embed_text` = context prefix + content:
      `"{title} ({short_name}) > {path} — {article}: {content}"`
 6. **Embed** (`internal/llm/embed.go`)
-   - Compute `content_hash`; skip chunks whose hash matches the DB (no re-embedding).
-   - Batch 64 inputs per request, `dimensions: 1024`, retry on 429/5xx with backoff.
-7. **Store** — upsert law + chunks in one transaction per law; delete stale chunks.
-8. **Report** — per law: articles parsed, chunks embedded, skipped, deleted, tokens used.
+   - Batch 64 inputs per request, `dimensions: EMBED_DIMS`. If the provider rejects a batch as too
+     large (HTTP 400/413), halve the batch and retry.
+   - Retry 429/5xx/network errors with backoff 1 s, 2 s, 4 s, 8 s, 16 s, then fail.
+   - Check every returned vector has exactly `EMBED_DIMS` values; otherwise fail.
+7. **Store** — per law, in this order:
+   1. `UpsertLaw` → `law_id`.
+   2. `GetChunkHashes(law_id)` → map `article#part → hash`.
+   3. Split parsed chunks into *unchanged* (same hash) and *changed/new*.
+   4. Embed only the changed/new ones (step 6). Embedding happens **before** opening the transaction.
+   5. Open a transaction: `UpsertChunk` for changed/new, `UpdateChunkMeta` for unchanged,
+      `DeleteStaleChunks` with all parsed keys, set `laws.fetched_at`. Commit.
+8. **Report** — one line per law, e.g.
+   `cdc: 112 articles, 3 dropped, 114 chunks, 114 embedded, 0 unchanged, 0 deleted, 41230 tokens`.
 
-**Dry run** prints parsed articles (path, article, first 120 chars) without embedding — the main
-tool while iterating on the parser.
+**Dry run** (`--dry-run`) fetches (or reads the cache), parses and chunks, then prints one line per chunk
+(`ordinal | article | part | path | first 120 chars`) and the report line, **without** embedding or
+touching the DB. It needs neither `DATABASE_URL` nor `OPENCODE_API_KEY`. It is the main tool while
+iterating on the parser.
 
 ---
 
@@ -304,6 +402,26 @@ piece's effect is visible:
    is still capped at `TOP_K`. References without a recognizable law are ignored (no guessing).
    Pure function, unit-tested on a table of phrasings.
 
+Article lookup matching (run on the question after lowercasing and removing accents):
+1. Find `art`, `art.`, `arts.`, `artigo` or `artigos` followed by one or more article numbers
+   (`\d{1,3}(?:\.\d{3})*`, optional `º`/`o`/`°`, optional `-x` suffix) separated by `,` or ` e `.
+   Ranges (`arts. 5 a 7`) are not expanded in v1: only the listed numbers count.
+2. Right after the numbers, look for `do|da|de|na|no` + a law name. Compare against every law's slug,
+   short_name and aliases (also lowercased and unaccented); take the **longest** match.
+3. No law found → ignore the reference. Normalize each number with `lawref.NormalizeArticle`.
+
+Example table for the tests:
+
+| Input | Result |
+|---|---|
+| `o que diz o art. 49 do CDC?` | `cdc / Art. 49` |
+| `artigo 7º da LGPD` | `lgpd / Art. 7` |
+| `arts. 5º e 6º da Constituição` | `cf / Art. 5`, `cf / Art. 6` (alias `constituição`) |
+| `art. 1.228 do código civil` | `cc / Art. 1228` |
+| `art. 59-A da CLT` | `clt / Art. 59-A` |
+| `o art. 5 fala de quê?` | nothing (no law named) |
+| `art. 49 da lei xyz` | nothing (unknown law) |
+
 ### Not-found handling (two layers)
 - **Before the LLM:** if there are no direct article hits and the best *vector* cosine score
   < `MIN_SCORE`, answer "not found" without calling the LLM. RRF scores are ranks, not similarities,
@@ -312,6 +430,10 @@ piece's effect is visible:
 - **In the LLM:** the prompt tells the model to answer with a fixed sentence when the context is not
   enough (see the prompt below). The API checks the finished answer for that sentence and sets
   `not_found: true` in the `done` event and in the log. Nothing is buffered; the sentence is shown as is.
+  Detection: lowercase both, remove accents, quotes and final punctuation, collapse whitespace, then
+  `strings.Contains(answer, sentence)`.
+- When the pre-check triggers, the API still emits `meta`, then `sources` as `[]`, then the fixed
+  sentence as one `token` event, then `done` with `not_found: true` and zero usage.
 
 ### Law filter (phase 8)
 - Optional `laws[]` in the request restricts all three retrievers to those laws.
@@ -433,9 +555,18 @@ data: {"message":"..."}
 `match` in `sources` says how a chunk was found: `article` (direct lookup), `vector`, `fts` or `both`.
 `score` is the vector cosine score when there is one, else `null`.
 
-Errors before streaming starts → normal JSON `4xx/5xx`. Errors mid-stream → `error` event, then close.
+Errors before streaming starts → normal JSON `4xx/5xx` with body `{"error":"..."}`. Errors mid-stream →
+`error` event, then close. "Before streaming" = everything up to and including retrieval (validation,
+condense, embed, search); the first byte written is the `meta` event.
 Handle client disconnect (`c.Request.Context().Done()`) by cancelling the upstream LLM call.
 SSE responses also set `Cache-Control: no-cache` and `X-Accel-Buffering: no`, and flush after each event.
+
+SSE implementation details:
+- Write events by hand with one helper, `writeEvent(w, name string, v any)`: it writes
+  `event: {name}\ndata: {json.Marshal(v)}\n\n` and flushes. Do not use `c.SSEvent` (it formats strings
+  and structs differently). Unit-test the helper's exact output.
+- `data` is always a single line of JSON, so tokens containing newlines are safe.
+- The `http.Server` must have `WriteTimeout: 0` (streams can be long); use `ReadHeaderTimeout: 10s`.
 
 ### CORS (`internal/httpapi/cors.go`)
 
@@ -524,7 +655,19 @@ Styling: keep minimal (Tailwind or plain CSS). No component library needed.
     expect: [{ law: clt, article: "Art. 487" }, { law: cf, article: "Art. 7" }]
   ```
   Cover each law; include questions using exact terms ("art. 7º da LGPD") and paraphrases;
-  include 3–4 questions with **no** answer in the corpus (should trigger "not found").
+  include 3–4 questions with **no** answer in the corpus (should trigger "not found"), written with
+  `expect: []`.
+- **Every `expect` must be verified against the parsed text**, never written from memory: find the
+  article in the `ingest --dry-run --law <slug>` output (or in the DB) and confirm its text answers the
+  question. Article numbers are canonical (§4). The user reviews the file before the baseline is run.
+- **Metrics.** Results are first deduplicated by article (several parts of one article count once, at
+  the rank of the best part). For each answerable question, `rank` = position of the first retrieved
+  article that is in `expect`. Hit@k = share of questions with `rank ≤ k`. MRR = mean of `1/rank`
+  (0 when not found within `TOP_K`). No-answer questions are excluded from Hit@k/MRR and reported
+  separately.
+- `go run ./cmd/eval --query "pergunta"` prints the retrieved chunks for one question (rank, law,
+  article, match, vector score, first 120 chars). It is the debugging tool for phase 4 (before the API
+  exists).
 - Include 4–5 **follow-up** cases with a `history` field; eval condenses first, then retrieves:
   ```yaml
   - history:
@@ -536,7 +679,8 @@ Styling: keep minimal (Tailwind or plain CSS). No component library needed.
   Report follow-up metrics separately, and also with condensing disabled, to see what it adds.
 - `go run ./cmd/eval` reports **Hit@1, Hit@3, Hit@6, MRR**, and lists misses with retrieved articles.
   For no-answer questions it reports how many the `MIN_SCORE` filter caught.
-- Flags to compare retrieval steps (§7): `--no-instruction`, `--no-fts`, `--no-article-lookup`.
+- Flags to compare retrieval steps (§7): `--no-instruction`, `--no-fts`, `--no-article-lookup`,
+  `--no-condense` (follow-ups only).
 - **Answer mode** (`--answers`, uses chat tokens): also generates each answer and reports
   - *citation validity*: share of cited articles that were in the retrieved context (the phase 7
     post-check, reused);
@@ -548,23 +692,45 @@ Styling: keep minimal (Tailwind or plain CSS). No component library needed.
 - Run after every change to chunking, embedding text, or retrieval. Record results in
   `docs/EVAL_LOG.md` (date, change, metrics). Run answer mode after prompt changes and at the end of
   each phase.
+- `EVAL_LOG.md` entry format (newest at the bottom):
+  ```markdown
+  ## 2026-12-05 — vector only (baseline)
+  Change: first run, vector search only.
+  Config: EMBED_MODEL=qwen3-embedding-8b, EMBED_DIMS=1024, TOP_K=6, instruction=off, fts=off, lookup=off
+
+  | set | n | Hit@1 | Hit@3 | Hit@6 | MRR |
+  |---|---|---|---|---|---|
+  | single-turn | 24 | 0.54 | 0.71 | 0.79 | 0.63 |
+
+  No-answer: 2/4 caught by MIN_SCORE=0.35.
+  Misses: "Quanto tempo dura o aviso prévio?" → got CLT Art. 477, CLT Art. 491, …
+  Decision: keep (baseline).
+  ```
+  The numbers above are an example of the format, not targets.
 
 ---
 
 ## 11. Configuration (`.env`)
 
-See `.env.example`. Key variables:
+See `.env.example`. The file lives at the **repo root** (`rag/.env`). The config loader looks for
+`.env` in the current directory and then in parent directories (stop at the first one found), so
+commands run from `backend/` find it. Real environment variables win over `.env` values. A missing
+`.env` is not an error.
+
+Required variables are checked per command, not globally: `ingest --dry-run` needs none,
+`ingest` needs `DATABASE_URL` + `OPENCODE_API_KEY`, `api` and `eval` need both too. Every other variable
+has the default below. Startup fails with a clear message naming the missing/invalid variable.
 
 | Var | Default | Purpose |
 |---|---|---|
 | `DATABASE_URL` | `postgres://rag:rag@localhost:5432/rag?sslmode=disable` | |
-| `OPENCODE_API_KEY` | — | Secret. Never commit. |
+| `OPENCODE_API_KEY` | — | Secret. Never commit. Never log it. |
 | `OPENCODE_BASE_URL` | `https://opencode.ai/inference/go/openai/v1/` | Go subscription path |
 | `EMBED_MODEL` | `qwen3-embedding-8b` | Changing it requires full re-embed |
 | `EMBED_DIMS` | `1024` | Must match `vector(N)` in schema |
 | `EMBED_QUERY_INSTRUCTION` | see §7 | Prefix for query embeddings only; empty disables |
 | `CHAT_MODEL` | `hy4-flash-free` | Free models can disappear — swap here |
-| `CONDENSE_MODEL` | `$CHAT_MODEL` | Model for follow-up rewriting |
+| `CONDENSE_MODEL` | empty → use `CHAT_MODEL` | Model for follow-up rewriting |
 | `HISTORY_TURNS` | `4` | Max user/assistant pairs kept from history |
 | `TOP_K` | `6` | |
 | `MIN_SCORE` | `0.35` | Calibrate with eval; vector cosine only |
@@ -572,6 +738,8 @@ See `.env.example`. Key variables:
 | `RRF_K` | `60` | RRF constant |
 | `API_ADDR` | `:8080` | Go API listen address |
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:3000` | Comma-separated exact origins; `*` rejected |
+| `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` (slog) |
+| `LAWS_FILE` | `data/laws.yaml` | Relative to `backend/` |
 | `VITE_API_URL` (frontend/.env) | `http://localhost:8080` | Go API base URL used by the browser |
 
 ---
@@ -598,7 +766,8 @@ rag/
 │   │   └── eval/main.go
 │   ├── internal/
 │   │   ├── config/           # env loading + validation
-│   │   ├── planalto/         # fetch, decode, clean, parse (+ testdata/ HTML fixtures)
+│   │   ├── lawref/           # canonical article ids (NormalizeArticle), shared by all packages
+│   │   ├── planalto/         # laws.yaml loader, fetch, decode, clean, parse (+ testdata/ fixtures)
 │   │   ├── llm/              # embeddings + streaming chat client
 │   │   ├── store/            # sqlc generated code + queries/
 │   │   ├── rag/              # chunk, retrieve, memory (condense), prompt, answer
@@ -615,78 +784,235 @@ rag/
 
 ## 13. Phases and acceptance criteria
 
-Each phase ends with something runnable. Don't start the next until the current one's criteria pass.
+Each phase is split into small **tasks**. Do them in order, one at a time, following the workflow in
+`AGENTS.md`. Each task lists the files it touches, what to build, and a **Verify** step that must pass
+before ticking its checkbox. A phase is done when its **Done when** passes. Don't start the next phase
+before that.
+
+Commands below are written for `backend/` as the working directory unless stated otherwise.
 
 ### Phase 1 — Setup
-- [ ] `docker-compose.yml` with `pgvector/pgvector:0.8.7-pg19-trixie`, volume, healthcheck, port 5432.
-- [ ] Run the compatibility checks from §2 (sqlc + Postgres 19, pgvector extension).
-- [ ] `backend/go.mod`, `Makefile`, config loader that fails fast on missing vars.
-- [ ] goose migration `00001_init.sql`; `sqlc.yaml`; `make sqlc` generates code.
-- **Done when:** `make db-up migrate` creates the tables; `go build ./...` passes.
+
+- [ ] **1.1 Postgres in Docker.** `docker-compose.yml` at the repo root: service `postgres`, image
+  `pgvector/pgvector:0.8.7-pg19-trixie`, env `POSTGRES_USER=rag`, `POSTGRES_PASSWORD=rag`,
+  `POSTGRES_DB=rag`, port `5432:5432`, named volume `pgdata` on `/var/lib/postgresql`, healthcheck
+  `pg_isready -U rag -d rag` (interval 5 s).
+  *Verify* (repo root): `docker compose up -d --wait`, then
+  `docker compose exec postgres psql -U rag -d rag -c "CREATE EXTENSION IF NOT EXISTS vector; SELECT extversion FROM pg_extension WHERE extname='vector';"`
+  prints `0.8.7`. (Postgres 18+ images store data under `/var/lib/postgresql/<major>/`; if the
+  container fails to start because of the volume path, check the image docs and note the fix here.)
+- [ ] **1.2 Go module.** `backend/go.mod` with `module leirag` and `go 1.27`. Add sqlc and goose as
+  tools: `go get -tool github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1` and
+  `go get -tool github.com/pressly/goose/v3/cmd/goose@v3.30.2`. Add other dependencies only in the task
+  that first imports them (`go mod tidy` drops unused ones).
+  *Verify:* `go tool sqlc version` and `go tool goose --version` print the pinned versions.
+- [ ] **1.3 Config loader.** `internal/config/config.go`: `Load() (Config, error)` reads every variable
+  in §11 with its default and type (`int`, `float64`, `[]string` for `CORS_ALLOWED_ORIGINS`,
+  `CONDENSE_MODEL` falling back to `CHAT_MODEL`), plus `RequireDB()` / `RequireLLM()` methods that return
+  an error naming the missing variable. `.env` lookup rules in §11. Validate: `EMBED_DIMS > 0`,
+  `TOP_K > 0`, `0 ≤ MIN_SCORE ≤ 1`, no `*` in CORS origins.
+  *Verify:* table-driven tests using `t.Setenv` (defaults, overrides, invalid number, `*` rejected,
+  missing key reported by `RequireLLM`). `go test ./internal/config/` passes.
+- [ ] **1.4 Migration + sqlc.** `migrations/00001_init.sql` exactly as §5; `sqlc.yaml` as §5;
+  `internal/store/queries/laws.sql` and `chunks.sql` with the queries in §5 (all of them now, even ones
+  used later, so the schema is checked once). Commit the generated code.
+  *Verify:* `go tool goose -dir migrations postgres "$DATABASE_URL" up` succeeds;
+  `docker compose exec postgres psql -U rag -d rag -c "\d chunks"` shows both indexes and `tsv`;
+  `go tool sqlc generate` has no errors; `go build ./...` passes. This also covers the sqlc + Postgres 19
+  and HNSW compatibility checks from §2. Record the outcome in §2.
+- [ ] **1.5 Makefile.** `backend/Makefile` with the targets listed in `AGENTS.md` → Commands. It loads
+  `../.env` if present (`-include ../.env` + `export`). Recipes must work in Git Bash on Windows (no
+  bash-only syntax beyond POSIX sh).
+  *Verify:* `make db-up migrate sqlc test` runs cleanly from `backend/`.
+- **Done when:** `make db-up migrate` creates the tables; `go build ./...` and `go vet ./...` pass.
 
 ### Phase 2 — Fetch + parse (no embeddings)
-- [ ] `laws.yaml`, fetcher with disk cache + browser UA + delay.
-- [ ] Windows-1252 decoding; cleaning of `<strike>`/`<s>`/`line-through`.
-- [ ] Structure parser (hierarchy path + articles + notes).
-- [ ] Source link per article (real anchor or text fragment), `aliases` in `laws.yaml`.
-- [ ] Unit tests with small HTML fixtures in `internal/planalto/testdata/` (revoked text, `Art. 7º-A`,
-      `§ único`, incisos, accents).
-- **Done when:** `ingest --dry-run --law cdc` prints ~119 articles (CDC has arts. 1–119) with correct
-  paths, no revoked text, correct accents; spot-check Art. 49 and Art. 6 manually, and open their source
-  links. Then all 8 laws parse without errors.
+
+- [ ] **2.1 `laws.yaml` + loader.** `data/laws.yaml` with all 8 laws from §4: `slug`, `title`,
+  `short_name`, `url`, `aliases` (lowercase). Loader `internal/planalto/laws.go`:
+  `LoadLaws(path) ([]Law, error)`; error on duplicate slug or empty field.
+  *Verify:* unit test loading a small YAML from `testdata/`.
+- [ ] **2.2 Canonical article ids.** `internal/lawref/lawref.go`: `NormalizeArticle`, `ArticleNumber`
+  (§4).
+  *Verify:* table test with every example in §4 passes.
+- [ ] **2.3 Fetcher with cache.** `internal/planalto/fetch.go`: `Fetcher{Client *http.Client, CacheDir,
+  UserAgent string, Delay time.Duration}` and `Get(ctx, slug, url string, refetch bool) ([]byte, error)`.
+  Cache hit → read the file, no request. Rules in §6 step 1. Use a current desktop Chrome UA string.
+  *Verify:* unit tests against `httptest.Server` (cache hit makes no request; retry after a 500;
+  User-Agent header sent). Then once, by hand: `go run ./cmd/ingest --law cdc --dry-run` creates
+  `data/raw/cdc.htm`; a second run logs a cache hit and makes no request.
+- [ ] **2.4 Decode + clean.** `internal/planalto/clean.go`: `Decode([]byte) (string, error)`
+  (Windows-1252 → UTF-8) and `Blocks(html string) ([]string, error)` (§6 steps 2–3).
+  *Verify:* fixture test: a hand-written Windows-1252 file containing `ção` (bytes `E7 E3 6F`), a
+  `<strike>`, an `<s>`, a `<del>` and a `style="text-decoration: line-through"` span. Output has correct
+  accents and none of the revoked text.
+- [ ] **2.5 Real fixtures.** Cut small excerpts (< 20 KB each) from the cached raw files into
+  `internal/planalto/testdata/`: CDC arts. 1–7 and 49, LGPD art. 7 (has revoked text and `line-through`),
+  CLT around art. 59-A, CC around art. 1.000, CF arts. 249–250 plus the ADCT heading, one quoted-article
+  block (CDC art. 110). **Copy bytes, don't re-save through an editor** (that converts to UTF-8): use a
+  small Go test helper or `head -c`/`tail -c`/`dd` on the raw file. `.gitattributes` keeps `testdata/`
+  binary.
+  *Verify:* `file`/a hex dump shows Windows-1252 bytes (e.g. `E7` for `ç`), not UTF-8 (`C3 A7`).
+- [ ] **2.6 Parser.** `internal/planalto/parse.go`: `Parse(blocks []string, law Law) ([]Article, error)`
+  with `Article{Article, Ordinal, Path, Content, Notes, SourceURL}`, following every rule in §6 step 4
+  (source link included).
+  *Verify:* fixture tests assert: CDC Art. 49 content and path; `Art. 7-A`-style ids; `Parágrafo único`
+  stays inside its article; incisos stay inside; notes extracted and removed from content; vetoed and
+  revoked articles dropped; quoted article not split out; CF stops before ADCT; `Art. 1.000` →
+  `Art. 1000`; duplicate ids return an error.
+- [ ] **2.7 Chunker.** `internal/rag/chunk.go`: `Chunk(law Law, arts []Article) []Chunk`, §6 step 5.
+  *Verify:* unit tests: short article = 1 chunk with `part = 0`; a 15,000-char synthetic article splits
+  on `§` boundaries into parts `1..n`, each starting with the caput, each ≤ ~6,000 chars;
+  `embed_text` format exact.
+- [ ] **2.8 `cmd/ingest --dry-run`.** Flags `--law`, `--dry-run`, `--refetch`; output format in §6.
+  *Verify:* `go run ./cmd/ingest --law cdc --dry-run` runs without `.env`.
+- [ ] **2.9 All 8 laws.** Run the dry run for every law and fix the parser (with a new fixture + test for
+  each fix) until the checks below pass. Expected last article of each law: CF 250, CDC 119, CLT 922,
+  CC 2046, CP 361, LGPD 65, ECA 267, Inquilinato 90.
+  *Verify per law:* no error; the highest article number equals the expected last article; no line
+  contains `(VETADO)` as the whole content; no garbled accents (`Ã§`, `Ã£`, `�`); spot-check 3 articles
+  against Planalto in the browser (text matches, struck text absent, source link opens the right spot).
+- **Done when:** `ingest --dry-run --law cdc` prints roughly 110–120 articles with correct paths, no
+  revoked text, correct accents; Art. 49 and Art. 6 match Planalto and their source links work; all 8
+  laws pass 2.9. Write the parsed article counts per law into §4's table (new column).
 
 ### Phase 3 — Embed + store
-- [ ] OpenCode embeddings client (batching, `dimensions`, retries).
-- [ ] Hash-based skip; upsert; stale deletion; per-law transaction.
-- **Done when:** full ingest completes; second run embeds **0** chunks; `SELECT count(*) FROM chunks`
-  matches the parsed article count.
+
+- [ ] **3.1 Embeddings client.** `internal/llm/llm.go` defines
+  `type Embedder interface { Embed(ctx context.Context, inputs []string) ([][]float32, Usage, error) }`.
+  `internal/llm/embed.go` implements it with `openai-go/v3` (base URL, key, model, dims from config),
+  batching and retries from §6 step 6. `internal/llm/fake.go` has a deterministic fake (e.g. vector from
+  a hash of the input) for tests.
+  *Verify:* unit tests against `httptest.Server` (batching splits 130 inputs into 64+64+2; retry on 429;
+  wrong dimension count is an error). One manual call embeds `"teste"` and prints `len = 1024`.
+- [ ] **3.2 Store sync.** `internal/rag/ingest.go` (or `cmd/ingest`): the per-law algorithm in §6 step 7,
+  using `Embedder` and the sqlc queries; pgx pool with `AfterConnect` registering pgvector (§5).
+  *Verify:* integration test (`//go:build integration`, run with `go test -tags integration ./...`
+  against Docker Postgres, fake embedder): first sync inserts N chunks; second sync embeds 0; changing
+  one chunk's content re-embeds exactly 1; removing one article deletes exactly 1.
+- [ ] **3.3 Full ingest.** `make ingest` for all laws.
+  *Verify:* report lines printed; second `make ingest` reports `0 embedded` for every law;
+  `SELECT l.slug, count(*) FROM chunks c JOIN laws l ON l.id = c.law_id GROUP BY 1;` matches the dry-run
+  chunk counts.
+- **Done when:** full ingest completes, the second run embeds 0 chunks, DB counts match the dry run.
 
 ### Phase 4 — Retrieval + eval
-- [ ] `eval/questions.yaml` + `cmd/eval`; `/api/search` or a CLI `search "pergunta"`.
-- [ ] Vector-only `SearchChunks` → record the baseline.
-- [ ] Query instruction prefix → record.
-- [ ] `SearchChunksFTS` + RRF merge → record.
-- [ ] Article lookup (`articleref.go` + `GetChunksByArticle`, table-driven unit tests) → record.
-- **Done when:** all four rows are in `docs/EVAL_LOG.md` and the final setup reaches Hit@6 ≥ 0.8.
-  Keep a step only if it helps (or is neutral and needed, like article lookup for exact references).
+
+- [ ] **4.1 Eval set.** `eval/questions.yaml` with 25–30 entries as described in §10: ≥ 2 per law,
+  ~5 with explicit article references, 3–4 with `expect: []`. Every `expect` checked against the dry-run
+  output (§10). **Stop and ask the user to review the file** before 4.3.
+  *Verify:* a unit test loads the file and checks every `expect.law` exists in `laws.yaml` and every
+  `expect.article` equals `lawref.NormalizeArticle(expect.article)`.
+- [ ] **4.2 Retriever + `cmd/eval`.** `internal/rag/retrieve.go`:
+  `Retriever.Retrieve(ctx, question string, opts Options) ([]Result, error)` where `Options` has
+  `Instruction`, `FTS`, `ArticleLookup` booleans (all off for now). `cmd/eval` loads the questions, runs
+  retrieval, prints the metrics table (§10) and misses; `--query` mode; flags `--no-instruction`,
+  `--no-fts`, `--no-article-lookup` (unimplemented steps are simply off).
+  *Verify:* unit test of the metric math on a hand-made result list (known Hit@k/MRR).
+- [ ] **4.3 Baseline (vector only).** Run `make eval`, append the entry to `docs/EVAL_LOG.md`.
+- [ ] **4.4 Query instruction.** Implement §7 step 2. Run eval with and without `--no-instruction`;
+  log both.
+- [ ] **4.5 Hybrid (FTS + RRF).** `internal/rag/rrf.go`: pure function
+  `MergeRRF(vector, fts []Result, k int, topK int) []Result` setting `match` (`vector`/`fts`/`both`) and
+  keeping the vector score. Unit test with a hand-computed example. Run eval, log.
+- [ ] **4.6 Article lookup.** `internal/rag/articleref.go` (§7 step 4) with the example table as a
+  unit test; direct hits first, dedupe, cap at `TOP_K`. Run eval, log.
+- [ ] **4.7 Calibrate `MIN_SCORE` (first pass).** From the eval output, print the best vector score of
+  each answerable and each no-answer question; pick a value that keeps all answerable questions above
+  it (loose filter, §7). Write the value in `.env.example` and the reasoning in `EVAL_LOG.md`.
+- **Done when:** all rows are in `docs/EVAL_LOG.md` and the final setup reaches Hit@6 ≥ 0.8. Keep a step
+  only if it helps (or is neutral and needed, like article lookup for exact references). If Hit@6 stays
+  below 0.8, stop and report the misses to the user instead of tuning blindly.
 
 ### Phase 5 — API with streaming + conversation memory
-- [ ] Prompt builder, streaming chat client, SSE handler, disconnect handling.
-- [ ] Not-found in two layers: `MIN_SCORE` pre-check + fixed sentence detection → `done.not_found`.
-- [ ] CORS middleware from `CORS_ALLOWED_ORIGINS`, with `httptest` cases for allowed/disallowed preflight.
-- [ ] Conversation memory: `history` + `conversation_id` in the request, condense step with fallback,
-      history window in the answer prompt, `meta` event.
-- [ ] Structured logging (`log/slog`): question, standalone question, chunk ids, scores, latency,
-      tokens, cost.
-- [ ] Follow-up cases added to the eval set; `make eval` reports them with and without condensing.
-- **Done when:** `curl -N -X POST localhost:8080/api/ask -d '{"conversation_id":"…","question":"..."}'`
-  streams `meta → sources → token… → done`; an off-topic question returns the not-found message without
-  an LLM call; the follow-up "E se eu comprei na loja física?" (with CDC history) retrieves CDC articles.
+
+- [ ] **5.1 Server skeleton.** `internal/httpapi/server.go` (`NewRouter(deps) *gin.Engine`),
+  `cors.go` (§8), `cmd/api/main.go` (`http.Server` settings from §8, graceful shutdown on Ctrl+C).
+  Routes `GET /health` and `GET /api/laws`.
+  *Verify:* `httptest` tests: allowed preflight → 204 + `Access-Control-Allow-Origin`; disallowed →
+  no header; `/health` → 200 with a fake DB pinger. Manual: the two `curl` checks in §8.
+- [ ] **5.2 `POST /api/search`.** Body `{"question": "...", "laws": []}`; returns
+  `{"results": [...same fields as the sources event...]}`. No LLM except the embedding.
+- [ ] **5.3 Prompt builder.** `internal/rag/prompt.go`:
+  `BuildMessages(question string, history []Turn, results []Result) []Message` (system, history, user
+  with `<contexto>`), exactly the texts in §7.
+  *Verify:* golden-file test (`testdata/prompt_*.golden`), regenerate with `go test -update`.
+- [ ] **5.4 Chat streaming client.** `ChatStreamer` interface in `internal/llm/llm.go`:
+  `Stream(ctx, req ChatRequest, onToken func(string) error) (Usage, error)` and
+  `Complete(ctx, req ChatRequest) (string, Usage, error)` (for condense). Headers from §7 "Chat call".
+  Only `delta.content` is forwarded. Fake implementation for tests.
+  *Verify:* `httptest.Server` replaying a recorded SSE stream with `reasoning` and `content` deltas:
+  only content reaches `onToken`; usage parsed from the last chunk.
+- [ ] **5.5 `POST /api/ask` (single turn).** Request validation (§3 step 1), retrieval, not-found
+  pre-check, events `meta → sources → token… → done`, `error` event, disconnect cancels upstream.
+  `meta.standalone_question` equals the question when there is no history.
+  *Verify:* handler test with fake retriever + fake streamer asserting the exact event sequence; a
+  not-found case makes zero streamer calls. Manual `curl -N` from the Done criteria.
+- [ ] **5.6 Conversation memory.** `internal/rag/memory.go`: `TruncateHistory`, `Condense` (§7) with
+  5 s timeout and fallback.
+  *Verify:* unit tests: history longer than `HISTORY_TURNS` is cut to the last pairs; condense error and
+  timeout both use the fallback; empty history skips the LLM call.
+- [ ] **5.7 Logging.** One `slog` record per request with the fields in §3 step 10. Never log the API key
+  or full history.
+- [ ] **5.8 Follow-up eval.** Add the 4–5 follow-up cases (§10); `make eval` reports them with and
+  without condensing (`--no-condense`). Log in `EVAL_LOG.md`.
+- **Done when:** `curl -N -X POST localhost:8080/api/ask -H "Content-Type: application/json"
+  -d '{"conversation_id":"…","question":"..."}'` streams `meta → sources → token… → done`; an off-topic
+  question returns the not-found message without an LLM call; the follow-up "E se eu comprei na loja
+  física?" (with CDC history) retrieves CDC articles.
 
 ### Phase 6 — Frontend (chat)
-- [ ] TanStack Start app calling the Go API directly (`VITE_API_URL`), SSE parsing, chat message list
-      with per-message sources, stop button, "Nova conversa", history sent on every request.
-- [ ] No CORS errors in the browser console; the preflight `OPTIONS` shows `204` in DevTools → Network.
+
+- [ ] **6.1 Scaffold.** Official TanStack Start template in `frontend/` (React, TypeScript, Tailwind, no
+  extra add-ons), bumped to the versions in §2. Dev server on port 3000. `frontend/.env.example` with
+  `VITE_API_URL=http://localhost:8080`. TypeScript 7 check from §2; record the outcome there.
+  *Verify:* `npm run build` and `npx tsc --noEmit` pass; `npm run dev` shows the page.
+- [ ] **6.2 SSE client.** `frontend/src/lib/ask.ts`: `ask(req, handlers, signal)` using `fetch` +
+  `ReadableStream` (§9), parsing `event:`/`data:` frames that may be split across chunks.
+  *Verify:* a small test (Vitest, the only test dependency) feeding a stream split at awkward byte
+  positions, including inside a multi-byte UTF-8 character.
+- [ ] **6.3 Chat UI.** Route `/` with everything in §9 (messages, streaming Markdown, Parar, Nova
+  conversa, history, `conversation_id`, disclaimer, "Busca:" line).
+- [ ] **6.4 Sources and citations.** Per-message sources panel; `[CDC, art. 49]` in the answer links to
+  the matching source (match with the same normalization as `lawref`, ported to TS in
+  `frontend/src/lib/lawref.ts`).
 - **Done when:** asking "Posso devolver um produto comprado pela internet?" streams an answer citing
-  `[CDC, art. 49]` with a working source link, and the follow-up "E se eu comprei na loja física?"
-  answers in context (showing the rewritten search question).
+  `[CDC, art. 49]` with a working source link; the follow-up "E se eu comprei na loja física?" answers
+  in context (showing the rewritten search question); the browser console has no CORS errors and
+  DevTools → Network shows the `OPTIONS` preflight with `204`.
 
 ### Phase 7 — Quality pass
-- [ ] Check citations only reference retrieved articles (post-check in Go; flag otherwise).
-- [ ] Eval answer mode (`--answers`): citation validity, citation recall, not-found accuracy.
-- [ ] Tune `MIN_SCORE`, `TOP_K`, `RETRIEVE_CANDIDATES`, embed-text prefix, query instruction, chunk
-      splitting using the eval set.
+
+- [ ] **7.1 Citation post-check.** `internal/rag/citations.go`: extract citations with
+  `\[([A-Za-z]+),\s*arts?\.\s*([^\]]+)\]`, normalize law (short_name, case-insensitive) and article
+  (`lawref`), compare with the retrieved set. Invalid citations are logged and listed in
+  `done.invalid_citations` (new optional field; update §8).
+  *Verify:* unit tests (valid, wrong article, unknown law, `arts. 5º e 6º`).
+- [ ] **7.2 Eval answer mode** (`--answers`): citation validity, citation recall, not-found accuracy
+  (§10). Log a "before tuning" entry.
+- [ ] **7.3 Tuning.** Try `MIN_SCORE`, `TOP_K`, `RETRIEVE_CANDIDATES`, embed-text prefix, query
+  instruction and chunk splitting, **one change at a time**, logging each run. Changing the embed-text
+  prefix or chunking re-embeds everything: ask the user first.
 - **Done when:** answer-mode metrics are recorded in `EVAL_LOG.md` before and after tuning.
 
 ### Phase 8 — Law filters
-- [ ] Optional `laws` filter in API and UI, applied to all retrievers.
-- **Done when:** filtering by `cdc` only ever returns CDC sources.
+
+- [ ] **8.1 API.** Optional `laws[]` (slugs) in `/api/ask` and `/api/search`; unknown slug → 400. Add a
+  `law_id = ANY($n)` filter to the three retrieval queries (new sqlc queries or a nullable array
+  parameter). With HNSW, a filter can return fewer than `k` rows: set `hnsw.ef_search` to at least
+  `RETRIEVE_CANDIDATES * 4` in that query's transaction (`SET LOCAL`), or enable iterative scans
+  (`SET LOCAL hnsw.iterative_scan = relaxed_order`, pgvector ≥ 0.8).
+- [ ] **8.2 UI.** Checkboxes for laws (from `GET /api/laws`), sent with every request.
+- **Done when:** filtering by `cdc` only ever returns CDC sources, and still returns `TOP_K` results.
 
 ### Later / optional
 - Reranking (LLM-based or cross-encoder).
 - Server-side conversation storage (`conversations` / `messages` tables), history list in the UI.
 - Summarizing older turns instead of a fixed window.
 - Neighbor expansion (include adjacent articles via `GetNeighbors`).
+- ADCT of the Constitution (needs its own article namespace, e.g. a separate `adct` law entry).
+- Accent-insensitive full-text search (`unaccent` extension + custom text search config).
+- Expanding article ranges in questions (`arts. 5 a 7`).
 - More laws via Senado Dados Abertos API; scheduled re-ingest.
 - Rate limiting; Docker images for API and frontend.
 
