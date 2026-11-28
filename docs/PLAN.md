@@ -969,7 +969,7 @@ Commands below are written for `backend/` as the working directory unless stated
   accepted but ignored until phase 8.
   *Verify:* `httptest` tests with a fake searcher cover success, empty results, invalid question and
   retrieval failure; assert the seven-field JSON shape and that no ask/chat handler is called.
-- [ ] **5.3 Prompt builder.** `internal/rag/prompt.go`:
+- [x] **5.3 Prompt builder.** `internal/rag/prompt.go`:
   `BuildMessages(question string, history []Turn, results []Result) []Message` (system, history, user
   with `<contexto>`), exactly the texts in §7.
   *Verify:* golden-file test (`testdata/prompt_*.golden`), regenerate with `go test -update`.
