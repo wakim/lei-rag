@@ -37,13 +37,8 @@ type ChatRequest struct {
 	Messages       []ChatMessage
 }
 
-// ChatUsage is the token usage actually reported by the provider. Cost stays
-// nil when the provider does not report one; no tokens or cost are estimated.
-type ChatUsage struct {
-	PromptTokens     int64    `json:"prompt_tokens"`
-	CompletionTokens int64    `json:"completion_tokens"`
-	Cost             *float64 `json:"cost,omitempty"`
-}
+// ChatUsage is an alias kept for the pre-5.5 HTTP handler.
+type ChatUsage = Usage
 
 // ChatStream iterates over the content deltas of one upstream chat call.
 // Reasoning deltas are never exposed through Text.
@@ -55,24 +50,30 @@ type ChatStream interface {
 	Close() error
 }
 
-// ChatStreamer opens a streaming chat completion. Opening the stream is a
+// LegacyChatStreamer opens a streaming chat completion. Opening the stream is a
 // separate step so setup failures can be reported as plain HTTP errors before
-// any SSE response is started.
-type ChatStreamer interface {
+// any SSE response is started. The current POST /api/ask handler uses this
+// contract until task 5.5 replaces it.
+type LegacyChatStreamer interface {
 	Stream(ctx context.Context, req ChatRequest) (ChatStream, error)
 }
 
-// OpenCodeChat is a ChatStreamer backed by the OpenCode Go OpenAI-compatible
-// API. Model, base URL and API key all come from config.Config.
-type OpenCodeChat struct {
+// legacyOpenCodeChat is the iterator-based client used by the existing handler.
+// Model, base URL and API key all come from config.Config.
+type legacyOpenCodeChat struct {
 	client *openai.Client
 	model  string
 }
 
-var _ ChatStreamer = (*OpenCodeChat)(nil)
+var _ LegacyChatStreamer = (*legacyOpenCodeChat)(nil)
 
-// NewOpenCodeChatStreamer builds a chat streamer from the application config.
-func NewOpenCodeChatStreamer(cfg config.Config) (*OpenCodeChat, error) {
+// NewLegacyOpenCodeChatStreamer builds the iterator-based client required by
+// the current POST /api/ask handler.
+func NewLegacyOpenCodeChatStreamer(cfg config.Config) (LegacyChatStreamer, error) {
+	return newLegacyOpenCodeChat(cfg)
+}
+
+func newLegacyOpenCodeChat(cfg config.Config) (*legacyOpenCodeChat, error) {
 	if err := cfg.RequireLLM(); err != nil {
 		return nil, err
 	}
@@ -84,35 +85,19 @@ func NewOpenCodeChatStreamer(cfg config.Config) (*OpenCodeChat, error) {
 		option.WithBaseURL(cfg.OpenCodeBaseURL),
 		option.WithMaxRetries(0),
 	)
-	return &OpenCodeChat{client: &client, model: cfg.ChatModel}, nil
+	return &legacyOpenCodeChat{client: &client, model: cfg.ChatModel}, nil
 }
 
 // Stream opens the upstream request and returns an iterator over its deltas.
 // An error here means no stream was established, so callers can still answer
 // with a normal JSON error.
-func (c *OpenCodeChat) Stream(ctx context.Context, req ChatRequest) (ChatStream, error) {
-	if err := ctx.Err(); err != nil {
+func (c *legacyOpenCodeChat) Stream(ctx context.Context, req ChatRequest) (ChatStream, error) {
+	if err := validateChatRequest(ctx, req); err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(req.ConversationID) == "" {
-		return nil, fmt.Errorf("conversation id is empty")
-	}
-	if len(req.Messages) == 0 {
-		return nil, fmt.Errorf("chat request has no messages")
-	}
-
-	messages := make([]openai.ChatCompletionMessageParamUnion, 0, len(req.Messages))
-	for i, message := range req.Messages {
-		switch message.Role {
-		case "system":
-			messages = append(messages, openai.SystemMessage(message.Content))
-		case "user":
-			messages = append(messages, openai.UserMessage(message.Content))
-		case "assistant":
-			messages = append(messages, openai.AssistantMessage(message.Content))
-		default:
-			return nil, fmt.Errorf("message %d has unsupported role %q", i, message.Role)
-		}
+	messages, err := buildChatMessages(req.Messages)
+	if err != nil {
+		return nil, err
 	}
 
 	stream := c.client.Chat.Completions.NewStreaming(ctx, openai.ChatCompletionNewParams{
@@ -129,6 +114,36 @@ func (c *OpenCodeChat) Stream(ctx context.Context, req ChatRequest) (ChatStream,
 		return nil, fmt.Errorf("start chat stream: %w", err)
 	}
 	return &openCodeChatStream{stream: stream}, nil
+}
+
+func validateChatRequest(ctx context.Context, req ChatRequest) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if strings.TrimSpace(req.ConversationID) == "" {
+		return fmt.Errorf("conversation id is empty")
+	}
+	if len(req.Messages) == 0 {
+		return fmt.Errorf("chat request has no messages")
+	}
+	return nil
+}
+
+func buildChatMessages(messages []ChatMessage) ([]openai.ChatCompletionMessageParamUnion, error) {
+	params := make([]openai.ChatCompletionMessageParamUnion, 0, len(messages))
+	for i, message := range messages {
+		switch message.Role {
+		case "system":
+			params = append(params, openai.SystemMessage(message.Content))
+		case "user":
+			params = append(params, openai.UserMessage(message.Content))
+		case "assistant":
+			params = append(params, openai.AssistantMessage(message.Content))
+		default:
+			return nil, fmt.Errorf("message %d has unsupported role %q", i, message.Role)
+		}
+	}
+	return params, nil
 }
 
 // openCodeChatStream adapts the SDK stream to ChatStream. It deliberately reads
@@ -174,11 +189,17 @@ func (s *openCodeChatStream) Close() error {
 // captureUsage records provider usage only when the provider actually reported
 // it. A cost is forwarded only when present as a finite JSON number.
 func (s *openCodeChatStream) captureUsage(chunk openai.ChatCompletionChunk) {
-	reported := chunk.Usage
-	if !reported.JSON.PromptTokens.Valid() && !reported.JSON.CompletionTokens.Valid() {
+	if !chunk.Usage.JSON.PromptTokens.Valid() && !chunk.Usage.JSON.CompletionTokens.Valid() {
 		return
 	}
-	usage := ChatUsage{
+	s.usage = usageFromCompletion(chunk.Usage)
+}
+
+func usageFromCompletion(reported openai.CompletionUsage) Usage {
+	if !reported.JSON.PromptTokens.Valid() && !reported.JSON.CompletionTokens.Valid() {
+		return Usage{}
+	}
+	usage := Usage{
 		PromptTokens:     reported.PromptTokens,
 		CompletionTokens: reported.CompletionTokens,
 	}
@@ -191,5 +212,5 @@ func (s *openCodeChatStream) captureUsage(chunk openai.ChatCompletionChunk) {
 	if extra.Cost != nil && !math.IsNaN(*extra.Cost) && !math.IsInf(*extra.Cost, 0) {
 		usage.Cost = extra.Cost
 	}
-	s.usage = usage
+	return usage
 }

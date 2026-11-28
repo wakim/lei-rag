@@ -71,12 +71,12 @@ type errorEvent struct {
 // dependencies. It holds no request state: history is client-side.
 type Handler struct {
 	retriever *rag.Retriever
-	streamer  llm.ChatStreamer
+	streamer  llm.LegacyChatStreamer
 }
 
 // NewHandler wires the retrieval and generation dependencies into an API
 // handler.
-func NewHandler(retriever *rag.Retriever, streamer llm.ChatStreamer) *Handler {
+func NewHandler(retriever *rag.Retriever, streamer llm.LegacyChatStreamer) *Handler {
 	return &Handler{retriever: retriever, streamer: streamer}
 }
 

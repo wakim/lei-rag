@@ -973,7 +973,7 @@ Commands below are written for `backend/` as the working directory unless stated
   `BuildMessages(question string, history []Turn, results []Result) []Message` (system, history, user
   with `<contexto>`), exactly the texts in §7.
   *Verify:* golden-file test (`testdata/prompt_*.golden`), regenerate with `go test -update`.
-- [ ] **5.4 Chat streaming client.** `ChatStreamer` interface in `internal/llm/llm.go`:
+- [x] **5.4 Chat streaming client.** `ChatStreamer` interface in `internal/llm/llm.go`:
   `Stream(ctx, req ChatRequest, onToken func(string) error) (Usage, error)` and
   `Complete(ctx, req ChatRequest) (string, Usage, error)` (for condense). Headers from §7 "Chat call".
   Only `delta.content` is forwarded. Fake implementation for tests.
