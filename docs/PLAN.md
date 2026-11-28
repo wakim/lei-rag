@@ -3,7 +3,7 @@
 A learning project: a Retrieval-Augmented Generation (RAG) assistant that answers questions about
 Brazilian **federal** legislation, citing the exact articles it used.
 
-Status: **Phase 4 complete — P4.2 and baseline verified; Phase 5 pending**.
+Status: **Phase 4 complete — P4.2 and baseline verified; P5.1 complete, remaining Phase 5 work pending**.
 Last updated: 2026-11-28.
 
 Implementation progress is tracked in [BACKLOG.md](BACKLOG.md).
@@ -646,7 +646,7 @@ the manual dry-run or smoke checks listed for the phase.
   retrieval false positives, recorded separately in `EVAL_LOG.md` without tuning.
 
 ### Phase 5 — API with streaming + conversation memory
-- [ ] Prompt builder, streaming chat client, SSE handler, not-found guardrail, disconnect handling.
+- [x] Prompt builder, streaming chat client, SSE handler, not-found guardrail, disconnect handling.
 - [ ] CORS middleware from `CORS_ALLOWED_ORIGINS`, with manual allowed/disallowed preflight checks (`curl`).
 - [ ] Conversation memory: `history` + `conversation_id` in the request, condense step with fallback,
       history window in the answer prompt, `meta` event.
