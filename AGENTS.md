@@ -43,12 +43,14 @@ backend/data/laws.yaml          list of laws to ingest
 backend/data/raw/               cached raw HTML (git-ignored)
 backend/eval/questions.yaml     retrieval eval set
 frontend/                       TanStack Start app
-docs/                           PLAN.md, EVAL_LOG.md
+docs/                           PLAN.md, BACKLOG.md, EVAL_LOG.md
 ```
 
 ## Commands
 
-The project isn't scaffolded yet (Phase 1 creates these). Makefile targets, run from `backend/`:
+A backend implementation from `phase-2/fetch-parse` has been integrated, but it predates this
+workflow and must be reconciled with the task contracts and tests below before further work.
+Makefile targets, run from `backend/`:
 
 | Target | Raw command (run from `backend/`) |
 |---|---|

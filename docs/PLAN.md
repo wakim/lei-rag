@@ -3,9 +3,16 @@
 A learning project: a Retrieval-Augmented Generation (RAG) assistant that answers questions about
 Brazilian **federal** legislation, citing the exact articles it used.
 
-Status: **planning** (nothing implemented yet). Last updated: 2026-11-28.
+Status: **legacy backend integrated; reconciliation with the current task plan pending**.
+Last updated: 2026-11-28.
 
 Work is done task by task from §13, following the workflow in `AGENTS.md`.
+
+> **Integration note (2026-11-28):** `phase-2/fetch-parse` was merged into `main` with its
+> ingestion, retrieval, evaluation and first-turn streaming API implementation. That code predates
+> the current task contracts, Docker workflow, `lawref` requirement and test strategy. The §13
+> checkboxes therefore remain open until each current Verify step is satisfied. Historical results
+> are preserved in `BACKLOG.md` and `EVAL_LOG.md`.
 
 ---
 
