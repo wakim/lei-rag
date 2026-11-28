@@ -12,11 +12,11 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 2 fetch + parse reconciliation — PLAN tasks 2.1–2.2 complete
-- **Next task:** 2.3 Fetcher with cache (first unchecked); 5.6 is next within Phase 5
+- **Current phase:** Phase 2 fetch + parse reconciliation — PLAN tasks 2.1–2.3 complete
+- **Next task:** 2.4 Decode + clean (first unchecked); 5.6 is next within Phase 5
 - **In progress:** None
 - **Blocked:** None
-- **Branch:** `phase-2/lawref` (task 2.2)
+- **Branch:** `phase-2/fetcher` (task 2.3)
 - **Container runtime:** Podman 6.1.4
 - **Database:** PostgreSQL 19 + pgvector 0.8.7, running in `rag-postgres-1`
 - **Compose file:** `compose.yaml`
@@ -155,6 +155,26 @@ link, and the store follow-up shows the rewritten search question.
 
 ## Recent progress
 
+- **2026-11-28 — PLAN task 2.3 complete (Fetcher with cache):** Reconciled
+  `internal/planalto/fetch.go` with the four-field exported `Fetcher` contract and
+  kept the existing 60 s request timeout, desktop Chrome User-Agent, sequential
+  delay and three-attempt reset/5xx retry policy. Cache hits now log the slug and
+  path; `cmd/ingest` explicitly configures the 2 s production delay. Added
+  deterministic `httptest.Server` tests for cache hit without a request, retry
+  after a 500, configured User-Agent and `--refetch`; the retry test also proves
+  cache creation in a nested temporary directory.
+  - **Verification:** Go 1.27.4 and GNU Make 4.4.1 from Git Bash, supplied only
+    through the session PATH: `go test -v ./internal/planalto/`, `make check` and
+    `git diff --check` passed. No Planalto, PostgreSQL, LLM, ingest or eval call
+    was made by the tests. Two manual `go run ./cmd/ingest --law cdc --dry-run`
+    runs with unreachable proxies both logged `INFO cache hit`, printed 130
+    articles/chunks and zero embeddings/tokens, and left the cache SHA-256
+    unchanged. `backend/data/raw/cdc.htm` already existed before the task
+    (170,672 bytes), so no manual download was needed.
+  - **Independent review:** PASS — no findings.
+  - **Next task:** 2.4 Decode + clean. Parser, decode/clean, lawref, chunking,
+    retrieval, embeddings, evaluation, dependencies and infrastructure were not
+    changed.
 - **2026-11-28 — PLAN task 2.2 complete (Canonical article ids):** Added
   `internal/lawref/lawref.go` with `NormalizeArticle` and `ArticleNumber`. Article
   labels use the PLAN §4 number pattern, remove ordinal markers and thousands

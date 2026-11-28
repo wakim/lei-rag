@@ -95,7 +95,11 @@ func run(ctx context.Context, slug string, dryRun, refetch bool) error {
 	}
 
 	d := deps{
-		fetcher: planalto.Fetcher{CacheDir: cacheDir},
+		fetcher: planalto.Fetcher{
+			CacheDir:  cacheDir,
+			UserAgent: planalto.DefaultUserAgent,
+			Delay:     planalto.DefaultDelay,
+		},
 		dryRun:  dryRun,
 		refetch: refetch,
 	}

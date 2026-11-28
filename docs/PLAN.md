@@ -872,7 +872,7 @@ Commands below are written for `backend/` as the working directory unless stated
 - [x] **2.2 Canonical article ids.** `internal/lawref/lawref.go`: `NormalizeArticle`, `ArticleNumber`
   (§4).
   *Verify:* table test with every example in §4 passes.
-- [ ] **2.3 Fetcher with cache.** `internal/planalto/fetch.go`: `Fetcher{Client *http.Client, CacheDir,
+- [x] **2.3 Fetcher with cache.** `internal/planalto/fetch.go`: `Fetcher{Client *http.Client, CacheDir,
   UserAgent string, Delay time.Duration}` and `Get(ctx, slug, url string, refetch bool) ([]byte, error)`.
   Cache hit → read the file, no request. Rules in §6 step 1. Use a current desktop Chrome UA string.
   *Verify:* unit tests against `httptest.Server` (cache hit makes no request; retry after a 500;

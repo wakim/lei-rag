@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -28,13 +29,13 @@ const (
 )
 
 // Fetcher downloads law HTML and caches the raw bytes on disk. Reuse one
-// Fetcher for a whole ingest run so the delay applies between all requests.
+// Fetcher for a whole ingest run so Delay applies between all requests. A zero
+// Delay disables waiting; law ingestion sets DefaultDelay explicitly.
 type Fetcher struct {
-	Client       *http.Client
-	CacheDir     string
-	UserAgent    string
-	Delay        time.Duration
-	RetryBackoff time.Duration // initial backoff; tests may shorten it
+	Client    *http.Client
+	CacheDir  string
+	UserAgent string
+	Delay     time.Duration
 
 	mu          sync.Mutex
 	lastRequest time.Time
@@ -63,6 +64,7 @@ func (f *Fetcher) Get(ctx context.Context, slug, url string, refetch bool) ([]by
 	if !refetch {
 		data, err := os.ReadFile(path)
 		if err == nil {
+			slog.Info("cache hit", "slug", slug, "path", path)
 			return data, nil
 		}
 		if !errors.Is(err, os.ErrNotExist) {
@@ -101,13 +103,7 @@ func (f *Fetcher) download(ctx context.Context, url string) ([]byte, error) {
 		ua = DefaultUserAgent
 	}
 	delay := f.Delay
-	if delay <= 0 {
-		delay = DefaultDelay
-	}
-	backoff := f.RetryBackoff
-	if backoff <= 0 {
-		backoff = DefaultRetryBackoff
-	}
+	backoff := DefaultRetryBackoff
 
 	var lastErr error
 	for attempt := 0; attempt < maxAttempts; attempt++ {
