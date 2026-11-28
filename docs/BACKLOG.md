@@ -9,7 +9,7 @@ checklist in `PLAN.md` §13 aligned.
 ## Progress snapshot
 
 - **Current phase:** Phase 2 — Fetch and parse
-- **Completed:** 5 of 21 active planned items (22 original; P2.4 Removed)
+- **Completed:** 7 of 21 active planned items (22 original; P2.4 Removed)
 - **In progress:** None
 - **Blocked:** None
 - **Branch:** `phase-2/fetch-parse`
@@ -44,12 +44,14 @@ command equivalents on 2026-11-28 (see Recent progress).
 | ID | Status | Work item | Acceptance / verification |
 |---|---|---|---|
 | P2.1 | Done | Laws catalog and cached fetcher | Eight-law catalog with YAML v4.0.0 loader validation; Chrome 159 browser User-Agent; disk cache with `--refetch`; 60 s timeout, ≥ 2 s delay, 3-attempt retry with backoff. Final `gofmt -l .`, `go vet ./...`, `go build ./...` all exit 0. |
-| P2.2 | Pending | Windows-1252 decoding and HTML cleaning | Accents decode correctly; revoked text is removed from the dry-run output. |
-| P2.3 | Pending | Structure parser | Hierarchy paths, canonical articles, notes, and source links are extracted. |
+| P2.2 | Done | Windows-1252 decoding and HTML cleaning | New `internal/planalto/decode.go` (charmap.Windows1252 → UTF-8) and `clean.go` (goquery: strips revoked `strike`/`s`/`del`/`line-through`, header table, scripts, images; normalized `<p>` blocks joined by newlines). goquery v1.14.0 and x/text v0.44.0 added. Manual check on cached CDC HTML: 547 cleaned blocks, accents and Art. 6 / Art. 49 intact, header and revoked text absent; synthetic edge checks passed. Independent review passed with no findings. Portable Go 1.27.4 checks from `backend/`: `gofmt -l .` empty, `go vet ./...`, `go build ./...`, `git diff --check` all exit 0. No automated tests or `go test` run. |
+| P2.3 | Done | Structure parser | Hierarchy parser for PARTE / LIVRO / TÍTULO / CAPÍTULO / SEÇÃO / SUBSEÇÃO paths; canonical and suffixed articles; caput, `§`, `§ único`, incisos and alíneas in one article; annotations in separate `notes`; fully revoked articles discarded; official `SourceURL`. Minimal CLI `--law --dry-run`. CDC parsed from cache with no network. Verified 2026-11-28: CDC dry run exit 0 with 130 articles, all with paths and source links, no empty previews; all eight laws parse. See Recent progress for details. |
 | P2.4 | Removed | Fixture-based parser tests | No longer planned under the no-tests policy; manual dry-run spot checks cover revoked text, `Art. 7º-A`, `§ único`, incisos, and accents. |
 
 **Phase exit:** CDC dry run prints about 119 articles with correct paths and clean text; Art. 49 and
-Art. 6 are spot-checked; all eight laws parse without errors.
+Art. 6 are spot-checked; all eight laws parse without errors. **Verified on 2026-11-28:** the dry run
+printed 130 articles (119 base numbers + 11 suffixed) with correct paths and clean text; Art. 49 and
+Art. 6 were spot-checked and all eight laws parsed without errors (see P2.3).
 
 ---
 
@@ -178,6 +180,46 @@ link, and the store follow-up shows the rewritten search question.
   checks. Re-verified from `backend/` with the portable Go 1.27.4 toolchain: `gofmt.exe -l .` → no
   output, `go.exe vet ./...` → no output, `go.exe build ./...` → no output (all exit 0);
   `git diff --check` → no output, exit 0. No `go test` was run.
+- **2026-11-28 — P2.2 landed:** Added
+  `backend/internal/planalto/decode.go` and `clean.go`. `Decode` converts Windows-1252 bytes to
+  UTF-8 with `golang.org/x/text/encoding/charmap` (`charmap.Windows1252`). `CleanText` uses goquery to
+  remove `<strike>`, `<s>`, `<del>`, and any element whose `style` contains `line-through`, plus the
+  header table, scripts, and images; it extracts normalized `<p>` blocks separated by newlines.
+  goquery v1.14.0 and x/text v0.44.0 were recorded as direct requires (both already listed in PLAN §2).
+  An independent objective review passed with no findings. Manual check against the cached real CDC
+  HTML produced 547 cleaned blocks: accents and Art. 6 / Art. 49 are intact, while the header and
+  revoked text are absent; synthetic edge checks also passed. Portable Go 1.27.4 checks from
+  `backend/`: `gofmt.exe -l .` → no output, `go.exe vet ./...` → exit 0, `go.exe build ./...` → exit 0,
+  `git diff --check` → no output, exit 0. Automated tests are not used in this project and no
+  `go test` was run. The parser/CLI work (P2.3) and full Phase 2 dry-run acceptance were completed
+  separately in P2.3.
+- **2026-11-28 — P2.3 landed (structure parser, dry-run CLI and Phase 2 acceptance):**
+  `backend/internal/planalto/parse.go` and the dry-run-only `backend/cmd/ingest/main.go` were added.
+  `Parse` walks cleaned blocks in order, tracking a PARTE / LIVRO / TÍTULO / CAPÍTULO / SEÇÃO /
+  SUBSEÇÃO path, emits canonical (`Art. 49`) and suffixed (`Art. 42-A`) article numbers, keeps the
+  caput together with its `§`, `§ único`, incisos and alíneas, moves `(Redação dada …)`,
+  `(Incluído …)`, `(Revogado …)`, `(Vide …)` and bare `Vigência` labels into separate `notes`, and
+  drops articles left empty by revocation. Each article carries the official `SourceURL`. The CLI
+  accepts `--law` and `--dry-run` (plus `--refetch`) and prints article, path, source URL and a
+  120-rune preview without embedding.
+  - **Independent review:** the first round found F1–F4 — headings without an ordinal, revocation
+    without parentheses, an orphan `Vigência` label, and an isolated article inside a block. The
+    implementer fixed only `parse.go`. A second independent review returned **PASS**: F1–F4 were
+    resolved and no new findings appeared.
+  - **Orchestrator checks from `backend/`** with the portable Go 1.27.4 toolchain: `gofmt -l .` →
+    no output; `go vet ./...` → exit 0; `go build ./...` → exit 0; `git diff --check` → exit 0.
+  - **CDC dry run** with an invalid proxy / blocked network, reading the cache at
+    `backend/data/raw/cdc.htm`: exit 0; 130 articles = 119 base numbers + 11 suffixed (42-A;
+    54-A–54-G; 104-A–104-C); 130 hierarchy paths and 130 official source links; no empty previews;
+    correct accents; Art. 6 and Art. 49 spot-checked; no occurrence of `Revogad` or `Vigência` in the
+    dry-run content. `Art. 7º-A` does not exist in the CDC; that suffixed-article case was validated
+    synthetically outside the repository during review.
+  - **Other seven laws** were each downloaded once by the fetcher, sequentially with ≥ 2 s
+    intervals, and cached: cf 411; clt 836; cc 956; cp 416; lgpd 79; eca 328; inquilinato 91
+    articles. All exits were 0, with a path and source link for every article and no empty previews;
+    all eight laws parse without errors.
+  - No automated tests or fixtures were created and `go test` was not run. No new dependency was
+    added in P2.3. P2.4 remains **Removed** and Phase 3 has not started.
 
 ---
 

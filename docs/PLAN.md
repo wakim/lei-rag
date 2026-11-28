@@ -3,7 +3,8 @@
 A learning project: a Retrieval-Augmented Generation (RAG) assistant that answers questions about
 Brazilian **federal** legislation, citing the exact articles it used.
 
-Status: **Phase 2 in progress; P2.1 complete**. Last updated: 2026-11-28.
+Status: **Phase 2 complete — P2.1, P2.2 and P2.3 done, exit criteria verified; Phase 3 not started**.
+Last updated: 2026-11-28.
 
 Implementation progress is tracked in [BACKLOG.md](BACKLOG.md).
 
@@ -589,11 +590,14 @@ the manual dry-run or smoke checks listed for the phase.
 
 ### Phase 2 — Fetch + parse (no embeddings)
 - [x] `laws.yaml`, fetcher with disk cache + browser UA + delay.
-- [ ] Windows-1252 decoding; cleaning of `<strike>`/`<s>`/`line-through`.
-- [ ] Structure parser (hierarchy path + articles + notes).
-- **Done when:** `ingest --dry-run --law cdc` prints ~119 articles (CDC has arts. 1–119) with correct
-  paths, no revoked text, correct accents; spot-check Art. 49 and Art. 6 manually. Then all 8 laws parse
-  without errors.
+- [x] Windows-1252 decoding; cleaning of `<strike>`/`<s>`/`line-through`.
+- [x] Structure parser (hierarchy path + articles + notes).
+- **Done when:** `ingest --dry-run --law cdc` prints the articles with correct paths, no revoked text,
+  correct accents; spot-check Art. 49 and Art. 6 manually. Then all 8 laws parse without errors.
+  **Verified on 2026-11-28:** the CDC dry run printed 130 articles (119 base numbers + 11 suffixed:
+  42-A, 54-A–54-G, 104-A–104-C), all with paths and official source links, no empty previews, correct
+  accents, Art. 6 / Art. 49 spot-checked, and no revoked-text or `Vigência` remnants; all eight laws
+  parsed without errors (see BACKLOG, P2.3).
 
 ### Phase 3 — Embed + store
 - [ ] OpenCode embeddings client (batching, `dimensions`, retries).
