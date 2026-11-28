@@ -12,11 +12,11 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 5 in progress — PLAN tasks 5.1–5.5 complete
-- **Next task:** 1.3 Config loader (first unchecked); 5.6 is next within Phase 5
+- **Current phase:** Phase 1 setup reconciliation — PLAN tasks 1.1–1.3 complete
+- **Next task:** 1.4 Migration + sqlc (first unchecked); 5.6 is next within Phase 5
 - **In progress:** None
 - **Blocked:** None
-- **Branch:** `phase-5/ask` (implementation); `docs/audit-plan` (checklist audit)
+- **Branch:** `phase-1/config` (task 1.3)
 - **Container runtime:** Podman 6.1.4
 - **Database:** PostgreSQL 19 + pgvector 0.8.7, running in `rag-postgres-1`
 - **Compose file:** `compose.yaml`
@@ -35,7 +35,7 @@ Status values: **Done**, **In progress**, **Pending**, **Blocked**, **Removed**.
 |---|---|---|---|
 | P1.1 | Done | Podman Compose configuration | `compose.yaml` uses `pgvector/pgvector:0.8.7-pg19-trixie`, port 5432, a named volume, and a healthcheck. `podman compose up -d --wait` reports a healthy container; psql confirms pgvector `0.8.7`. |
 | P1.2 | Done | Compatibility checks from PLAN §2 | Verified 2026-11-28: sqlc v1.31.1 generates against the Postgres 19 migration; server `19.0`, extension `vector 0.8.7`; HNSW index used by `Index Scan` in `EXPLAIN` (rolled-back vector check). Outcomes recorded in PLAN §2. |
-| P1.3 | Done | Go module, Makefile, and config loader | `backend/Makefile`, `go.mod`, `go.sum`, and `internal/config/config.go` are in place. `gofmt -l .` empty, `go vet ./...`, `go build ./...` all exit 0; pgx v5.13.0 and pgvector-go v0.4.1 are direct requires. The original `config_test.go` was removed under the no-tests policy. |
+| P1.3 | Done | Config loader | `Config.Load()` reads every PLAN §11 backend variable with the planned defaults and types, uses the nearest `.env` without mutating the process environment, gives explicit environment values precedence (including empty values), applies the condense-model fallback, and validates dimensions, TOP_K, MIN_SCORE and CORS. `RequireDB()` / `RequireLLM()` name missing variables. Table-driven tests cover defaults, overrides, precedence, `.env` discovery/absence, invalid numbers, validation boundaries and required settings. Portable Go 1.27.4 `gofmt`, `go vet`, `go test`, focused config tests, `go build` and `git diff --check` all pass; no external services were called. |
 | P1.4 | Done | Initial goose migration and sqlc generation | `go tool sqlc generate` exits 0 and produces `internal/store/{db,models,chunks.sql,laws.sql}.go`; `vector` maps to `pgvector.Vector`. `go tool goose ... up` applied `00001_init.sql` to version 1; psql confirms tables, stored `tsv`, and the three planned indexes. |
 
 **Phase exit:** `make db-up migrate` creates the tables; `go build ./...` passes. Verified with raw
@@ -154,6 +154,22 @@ link, and the store follow-up shows the rewritten search question.
 
 ## Recent progress
 
+- **2026-11-28 — PLAN task 1.3 complete (Config loader):** Completed
+  `backend/internal/config/config.go` for all PLAN §11 backend variables, including
+  `EMBED_QUERY_INSTRUCTION`, `RETRIEVE_CANDIDATES`, `RRF_K`, `LOG_LEVEL` and `LAWS_FILE`.
+  `CONDENSE_MODEL` falls back to `CHAT_MODEL`; an explicitly empty query instruction disables
+  the prefix. The loader reads only the nearest `.env`, does not mutate the process environment,
+  and treats explicitly present environment variables as higher priority than file values even
+  when empty. Required per-command checks and the planned numeric/CORS validations remain in
+  place. Table-driven tests isolate environment variables and the working directory and cover
+  defaults, every override, environment/file precedence, fallback, nearest-file discovery,
+  missing `.env`, invalid numbers, validation boundaries and missing required settings. No API,
+  PostgreSQL, Planalto or embedding calls were made.
+  - **Verification:** portable Go 1.27.4 from `backend/`: `gofmt -l .` empty; `go vet ./...`,
+    `go test ./...`, `go test ./internal/config -v`, `go build ./...` and `git diff --check`
+    all exit 0.
+  - **Next task:** 1.4 Migration + sqlc. No retrieval, FTS, RRF, article lookup or task 5.7
+    logging work was added.
 - **2026-11-28:** Podman Compose setup landed — `compose.yaml` runs
   `pgvector/pgvector:0.8.7-pg19-trixie` as `rag-postgres-1` with the `rag_pgdata` volume and a
   healthcheck. `backend/Makefile`, `migrations/00001_init.sql`, `sqlc.yaml`, and the

@@ -13,32 +13,42 @@ import (
 )
 
 const (
-	defaultDatabaseURL     = "postgres://rag:rag@localhost:5432/rag?sslmode=disable"
-	defaultOpenCodeBaseURL = "https://opencode.ai/inference/go/openai/v1/"
-	defaultEmbedModel      = "qwen3-embedding-8b"
-	defaultEmbedDims       = 1024
-	defaultChatModel       = "hy4-flash-free"
-	defaultHistoryTurns    = 4
-	defaultTopK            = 6
-	defaultMinScore        = 0.35
-	defaultAPIAddr         = ":8080"
-	defaultCORSOrigins     = "http://localhost:3000"
+	defaultDatabaseURL           = "postgres://rag:rag@localhost:5432/rag?sslmode=disable"
+	defaultOpenCodeBaseURL       = "https://opencode.ai/inference/go/openai/v1/"
+	defaultEmbedModel            = "qwen3-embedding-8b"
+	defaultEmbedDims             = 1024
+	defaultEmbedQueryInstruction = "Dada uma pergunta sobre legislação brasileira, encontre os artigos de lei que a respondam"
+	defaultChatModel             = "hy4-flash-free"
+	defaultHistoryTurns          = 4
+	defaultTopK                  = 6
+	defaultMinScore              = 0.35
+	defaultRetrieveCandidates    = 20
+	defaultRRFK                  = 60
+	defaultAPIAddr               = ":8080"
+	defaultCORSOrigins           = "http://localhost:3000"
+	defaultLogLevel              = "info"
+	defaultLawsFile              = "data/laws.yaml"
 )
 
 // Config is the complete set of runtime settings for the backend.
 type Config struct {
-	DatabaseURL        string
-	OpenCodeAPIKey     string
-	OpenCodeBaseURL    string
-	EmbedModel         string
-	EmbedDims          int
-	ChatModel          string
-	CondenseModel      string
-	HistoryTurns       int
-	TopK               int
-	MinScore           float64
-	APIAddr            string
-	CORSAllowedOrigins []string
+	DatabaseURL           string
+	OpenCodeAPIKey        string
+	OpenCodeBaseURL       string
+	EmbedModel            string
+	EmbedDims             int
+	EmbedQueryInstruction string
+	ChatModel             string
+	CondenseModel         string
+	HistoryTurns          int
+	TopK                  int
+	MinScore              float64
+	RetrieveCandidates    int
+	RRFK                  int
+	APIAddr               string
+	CORSAllowedOrigins    []string
+	LogLevel              string
+	LawsFile              string
 }
 
 // Load reads configuration from the process environment, falling back to the
@@ -53,12 +63,16 @@ func Load() (Config, error) {
 
 	var cfg Config
 	cfg.DatabaseURL = e.string("DATABASE_URL", defaultDatabaseURL)
-	cfg.OpenCodeAPIKey = e.string("OPENCODE_API_KEY", "")
+	cfg.OpenCodeAPIKey = e.optionalString("OPENCODE_API_KEY")
 	cfg.OpenCodeBaseURL = e.string("OPENCODE_BASE_URL", defaultOpenCodeBaseURL)
 	cfg.EmbedModel = e.string("EMBED_MODEL", defaultEmbedModel)
+	cfg.EmbedQueryInstruction = e.stringWithEmptyOverride("EMBED_QUERY_INSTRUCTION", defaultEmbedQueryInstruction)
 	cfg.ChatModel = e.string("CHAT_MODEL", defaultChatModel)
+	cfg.CondenseModel = e.optionalString("CONDENSE_MODEL")
 	cfg.APIAddr = e.string("API_ADDR", defaultAPIAddr)
 	cfg.CORSAllowedOrigins = e.csv("CORS_ALLOWED_ORIGINS", defaultCORSOrigins)
+	cfg.LogLevel = e.string("LOG_LEVEL", defaultLogLevel)
+	cfg.LawsFile = e.string("LAWS_FILE", defaultLawsFile)
 
 	if cfg.EmbedDims, err = e.integer("EMBED_DIMS", defaultEmbedDims); err != nil {
 		return Config{}, err
@@ -72,12 +86,16 @@ func Load() (Config, error) {
 	if cfg.MinScore, err = e.float("MIN_SCORE", defaultMinScore); err != nil {
 		return Config{}, err
 	}
-
-	condense, ok := e.lookup("CONDENSE_MODEL")
-	if !ok {
-		condense = cfg.ChatModel
+	if cfg.RetrieveCandidates, err = e.integer("RETRIEVE_CANDIDATES", defaultRetrieveCandidates); err != nil {
+		return Config{}, err
 	}
-	cfg.CondenseModel = condense
+	if cfg.RRFK, err = e.integer("RRF_K", defaultRRFK); err != nil {
+		return Config{}, err
+	}
+
+	if cfg.CondenseModel == "" {
+		cfg.CondenseModel = cfg.ChatModel
+	}
 
 	if err := cfg.validate(); err != nil {
 		return Config{}, err
@@ -92,7 +110,7 @@ func (c Config) validate() error {
 	if c.TopK <= 0 {
 		return fmt.Errorf("TOP_K must be greater than 0, got %d", c.TopK)
 	}
-	if c.MinScore < 0 || c.MinScore > 1 {
+	if !(c.MinScore >= 0 && c.MinScore <= 1) {
 		return fmt.Errorf("MIN_SCORE must be between 0 and 1, got %v", c.MinScore)
 	}
 	if len(c.CORSAllowedOrigins) == 0 {
@@ -135,25 +153,12 @@ func missingError(what string, missing []string) error {
 }
 
 // env resolves a value from the real environment first, then from a .env file.
-// An empty (or whitespace-only) value counts as unset so defaults still apply.
+// A variable explicitly present in the environment wins even when it is empty.
 type env struct {
 	file map[string]string
 }
 
 func (e env) lookup(key string) (string, bool) {
-	if v, ok := os.LookupEnv(key); ok && strings.TrimSpace(v) != "" {
-		return v, true
-	}
-	if v, ok := e.file[key]; ok && strings.TrimSpace(v) != "" {
-		return v, true
-	}
-	return "", false
-}
-
-// lookupRaw distinguishes an absent variable from one explicitly set to an
-// empty value. Most settings treat both as unset; CORS must reject an explicit
-// empty allowlist instead of silently restoring the default.
-func (e env) lookupRaw(key string) (string, bool) {
 	if v, ok := os.LookupEnv(key); ok {
 		return v, true
 	}
@@ -162,15 +167,37 @@ func (e env) lookupRaw(key string) (string, bool) {
 }
 
 func (e env) string(key, def string) string {
-	if v, ok := e.lookup(key); ok {
-		return v
+	v, ok := e.lookup(key)
+	if !ok || strings.TrimSpace(v) == "" {
+		return def
 	}
-	return def
+	return v
+}
+
+func (e env) optionalString(key string) string {
+	v, ok := e.lookup(key)
+	if !ok || strings.TrimSpace(v) == "" {
+		return ""
+	}
+	return v
+}
+
+// stringWithEmptyOverride uses def only when key is absent. An explicitly
+// empty value is preserved for settings where empty has its own meaning.
+func (e env) stringWithEmptyOverride(key, def string) string {
+	v, ok := e.lookup(key)
+	if !ok {
+		return def
+	}
+	if strings.TrimSpace(v) == "" {
+		return ""
+	}
+	return v
 }
 
 func (e env) integer(key string, def int) (int, error) {
 	raw, ok := e.lookup(key)
-	if !ok {
+	if !ok || strings.TrimSpace(raw) == "" {
 		return def, nil
 	}
 	v, err := strconv.Atoi(raw)
@@ -182,7 +209,7 @@ func (e env) integer(key string, def int) (int, error) {
 
 func (e env) float(key string, def float64) (float64, error) {
 	raw, ok := e.lookup(key)
-	if !ok {
+	if !ok || strings.TrimSpace(raw) == "" {
 		return def, nil
 	}
 	v, err := strconv.ParseFloat(raw, 64)
@@ -193,7 +220,7 @@ func (e env) float(key string, def float64) (float64, error) {
 }
 
 func (e env) csv(key, def string) []string {
-	raw, ok := e.lookupRaw(key)
+	raw, ok := e.lookup(key)
 	if !ok {
 		raw = def
 	}

@@ -835,7 +835,7 @@ Commands below are written for `backend/` as the working directory unless stated
   `go get -tool github.com/pressly/goose/v3/cmd/goose@v3.30.2`. Add other dependencies only in the task
   that first imports them (`go mod tidy` drops unused ones).
   *Verify:* `go tool sqlc version` and `go tool goose --version` print the pinned versions.
-- [ ] **1.3 Config loader.** `internal/config/config.go`: `Load() (Config, error)` reads every variable
+- [x] **1.3 Config loader.** `internal/config/config.go`: `Load() (Config, error)` reads every variable
   in §11 with its default and type (`int`, `float64`, `[]string` for `CORS_ALLOWED_ORIGINS`,
   `CONDENSE_MODEL` falling back to `CHAT_MODEL`), plus `RequireDB()` / `RequireLLM()` methods that return
   an error naming the missing variable. `.env` lookup rules in §11. Validate: `EMBED_DIMS > 0`,
