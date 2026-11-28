@@ -9,6 +9,19 @@ import (
 	"context"
 )
 
+const getLawIDBySlug = `-- name: GetLawIDBySlug :one
+SELECT id FROM laws WHERE slug = $1
+`
+
+// Find an already indexed law before embedding, so the read of existing chunk
+// hashes does not have to wait for (or share) the write transaction.
+func (q *Queries) GetLawIDBySlug(ctx context.Context, slug string) (int32, error) {
+	row := q.db.QueryRow(ctx, getLawIDBySlug, slug)
+	var id int32
+	err := row.Scan(&id)
+	return id, err
+}
+
 const upsertLaw = `-- name: UpsertLaw :one
 INSERT INTO laws (slug, title, short_name, url, fetched_at)
 VALUES ($1, $2, $3, $4, now())

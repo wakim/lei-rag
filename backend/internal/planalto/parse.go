@@ -57,6 +57,12 @@ var (
 	// Planalto sometimes leaves a bare "Vigência" link label at the end of a
 	// block; it belongs in notes, not in the article text.
 	bareVigenciaRE = regexp.MustCompile(`(?i)(?:^|\s+)Vig[eê]ncia\s*$`)
+	// A single Planalto page can contain two documents that both restart
+	// article numbering. The table of contents uses title case for the ADCT,
+	// so requiring the uppercase heading avoids matching that TOC entry.
+	adctHeadingRE = regexp.MustCompile(`^ATO DAS DISPOSIÇÕES CONSTITUCIONAIS TRANSITÓRIAS\s*$`)
+	cltDecreeRE   = regexp.MustCompile(`^DECRETO-LEI Nº 5\.452\b`)
+	cltCodeRE     = regexp.MustCompile(`^CONSOLIDAÇÃO DAS LEIS DO TRABALHO\s*$`)
 )
 
 // Parse extracts the articles of one law from the text returned by CleanText.
@@ -69,6 +75,9 @@ func Parse(text, sourceURL string) []Article {
 	blocks := strings.Split(text, "\n")
 	articles := make([]Article, 0, 128)
 	var path [levelCount]string
+	// labelSuffix disambiguates article labels of a second document inside the
+	// same law (ADCT in the CF, the enacting decree in the CLT).
+	var labelSuffix string
 
 	var current *Article
 	var lines []string
@@ -100,6 +109,16 @@ func Parse(text, sourceURL string) []Article {
 	for i := 0; i < len(blocks); i++ {
 		block := strings.TrimSpace(blocks[i])
 		if block == "" {
+			continue
+		}
+
+		if suffix, component, ok := documentHeading(block, len(articles) > 0); ok {
+			flush()
+			labelSuffix = suffix
+			path = [levelCount]string{}
+			if component != "" {
+				path[levelPart] = component
+			}
 			continue
 		}
 
@@ -140,6 +159,7 @@ func Parse(text, sourceURL string) []Article {
 			if start[3] != "" {
 				canonical += "-" + strings.ToUpper(start[3])
 			}
+			canonical += labelSuffix
 			current = &Article{
 				Article:   canonical,
 				Path:      joinPath(path),
@@ -168,6 +188,23 @@ func Parse(text, sourceURL string) []Article {
 	}
 	flush()
 	return articles
+}
+
+// documentHeading recognizes document-level divisions inside one Planalto page
+// that restart article numbering. The suffix keeps the stored and cited labels
+// unique; the component replaces the path inherited from the previous document.
+// seenArticle distinguishes the real heading from a table-of-contents entry.
+func documentHeading(block string, seenArticle bool) (suffix, component string, ok bool) {
+	switch {
+	case adctHeadingRE.MatchString(block) && seenArticle:
+		return "-ADCT", "Ato das Disposições Constitucionais Transitórias", true
+	case cltDecreeRE.MatchString(block) && !seenArticle:
+		return " (Decreto-Lei)", "Decreto-Lei nº 5.452/1943", true
+	case cltCodeRE.MatchString(block) && seenArticle:
+		// The CLT proper starts here; clear the decree suffix and path.
+		return "", "", true
+	}
+	return "", "", false
 }
 
 // levelFor maps the (possibly unaccented) heading label to its level.

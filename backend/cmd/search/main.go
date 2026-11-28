@@ -1,0 +1,116 @@
+// Command search embeds a question and prints the best matching law articles
+// with their scores and official links. It performs retrieval only: no chat or
+// generation is involved.
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"strings"
+
+	"leirag/internal/config"
+	"leirag/internal/llm"
+	"leirag/internal/rag"
+	"leirag/internal/store"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+const previewRunes = 300
+
+func main() {
+	if len(os.Args) < 2 {
+		usage()
+		os.Exit(2)
+	}
+	if help(os.Args[1]) {
+		usage()
+		return
+	}
+	question := strings.Join(os.Args[1:], " ")
+	if err := run(context.Background(), question); err != nil {
+		fmt.Fprintln(os.Stderr, "Erro:", err)
+		os.Exit(1)
+	}
+}
+
+func usage() {
+	fmt.Println(`Uso: search "pergunta"`)
+}
+
+func help(arg string) bool {
+	return arg == "-h" || arg == "--help" || arg == "help"
+}
+
+func run(ctx context.Context, question string) error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	if err := cfg.RequireDB(); err != nil {
+		return err
+	}
+	if err := cfg.RequireLLM(); err != nil {
+		return err
+	}
+
+	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return fmt.Errorf("conectar ao banco: %w", err)
+	}
+	defer pool.Close()
+	if err := pool.Ping(ctx); err != nil {
+		return fmt.Errorf("verificar conexão com o banco: %w", err)
+	}
+
+	embedder, err := llm.NewOpenCodeEmbedder(cfg)
+	if err != nil {
+		return err
+	}
+	retriever, err := rag.NewRetriever(embedder, store.New(pool), cfg.TopK, cfg.MinScore)
+	if err != nil {
+		return err
+	}
+
+	results, err := retriever.Search(ctx, question)
+	if err != nil {
+		return err
+	}
+	printResults(question, results)
+	return nil
+}
+
+func printResults(question string, results []rag.Result) {
+	fmt.Printf("Pergunta: %s\n\n", strings.TrimSpace(question))
+	if len(results) == 0 {
+		fmt.Println("Nenhum trecho das leis indexadas atingiu o score mínimo configurado. Tente reformular a pergunta.")
+		return
+	}
+	for i, result := range results {
+		article := result.Article
+		if result.Part > 0 {
+			article = fmt.Sprintf("%s (parte %d)", article, result.Part)
+		}
+		fmt.Printf("[%d] %s — %s\n", i+1, result.LawShortName, article)
+		fmt.Printf("    Lei: %s (%s)\n", result.LawShortName, result.LawSlug)
+		fmt.Printf("    Caminho: %s\n", result.Path)
+		fmt.Printf("    Score: %s\n", portugueseScore(result.Score))
+		fmt.Printf("    Trecho: %s\n", preview(result.Content))
+		fmt.Printf("    URL oficial: %s\n\n", result.URL)
+	}
+}
+
+// portugueseScore formats the score with a decimal comma.
+func portugueseScore(score float64) string {
+	return strings.ReplaceAll(fmt.Sprintf("%.4f", score), ".", ",")
+}
+
+func preview(content string) string {
+	content = strings.Join(strings.Fields(content), " ")
+	runes := []rune(content)
+	if len(runes) <= previewRunes {
+		return content
+	}
+	return string(runes[:previewRunes]) + "…"
+}

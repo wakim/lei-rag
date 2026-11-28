@@ -34,6 +34,21 @@ type Embedder interface {
 	Embed(ctx context.Context, texts []string) ([][]float32, error)
 }
 
+// EmbedResult pairs the vectors with the token usage actually reported by the
+// provider. No token count is estimated by this package.
+type EmbedResult struct {
+	Vectors      [][]float32
+	PromptTokens int64
+}
+
+// UsageEmbedder is an Embedder that also exposes provider token usage. It is an
+// optional extension: callers that only need vectors keep using Embedder.
+// Embed and EmbedWithUsage return the same vectors for the same inputs.
+type UsageEmbedder interface {
+	Embedder
+	EmbedWithUsage(ctx context.Context, texts []string) (EmbedResult, error)
+}
+
 // OpenCodeEmbedder embeds text through the OpenCode Go OpenAI-compatible API.
 // The model, dimensions and base URL all come from config.Config.
 type OpenCodeEmbedder struct {
@@ -42,7 +57,10 @@ type OpenCodeEmbedder struct {
 	dims   int
 }
 
-var _ Embedder = (*OpenCodeEmbedder)(nil)
+var (
+	_ Embedder      = (*OpenCodeEmbedder)(nil)
+	_ UsageEmbedder = (*OpenCodeEmbedder)(nil)
+)
 
 // NewOpenCodeEmbedder builds an Embedder from the application configuration.
 func NewOpenCodeEmbedder(cfg config.Config) (*OpenCodeEmbedder, error) {
@@ -73,33 +91,45 @@ func NewOpenCodeEmbedder(cfg config.Config) (*OpenCodeEmbedder, error) {
 // Embed embeds texts in batches of at most maxBatchInputs and returns the
 // vectors in the same order as the inputs. An empty input makes no request.
 func (e *OpenCodeEmbedder) Embed(ctx context.Context, texts []string) ([][]float32, error) {
+	result, err := e.EmbedWithUsage(ctx, texts)
+	if err != nil {
+		return nil, err
+	}
+	return result.Vectors, nil
+}
+
+// EmbedWithUsage behaves like Embed and additionally returns the prompt tokens
+// reported by the provider, summed over all batches. It never estimates usage.
+func (e *OpenCodeEmbedder) EmbedWithUsage(ctx context.Context, texts []string) (EmbedResult, error) {
 	if len(texts) == 0 {
-		return [][]float32{}, nil
+		return EmbedResult{Vectors: [][]float32{}}, nil
 	}
 	for i, text := range texts {
 		if text == "" {
-			return nil, fmt.Errorf("embed input %d is empty", i)
+			return EmbedResult{}, fmt.Errorf("embed input %d is empty", i)
 		}
 	}
 
 	out := make([][]float32, len(texts))
+	var promptTokens int64
 	for start := 0; start < len(texts); start += maxBatchInputs {
 		end := min(start+maxBatchInputs, len(texts))
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return EmbedResult{}, err
 		}
 		res, err := e.createBatch(ctx, texts[start:end])
 		if err != nil {
-			return nil, fmt.Errorf("embed inputs %d-%d: %w", start, end-1, err)
+			return EmbedResult{}, fmt.Errorf("embed inputs %d-%d: %w", start, end-1, err)
 		}
 		vectors, err := e.decodeBatch(texts[start:end], res)
 		if err != nil {
-			return nil, fmt.Errorf("embed inputs %d-%d: %w", start, end-1, err)
+			return EmbedResult{}, fmt.Errorf("embed inputs %d-%d: %w", start, end-1, err)
 		}
 		copy(out[start:end], vectors)
+		promptTokens += res.Usage.PromptTokens
 		slog.Debug("embeddings batch complete", "inputs", end-start, "prompt_tokens", res.Usage.PromptTokens)
 	}
-	return out, nil
+	return EmbedResult{Vectors: out, PromptTokens: promptTokens}, nil
 }
 
 // createBatch makes one upstream request, retrying only rate limits (429) and

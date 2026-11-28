@@ -8,9 +8,9 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 3 — Embed and store
-- **Completed:** 8 of 21 active planned items (22 original; P2.4 Removed)
-- **In progress:** None
+- **Current phase:** Phase 3 complete — Phase 4 (retrieval and eval) in progress (P4.1 complete; P4.2 pending)
+- **Completed:** 10 of 21 active planned items (22 original; P2.4 Removed)
+- **In progress:** None (P4.1 complete; P4.2 pending)
 - **Blocked:** None
 - **Branch:** `phase-2/fetch-parse`
 - **Container runtime:** Podman 6.1.4
@@ -60,10 +60,14 @@ Art. 6 were spot-checked and all eight laws parsed without errors (see P2.3).
 | ID | Status | Work item | Acceptance / verification |
 |---|---|---|---|
 | P3.1 | Done | OpenCode embeddings client | Added `internal/llm/embed.go`: `Embedder.Embed(ctx, texts) ([][]float32, error)` using `openai-go/v3` v3.108.0; model/dims/base URL from config, API key never logged. Sequential batches of ≤64, output order preserved via provider indices; empty input returns no vectors (no request), empty-string input rejected. SDK retries disabled; bounded retries only on 429/5xx with exponential backoff and context cancellation; other 4xx/transport errors fail immediately. Response validation: nil response, count, index range/duplicates, exact `EMBED_DIMS`, non-finite values. Independent review: PASS, no findings. Real-provider smoke: empty input → 0 vectors; 65 inputs → 65 finite vectors of 1024 dims, batches `[64, 1]`, prompt_tokens 695 and 11, 2.635 s. Portable Go 1.27.4 checks from `backend/`: `gofmt -l .`, `go vet ./...`, `go build ./...`, `git diff --check` all exit 0. No automated tests or `go test`; no artificial 429/5xx calls, mocks, tests, or fixtures. |
-| P3.2 | Pending | Hash-based ingestion and persistence | Unchanged chunks are skipped; upserts and stale deletion run in a per-law transaction. |
+| P3.2 | Done | Hash-based ingestion and persistence | Added `internal/rag/chunk.go` (article chunking, caput repetition, `embed_text`, length-prefixed SHA-256 of text+model+dims) and rebuilt `cmd/ingest` (optional `--law`, provider calls before the per-law transaction, duplicate-key guard, per-law report). Two sqlc queries added (`GetLawIDBySlug`, `UpdateChunkMetadata`) and generated code refreshed; no schema migration needed. Independent review: PASS, no objective findings after fixes. Portable Go 1.27.4 checks from `backend/`: `gofmt -l .` clean, `go vet ./...`, `go build ./...`, `git diff --check` exit 0. First full real ingest created 3,266 embeddings using 775,207 provider prompt_tokens; second full ingest created 0 embeddings, skipped all 3,266, used 0 tokens, deleted 0 stale chunks, with identical DB id/content_hash/embedding fingerprints. Zero duplicate `(article, part)` keys, zero bad part sequences/shared ordinals/article ordinals, no null or wrong-dimension embeddings. Full details in Recent progress. |
 
-**Phase exit:** Full ingest completes; a second run embeds zero chunks; database counts match parsed
-chunk counts.
+**Phase exit:** Full ingest completes; the DB chunk count equals the sum of per-law `Chunks gerados`
+from the ingest report (split articles add `part = 1..n` rows, so it can exceed the article count);
+a second run embeds zero chunks; `(article, part)` keys are unique and persisted per-law counts match
+the report. **Verified on 2026-11-28:** 3,247 articles → 3,266 chunks across eight laws; second run
+embedded 0, skipped 3,266, used 0 tokens and deleted 0 stale chunks, with identical database
+fingerprints for ids, content hashes and embedding vectors (see P3.2).
 
 ---
 
@@ -71,7 +75,7 @@ chunk counts.
 
 | ID | Status | Work item | Acceptance / verification |
 |---|---|---|---|
-| P4.1 | Pending | Vector search and debug interface | `SearchChunks` works through `/api/search` or a CLI search command. |
+| P4.1 | Done | Vector search and debug interface | Implemented `internal/rag/retrieve.go` and the `cmd/search` CLI using the existing `SearchChunks` query, with TOP_K/MIN_SCORE from config. Independent review found no code issues; its documentation-status finding was fixed. Portable Go 1.27.4 `gofmt -l .`, `go vet ./...`, `go build ./...` and `git diff --check` pass. Real provider/PostgreSQL search returned six hits with CDC Art. 49 first (score 0.6910); TOP_K=2 returned two hits and MIN_SCORE=0.99 returned the not-found message. No tests or `go test`; P4.2 and `EVAL_LOG.md` untouched. |
 | P4.2 | Pending | Evaluation set and runner | `eval/questions.yaml` and `cmd/eval` run; baseline metrics are recorded in `EVAL_LOG.md`. |
 
 **Phase exit:** Baseline evaluation runs with a target of Hit@6 ≥ 0.8.
@@ -237,7 +241,69 @@ link, and the store follow-up shows the rewritten search question.
     exposing it: empty input returned 0 vectors; 65 inputs returned 65 finite vectors of 1024
     dimensions each; observed batches `[64, 1]`; `prompt_tokens` 695 and 11; elapsed 2.635 s.
     No artificial 429/5xx calls, mocks, tests, or fixtures were used.
-  - No automated tests or `go test`; no P3.2 work; Phase 3 is not complete. P3.2 remains Pending.
+  - No automated tests or `go test`; no P3.2 work had been done at that point (see the P3.2 entry
+    below for completion and Phase 3 exit verification).
+- **2026-11-28 — P3.2 landed (chunking, hash-based skip, transactional persistence, ingest report):**
+  Added `backend/internal/rag/chunk.go` (one chunk per article by default, split long articles on
+  `§`/inciso/alínea boundaries with the caput repeated once in every part, deterministic
+  `(ordinal, part)` ordering, `embed_text` and SHA-256 hash of length-prefixed text + model +
+  dims). Rebuilt `backend/cmd/ingest/main.go`: optional `--law` (omitted = full catalog),
+  parser/cache-only `--dry-run`, `--refetch`, duplicate-key guard before provider/DB work, provider
+  calls outside the transaction, one transaction per law for law upsert + changed/new chunk upserts
+  + metadata-only updates for skipped chunks + stale deletion, and a Portuguese per-law report.
+  `backend/internal/llm/embed.go` gained the additive `UsageEmbedder` extension so the report uses
+  real provider `prompt_tokens` without changing `Embedder`. Two sqlc queries were added
+  (`GetLawIDBySlug`, `UpdateChunkMetadata`) and generated code refreshed; **no schema migration was
+  needed** and `00001_init.sql` was not touched.
+  - **Parser disambiguation:** the cached CF page contains a real uppercase ADCT heading whose
+    articles restart at 1, and the CLT page contains an enacting decree with its own Art. 1º/2º
+    before the `CONSOLIDAÇÃO DAS LEIS DO TRABALHO` heading. The parser now labels them
+    `Art. 1º-ADCT … Art. 138-ADCT` and `Art. 1º (Decreto-Lei)` / `Art. 2º (Decreto-Lei)`, with
+    corrected paths. All eight laws have zero duplicate `(article, part)` keys, and ingest refuses
+    duplicates before any embedding or database write.
+  - **Independent objective review:** PASS with no objective findings after the duplicate-label and
+    dry-run config fixes. Portable Go 1.27.4 checks from `backend/`: `gofmt -l .` clean,
+    `go vet ./...` exit 0, `go build ./...` exit 0, `go tool sqlc generate` exit 0,
+    `git diff --check` exit 0. No automated tests, fixtures or `go test` were used.
+  - **First full real ingest** (all eight laws, real OpenCode embeddings, Podman PostgreSQL):
+    **3,266** embeddings created, **775,207** provider prompt_tokens used. Persisted counts:
+    CF 411 articles / 427 chunks; CDC 130/130; CLT 836/836; CC 956/956; CP 416/416;
+    LGPD 79/80; ECA 328/330; Inquilinato 91/91 — **3,247 distinct articles → 3,266 chunks**.
+  - **Second full real ingest:** **0** embeddings created, all **3,266** chunks skipped, **0**
+    tokens used, **0** stale chunks deleted. Database fingerprints before and after were identical
+    for chunk ids, content hashes and embedding vectors. Database checks found zero bad part
+    sequences, zero inconsistent shared ordinals, zero bad article ordinals, no null embeddings, no
+    wrong-dimension vectors (all 1024) and no malformed 64-character content hashes.
+  - **Split relationship:** 16 long articles were split into 35 parts, adding 19 chunks.
+    CF: 13 articles / 29 parts — Art. 5º (3), 29 (2), 37 (2), 40 (2), 100 (3), 155 (2), 156-A (2),
+    165 (2), 166 (2), 198 (2), 212-A (2), 97-ADCT (3), 116-ADCT (2); LGPD: 1 / 2 — Art. 55-J (2);
+    ECA: 2 / 4 — Art. 52 (2), 101 (2). Unsplit articles use `part = 0`, split articles use
+    contiguous `part = 1..n`, every part repeats the caput exactly once, and all parts share the
+    article's zero-based ordinal.
+  - **Limitations:** articles with no safe `§`/inciso/alínea boundary, and single oversized boundary
+    units, remain whole rather than being cut mid-sentence. Retrieval evaluation and
+    `docs/EVAL_LOG.md` remain deferred to P4.2; no eval was run and no EVAL_LOG was created.
+  - Phase 3 is now complete with all exit criteria verified; Phase 4 has not started.
+- **2026-11-28 — P4.1 complete (vector retrieval and CLI search):** Added
+  `backend/internal/rag/retrieve.go` and `backend/cmd/search/main.go`. The
+  `rag.Retriever` embeds a question with `llm.Embedder`, calls the existing sqlc
+  `SearchChunks` query with `TOP_K`, applies `MIN_SCORE` as a lower-bound filter
+  and returns typed `rag.Result` values (law slug/short name, article, part,
+  path, score, content and official URL). The CLI accepts `search "pergunta"`,
+  prints every hit in Portuguese (law, article, path, score with a decimal
+  comma, excerpt and official URL), and prints a clear not-found message when
+  nothing passes the threshold. Config, pool and embedder wiring mirror
+  `cmd/ingest`; the pool is closed on exit and no secrets or configuration
+  values are printed. No schema, migration, sqlc query, generated store code,
+  P3.2 file, eval runner or EVAL_LOG was changed, and no tests were created or
+  run. Independent review found no code issues; its PLAN status inconsistency
+  was fixed. Portable Go 1.27.4 checks from `backend/`: `gofmt -l .` empty,
+  `go vet ./...`, `go build ./...` and `git diff --check` all exit 0.
+  - **Real provider/PostgreSQL smoke:** the online-purchase question returned
+    six hits, led by `CDC — Art. 49` with score `0.6910`; output included path,
+    excerpt and official URL. `TOP_K=2` returned exactly two hits and
+    `MIN_SCORE=0.99` returned the not-found message. P4.1 is **Done**; P4.2 and
+    `docs/EVAL_LOG.md` remain pending/untouched.
 
 ---
 

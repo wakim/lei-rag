@@ -272,6 +272,42 @@ func (q *Queries) SearchChunksFTS(ctx context.Context, arg SearchChunksFTSParams
 	return items, nil
 }
 
+const updateChunkMetadata = `-- name: UpdateChunkMetadata :exec
+UPDATE chunks
+SET ordinal      = $2,
+    path         = $3,
+    content      = $4,
+    notes        = $5,
+    embed_text   = $6,
+    content_hash = $7
+WHERE id = $1
+`
+
+type UpdateChunkMetadataParams struct {
+	ID          int64
+	Ordinal     int32
+	Path        string
+	Content     string
+	Notes       pgtype.Text
+	EmbedText   string
+	ContentHash string
+}
+
+// Refresh the metadata of an unchanged chunk while keeping its existing
+// embedding vector. Used when only notes or ordinal changed since ingestion.
+func (q *Queries) UpdateChunkMetadata(ctx context.Context, arg UpdateChunkMetadataParams) error {
+	_, err := q.db.Exec(ctx, updateChunkMetadata,
+		arg.ID,
+		arg.Ordinal,
+		arg.Path,
+		arg.Content,
+		arg.Notes,
+		arg.EmbedText,
+		arg.ContentHash,
+	)
+	return err
+}
+
 const upsertChunk = `-- name: UpsertChunk :one
 INSERT INTO chunks (
   law_id, article, ordinal, part, path, content, notes,

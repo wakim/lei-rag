@@ -26,6 +26,18 @@ ON CONFLICT (law_id, article, part) DO UPDATE SET
   embedding    = EXCLUDED.embedding
 RETURNING id;
 
+-- Refresh the metadata of an unchanged chunk while keeping its existing
+-- embedding vector. Used when only notes or ordinal changed since ingestion.
+-- name: UpdateChunkMetadata :exec
+UPDATE chunks
+SET ordinal      = $2,
+    path         = $3,
+    content      = $4,
+    notes        = $5,
+    embed_text   = $6,
+    content_hash = $7
+WHERE id = $1;
+
 -- Remove chunks of a law whose ids are not in keep_ids (articles no longer present).
 -- name: DeleteStaleChunks :execrows
 DELETE FROM chunks

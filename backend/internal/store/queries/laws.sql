@@ -9,3 +9,8 @@ ON CONFLICT (slug) DO UPDATE SET
   url        = EXCLUDED.url,
   fetched_at = EXCLUDED.fetched_at
 RETURNING id;
+
+-- Find an already indexed law before embedding, so the read of existing chunk
+-- hashes does not have to wait for (or share) the write transaction.
+-- name: GetLawIDBySlug :one
+SELECT id FROM laws WHERE slug = $1;
