@@ -19,7 +19,7 @@ Pinned versions are in [docs/PLAN.md §2](docs/PLAN.md). Use the latest stable r
 adding a dependency and don't downgrade without a reason written in the plan.
 
 - Backend: Go 1.27 + Gin, pgx v5, pgvector-go, **sqlc** (no ORM), goose v3 migrations, goquery.
-- Database: PostgreSQL 19 + pgvector 0.8.7 (Docker, `pgvector/pgvector:0.8.7-pg19-trixie`).
+- Database: PostgreSQL 19 + pgvector 0.8.7 (Podman, `pgvector/pgvector:0.8.7-pg19-trixie`).
 - LLM provider: OpenCode Go subscription, OpenAI-compatible API via `github.com/openai/openai-go/v3`
   (base `https://opencode.ai/inference/go/openai/v1/`).
   - Embeddings: `qwen3-embedding-8b` with `dimensions: 1024`.
@@ -54,8 +54,8 @@ Makefile targets, run from `backend/`:
 
 | Target | Raw command (run from `backend/`) |
 |---|---|
-| `make db-up` | `docker compose -f ../docker-compose.yml up -d --wait` |
-| `make db-down` | `docker compose -f ../docker-compose.yml down` (keeps the volume) |
+| `make db-up` | `podman compose -f ../compose.yaml up -d --wait` |
+| `make db-down` | `podman compose -f ../compose.yaml down` (keeps the volume) |
 | `make migrate` | `go tool goose -dir migrations postgres "$DATABASE_URL" up` |
 | `make sqlc` | `go tool sqlc generate` |
 | `make ingest` | `go run ./cmd/ingest` (flags: `--law cdc --dry-run --refetch`; pass with `ARGS="..."`) |
@@ -63,12 +63,12 @@ Makefile targets, run from `backend/`:
 | `make eval` | `go run ./cmd/eval` (flags: see PLAN §10; `ARGS="..."`) |
 | `make test` | `go test ./...` |
 | `make test-integration` | `go test -tags integration ./...` (needs `make db-up migrate`) |
-| `make check` | `gofmt -l .` (must print nothing) + `go vet ./...` + `go test ./...` |
+| `make check` | `gofmt -l .` (must print nothing) + `go vet ./...` + `go test ./...` + `go build ./...` |
 
 Frontend (from `frontend/`): `npm install`, `npm run dev`, `npm run build`.
 
 ### Windows notes
-The dev machine is Windows 11 (PowerShell + Git Bash, Docker Desktop).
+The dev machine is Windows 11 (PowerShell + Git Bash, Podman Desktop).
 - `make` needs GNU make (`winget install ezwinports.make`) and runs recipes with `sh` from Git Bash.
   If `make` is missing, run the raw command from the table instead.
 - In PowerShell, `$DATABASE_URL` is `$env:DATABASE_URL`, or paste the URL from `.env.example`.

@@ -10,7 +10,9 @@ Work is done task by task from §13, following the workflow in `AGENTS.md`.
 
 > **Integration note (2026-11-28):** `phase-2/fetch-parse` was merged into `main` with its
 > ingestion, retrieval, evaluation and first-turn streaming API implementation. That code predates
-> the current task contracts, Docker workflow, `lawref` requirement and test strategy. The §13
+> the current task contracts, `lawref` requirement and test strategy. The current runtime is Podman
+> with `compose.yaml`; `/api/ask` and `/api/search` keep the legacy seven-field `sources` shape until
+> retrieval reconciliation; and the CF corpus includes ADCT articles with `-ADCT` suffixes. The §13
 > checkboxes therefore remain open until each current Verify step is satisfied. Historical results
 > are preserved in `BACKLOG.md` and `EVAL_LOG.md`.
 
@@ -46,14 +48,14 @@ Use these as minimums when scaffolding; run `go get -u` / `npm outdated` before 
 |---|---|---|
 | Go | **1.27.4** | `go 1.27` in `go.mod` |
 | PostgreSQL | **19.0** | Just released |
-| pgvector | **0.8.7** | Docker image `pgvector/pgvector:0.8.7-pg19-trixie` (Postgres 19 + pgvector) |
+| pgvector | **0.8.7** | Podman image `pgvector/pgvector:0.8.7-pg19-trixie` (Postgres 19 + pgvector) |
 | Node.js | **26.13.1 LTS** ("Lithium") | For the frontend |
 
 ### Backend (Go modules)
 
 | Purpose | Module | Version | Notes |
 |---|---|---|---|
-| HTTP framework | `github.com/gin-gonic/gin` | v1.12.0 | SSE via `c.Stream` / `c.SSEvent` |
+| HTTP framework | `github.com/gin-gonic/gin` | v1.12.0 | SSE via the hand-written `writeEvent` helper (§8) |
 | CORS | `github.com/gin-contrib/cors` | v1.7.11 | Explicit origin allowlist from config |
 | DB driver | `github.com/jackc/pgx/v5` | v5.13.0 | Connection pool `pgxpool` |
 | Vector types | `github.com/pgvector/pgvector-go` | v0.4.1 | |
@@ -93,6 +95,10 @@ These versions are new, so a few combinations need a quick check:
   type-checks with it. If it doesn't, fall back to the latest 6.x until the template catches up.
 - **pgvector 0.8.7 on Postgres 19**: the official image exists. Confirm `CREATE EXTENSION vector` and
   the HNSW index work.
+
+Verified on **2026-11-28**: sqlc v1.31.1 generated the Postgres 19 schema and queries; the server
+reported `19.0`, pgvector reported `0.8.7`, and `EXPLAIN` used the HNSW index for cosine ordering. The
+TypeScript 7 compatibility check remains pending until the frontend scaffold.
 
 ### Models and provider
 
@@ -142,7 +148,7 @@ All model names, dimensions and URLs live in config (`.env`), never hard-coded.
 5. Run vector search and full-text search (k = `RETRIEVE_CANDIDATES` each), merge with RRF, put direct
    article hits first, keep `TOP_K`.
 6. If there are no direct hits and the best **vector** score < `MIN_SCORE` → stream a
-   "not found in indexed laws" answer, no LLM call.
+   "not found in indexed laws" answer without a chat/generation call.
 7. Build the prompt (system rules + recent history + numbered context blocks + original question).
 8. Emit `meta` (standalone question) and `sources` events immediately.
 9. Call chat completions with `stream: true`; forward `content` deltas as `token` events
@@ -189,8 +195,9 @@ The list lives in `backend/data/laws.yaml` (slug, title, short name for citation
   a quote character (`"`, `“`, `”`, `'`) is **not** a new article: it is appended to the current
   article's content.
 - **Constitution + ADCT:** after art. 250, the CF has the *Ato das Disposições Constitucionais
-  Transitórias* (ADCT), which restarts numbering at Art. 1. **Decision for v1:** stop parsing the CF at
-  the heading `ATO DAS DISPOSIÇÕES CONSTITUCIONAIS TRANSITÓRIAS`. The ADCT is a later option.
+  Transitórias* (ADCT), which restarts numbering at Art. 1. **Decision for v1:** keep the ADCT in the
+  CF corpus and disambiguate it with `-ADCT` suffixes (for example, `Art. 125-ADCT`). The main CF body
+  still ends at Art. 250; ADCT articles form a separate namespace within the same law.
 - **Vetoed / revoked articles** look like `Art. 3º (VETADO).` or `Art. 12. (Revogado pela Lei nº …)`.
   They are dropped (see §6 step 4).
 
@@ -244,7 +251,7 @@ CREATE TABLE chunks (
   notes        text,                         -- '(Redação dada pela Lei ...)' annotations
   source_url   text NOT NULL,                -- link to this article on Planalto (see §6 step 4)
   embed_text   text NOT NULL,                -- what was actually embedded (with context prefix)
-  content_hash text NOT NULL,                -- hex sha256(model + "\n" + dims + "\n" + embed_text)
+  content_hash text NOT NULL,                -- sha256 of length-prefixed embed_text, model and dims (see below)
   embedding    vector(1024) NOT NULL,
   tsv          tsvector GENERATED ALWAYS AS (to_tsvector('portuguese', content)) STORED,
   UNIQUE (law_id, article, part)
@@ -259,15 +266,23 @@ DROP TABLE chunks;
 DROP TABLE laws;
 ```
 
+`content_hash` is SHA-256 over three fields in this order: `embed_text`, `model`, `dims`. Each field is
+prefixed with its length as an unsigned 8-byte big-endian integer, so different field splits cannot
+produce the same byte sequence.
+
+> **Reconciliation note:** the applied `00001_init.sql` predates `laws.aliases`. Add that column with a
+> new migration when article lookup is reconciled; never edit the applied migration.
+
 ### sqlc queries (`backend/internal/store/queries/*.sql`)
 - `UpsertLaw` — insert or update by slug, returns id.
-- `GetChunkHashes(law_id)` — `article, part, content_hash` (for skip-if-unchanged).
-- `UpsertChunk` — insert every column except `tsv` (it is generated);
+- `GetLawIDBySlug(slug)` — find an indexed law before reading its chunk hashes.
+- `GetChunkHashes(law_id)` — `id, article, part, content_hash` (for skip-if-unchanged and keep ids).
+- `UpsertChunk` — insert every column except `tsv` (it is generated), return the inserted/updated id;
   `ON CONFLICT (law_id, article, part) DO UPDATE`.
-- `UpdateChunkMeta(law_id, article, part, ordinal, notes, source_url)` — for chunks whose hash did not
-  change: refresh the fields that are not part of `embed_text`, keep the embedding.
-- `DeleteStaleChunks(law_id, keep_keys text[])` — delete rows of this law whose
-  `article || '#' || part` is not in `keep_keys`.
+- `UpdateChunkMetadata(id, ordinal, path, content, notes, embed_text, content_hash)` — for chunks whose
+  hash did not change: refresh metadata while keeping the existing embedding.
+- `DeleteStaleChunks(law_id, keep_ids bigint[])` — delete rows of this law whose ids are not in
+  `keep_ids`.
 - `SearchChunks(query vector, k)` — `SELECT …, 1 - (embedding <=> $1) AS score … ORDER BY embedding <=> $1
   LIMIT $2`. Order by the **distance operator**, not by the `score` alias, or the HNSW index is not used.
 - `SearchChunksFTS(query text, k)` — OR-query over the question's words (see note below), rank with
@@ -285,6 +300,8 @@ to_tsquery('portuguese', replace(plainto_tsquery('portuguese', $1)::text, ' & ',
 ```
 If the question has only stopwords the query is empty and the search returns no rows; that is fine.
 The `portuguese` config does not remove accents (`previo` ≠ `prévio`); `unaccent` is a later option.
+The legacy `SearchChunksFTS` implementation uses `websearch_to_tsquery` and must be replaced with this
+OR query when full-text retrieval is reconciled.
 
 **sqlc config** (`backend/sqlc.yaml`):
 ```yaml
@@ -351,7 +368,8 @@ ingest [--law cdc] [--refetch] [--dry-run]
    - Drop an article if, after removing notes, its text is only the article label plus `(VETADO)`,
      `VETADO`, `(Revogado)` or `Revogado` (any case, any trailing punctuation). Count dropped articles in
      the report.
-   - Do not treat quoted blocks as new articles (§4). For the CF, stop at the ADCT heading (§4).
+   - Do not treat quoted blocks as new articles (§4). For the CF, keep ADCT articles and append the
+     `-ADCT` suffix to their canonical ids (§4).
    - Two chunks with the same `(article, part)` in one law → **return an error** listing them. Never
      overwrite silently.
    - **Source link:** if the article's block has a real anchor (`<a name="art49">` or similar), set
@@ -370,11 +388,11 @@ ingest [--law cdc] [--refetch] [--dry-run]
    - Check every returned vector has exactly `EMBED_DIMS` values; otherwise fail.
 7. **Store** — per law, in this order:
    1. `UpsertLaw` → `law_id`.
-   2. `GetChunkHashes(law_id)` → map `article#part → hash`.
+   2. `GetChunkHashes(law_id)` → map `(article, part) → {id, hash}`.
    3. Split parsed chunks into *unchanged* (same hash) and *changed/new*.
    4. Embed only the changed/new ones (step 6). Embedding happens **before** opening the transaction.
-   5. Open a transaction: `UpsertChunk` for changed/new, `UpdateChunkMeta` for unchanged,
-      `DeleteStaleChunks` with all parsed keys, set `laws.fetched_at`. Commit.
+   5. Open a transaction: `UpsertChunk` for changed/new, `UpdateChunkMetadata` by id for unchanged,
+      `DeleteStaleChunks` with every kept id, set `laws.fetched_at`. Commit.
 8. **Report** — one line per law, e.g.
    `cdc: 112 articles, 3 dropped, 114 chunks, 114 embedded, 0 unchanged, 0 deleted, 41230 tokens`.
 
@@ -430,8 +448,8 @@ Example table for the tests:
 | `art. 49 da lei xyz` | nothing (unknown law) |
 
 ### Not-found handling (two layers)
-- **Before the LLM:** if there are no direct article hits and the best *vector* cosine score
-  < `MIN_SCORE`, answer "not found" without calling the LLM. RRF scores are ranks, not similarities,
+- **Before chat/generation:** if there are no direct article hits and the best *vector* cosine score
+  < `MIN_SCORE`, answer "not found" without calling the chat model. RRF scores are ranks, not similarities,
   so they are never compared with `MIN_SCORE`. Calibrate it on the eval's no-answer questions; keep it
   loose (it is only a cheap filter), because cosine scores from this model cluster in a narrow band.
 - **In the LLM:** the prompt tells the model to answer with a fixed sentence when the context is not
@@ -520,7 +538,7 @@ Window: the server truncates to the last `HISTORY_TURNS` pairs regardless of wha
 |---|---|---|
 | GET | `/health` | DB ping + config sanity |
 | POST | `/api/ask` | SSE stream (below) |
-| POST | `/api/search` | Debug: returns retrieved chunks + scores as JSON, no LLM |
+| POST | `/api/search` | Debug: returns retrieved chunks + scores as JSON, embedding only (no chat) |
 | GET | `/api/laws` | Indexed laws with chunk counts |
 
 ### `POST /api/ask`
@@ -544,7 +562,7 @@ event: meta
 data: {"standalone_question":"Posso devolver um produto comprado em loja física? …"}
 
 event: sources
-data: [{"n":1,"law":"CDC","article":"Art. 49","path":"…","url":"<source_url>","match":"article","score":0.71,"content":"…"}]
+data: [{"n":1,"law":"CDC","article":"Art. 49","path":"…","url":"<source_url>","score":0.71,"content":"…"}]
 
 event: token
 data: {"text":"Sim. "}
@@ -559,8 +577,10 @@ event: error
 data: {"message":"..."}
 ```
 
-`match` in `sources` says how a chunk was found: `article` (direct lookup), `vector`, `fts` or `both`.
-`score` is the vector cosine score when there is one, else `null`.
+The current v1 `sources` shape has seven fields: `n`, `law`, `article`, `path`, `url`, `score` and
+`content`. In this vector-only phase, `score` is the vector cosine similarity. `match` and nullable
+scores are not emitted unless hybrid/article retrieval is reconciled and this contract is explicitly
+revised.
 
 Errors before streaming starts → normal JSON `4xx/5xx` with body `{"error":"..."}`. Errors mid-stream →
 `error` event, then close. "Before streaming" = everything up to and including retrieval (validation,
@@ -759,9 +779,10 @@ rag/
 ├── CLAUDE.md
 ├── .env.example
 ├── .gitignore
-├── docker-compose.yml        # postgres + pgvector
+├── compose.yaml              # Podman Compose: postgres + pgvector
 ├── docs/
 │   ├── PLAN.md               # this file
+│   ├── BACKLOG.md            # historical implementation record
 │   └── EVAL_LOG.md           # retrieval metrics over time
 ├── backend/
 │   ├── go.mod
@@ -770,7 +791,8 @@ rag/
 │   ├── cmd/
 │   │   ├── ingest/main.go
 │   │   ├── api/main.go
-│   │   └── eval/main.go
+│   │   ├── eval/main.go
+│   │   └── search/main.go
 │   ├── internal/
 │   │   ├── config/           # env loading + validation
 │   │   ├── lawref/           # canonical article ids (NormalizeArticle), shared by all packages
@@ -800,12 +822,12 @@ Commands below are written for `backend/` as the working directory unless stated
 
 ### Phase 1 — Setup
 
-- [ ] **1.1 Postgres in Docker.** `docker-compose.yml` at the repo root: service `postgres`, image
+- [ ] **1.1 Postgres in Podman.** `compose.yaml` at the repo root: service `postgres`, image
   `pgvector/pgvector:0.8.7-pg19-trixie`, env `POSTGRES_USER=rag`, `POSTGRES_PASSWORD=rag`,
   `POSTGRES_DB=rag`, port `5432:5432`, named volume `pgdata` on `/var/lib/postgresql`, healthcheck
   `pg_isready -U rag -d rag` (interval 5 s).
-  *Verify* (repo root): `docker compose up -d --wait`, then
-  `docker compose exec postgres psql -U rag -d rag -c "CREATE EXTENSION IF NOT EXISTS vector; SELECT extversion FROM pg_extension WHERE extname='vector';"`
+  *Verify* (repo root): `podman compose up -d --wait`, then
+  `podman compose exec postgres psql -U rag -d rag -c "CREATE EXTENSION IF NOT EXISTS vector; SELECT extversion FROM pg_extension WHERE extname='vector';"`
   prints `0.8.7`. (Postgres 18+ images store data under `/var/lib/postgresql/<major>/`; if the
   container fails to start because of the volume path, check the image docs and note the fix here.)
 - [ ] **1.2 Go module.** `backend/go.mod` with `module leirag` and `go 1.27`. Add sqlc and goose as
@@ -820,11 +842,12 @@ Commands below are written for `backend/` as the working directory unless stated
   `TOP_K > 0`, `0 ≤ MIN_SCORE ≤ 1`, no `*` in CORS origins.
   *Verify:* table-driven tests using `t.Setenv` (defaults, overrides, invalid number, `*` rejected,
   missing key reported by `RequireLLM`). `go test ./internal/config/` passes.
-- [ ] **1.4 Migration + sqlc.** `migrations/00001_init.sql` exactly as §5; `sqlc.yaml` as §5;
+- [ ] **1.4 Migration + sqlc.** Reconcile the schema with §5; `sqlc.yaml` as §5;
   `internal/store/queries/laws.sql` and `chunks.sql` with the queries in §5 (all of them now, even ones
-  used later, so the schema is checked once). Commit the generated code.
+  used later, so the schema is checked once). The applied `00001_init.sql` lacks `laws.aliases`: add it
+  with a new migration and never edit the applied migration. Commit the generated code.
   *Verify:* `go tool goose -dir migrations postgres "$DATABASE_URL" up` succeeds;
-  `docker compose exec postgres psql -U rag -d rag -c "\d chunks"` shows both indexes and `tsv`;
+  `podman compose exec postgres psql -U rag -d rag -c "\d chunks"` shows both indexes and `tsv`;
   `go tool sqlc generate` has no errors; `go build ./...` passes. This also covers the sqlc + Postgres 19
   and HNSW compatibility checks from §2. Record the outcome in §2.
 - [ ] **1.5 Makefile.** `backend/Makefile` with the targets listed in `AGENTS.md` → Commands. It loads
@@ -855,8 +878,8 @@ Commands below are written for `backend/` as the working directory unless stated
   accents and none of the revoked text.
 - [ ] **2.5 Real fixtures.** Cut small excerpts (< 20 KB each) from the cached raw files into
   `internal/planalto/testdata/`: CDC arts. 1–7 and 49, LGPD art. 7 (has revoked text and `line-through`),
-  CLT around art. 59-A, CC around art. 1.000, CF arts. 249–250 plus the ADCT heading, one quoted-article
-  block (CDC art. 110). **Copy bytes, don't re-save through an editor** (that converts to UTF-8): use a
+  CLT around art. 59-A, CC around art. 1.000, CF arts. 249–250 plus the ADCT heading and its first
+  article, one quoted-article block (CDC art. 110). **Copy bytes, don't re-save through an editor** (that converts to UTF-8): use a
   small Go test helper or `head -c`/`tail -c`/`dd` on the raw file. `.gitattributes` keeps `testdata/`
   binary.
   *Verify:* `file`/a hex dump shows Windows-1252 bytes (e.g. `E7` for `ç`), not UTF-8 (`C3 A7`).
@@ -865,8 +888,8 @@ Commands below are written for `backend/` as the working directory unless stated
   (source link included).
   *Verify:* fixture tests assert: CDC Art. 49 content and path; `Art. 7-A`-style ids; `Parágrafo único`
   stays inside its article; incisos stay inside; notes extracted and removed from content; vetoed and
-  revoked articles dropped; quoted article not split out; CF stops before ADCT; `Art. 1.000` →
-  `Art. 1000`; duplicate ids return an error.
+  revoked articles dropped; quoted article not split out; CF keeps ADCT articles with `-ADCT` suffixes;
+  `Art. 1.000` → `Art. 1000`; duplicate ids return an error.
 - [ ] **2.7 Chunker.** `internal/rag/chunk.go`: `Chunk(law Law, arts []Article) []Chunk`, §6 step 5.
   *Verify:* unit tests: short article = 1 chunk with `part = 0`; a 15,000-char synthetic article splits
   on `§` boundaries into parts `1..n`, each starting with the caput, each ≤ ~6,000 chars;
@@ -874,12 +897,14 @@ Commands below are written for `backend/` as the working directory unless stated
 - [ ] **2.8 `cmd/ingest --dry-run`.** Flags `--law`, `--dry-run`, `--refetch`; output format in §6.
   *Verify:* `go run ./cmd/ingest --law cdc --dry-run` runs without `.env`.
 - [ ] **2.9 All 8 laws.** Run the dry run for every law and fix the parser (with a new fixture + test for
-  each fix) until the checks below pass. Expected last article of each law: CF 250, CDC 119, CLT 922,
-  CC 2046, CP 361, LGPD 65, ECA 267, Inquilinato 90.
-  *Verify per law:* no error; the highest article number equals the expected last article; no line
+  each fix) until the checks below pass. Expected last article in each law's main body: CF 250,
+  CDC 119, CLT 922, CC 2046, CP 361, LGPD 65, ECA 267, Inquilinato 90. CF ADCT articles are additional
+  and must use the `-ADCT` suffix.
+  *Verify per law:* no error; the highest main-body article number equals the expected last article; no line
   contains `(VETADO)` as the whole content; no garbled accents (`Ã§`, `Ã£`, `�`); spot-check 3 articles
   against Planalto in the browser (text matches, struck text absent, source link opens the right spot).
-- **Done when:** `ingest --dry-run --law cdc` prints roughly 110–120 articles with correct paths, no
+- **Done when:** `ingest --dry-run --law cdc` prints roughly 130 article labels (119 base numbers plus
+  suffixed articles) with correct paths, no
   revoked text, correct accents; Art. 49 and Art. 6 match Planalto and their source links work; all 8
   laws pass 2.9. Write the parsed article counts per law into §4's table (new column).
 
@@ -895,7 +920,7 @@ Commands below are written for `backend/` as the working directory unless stated
 - [ ] **3.2 Store sync.** `internal/rag/ingest.go` (or `cmd/ingest`): the per-law algorithm in §6 step 7,
   using `Embedder` and the sqlc queries; pgx pool with `AfterConnect` registering pgvector (§5).
   *Verify:* integration test (`//go:build integration`, run with `go test -tags integration ./...`
-  against Docker Postgres, fake embedder): first sync inserts N chunks; second sync embeds 0; changing
+  against Podman Postgres, fake embedder): first sync inserts N chunks; second sync embeds 0; changing
   one chunk's content re-embeds exactly 1; removing one article deletes exactly 1.
 - [ ] **3.3 Full ingest.** `make ingest` for all laws.
   *Verify:* report lines printed; second `make ingest` reports `0 embedded` for every law;
@@ -935,11 +960,15 @@ Commands below are written for `backend/` as the working directory unless stated
 
 - [x] **5.1 Server skeleton.** `internal/httpapi/server.go` (`NewRouter(deps) *gin.Engine`),
   `cors.go` (§8), `cmd/api/main.go` (`http.Server` settings from §8, graceful shutdown on Ctrl+C).
-  Routes `GET /health` and `GET /api/laws`.
+  Routes `GET /health`, `GET /api/laws` and the legacy `POST /api/ask`.
   *Verify:* `httptest` tests: allowed preflight → 204 + `Access-Control-Allow-Origin`; disallowed →
-  no header; `/health` → 200 with a fake DB pinger. Manual: the two `curl` checks in §8.
+  no header; `/health` → 200 with a fake DB pinger; `/api/laws` returns JSON; `/api/ask` uses the
+  injected handler. Manual: the two `curl` checks in §8.
 - [x] **5.2 `POST /api/search`.** Body `{"question": "...", "laws": []}`; returns
-  `{"results": [...same fields as the sources event...]}`. No LLM except the embedding.
+  `{"results": [...same fields as the sources event...]}`. No LLM except the embedding. `laws` is
+  accepted but ignored until phase 8.
+  *Verify:* `httptest` tests with a fake searcher cover success, empty results, invalid question and
+  retrieval failure; assert the seven-field JSON shape and that no ask/chat handler is called.
 - [ ] **5.3 Prompt builder.** `internal/rag/prompt.go`:
   `BuildMessages(question string, history []Turn, results []Result) []Message` (system, history, user
   with `<contexto>`), exactly the texts in §7.
@@ -958,14 +987,14 @@ Commands below are written for `backend/` as the working directory unless stated
 - [ ] **5.6 Conversation memory.** `internal/rag/memory.go`: `TruncateHistory`, `Condense` (§7) with
   5 s timeout and fallback.
   *Verify:* unit tests: history longer than `HISTORY_TURNS` is cut to the last pairs; condense error and
-  timeout both use the fallback; empty history skips the LLM call.
+  timeout both use the fallback; empty history skips the condensing chat call.
 - [ ] **5.7 Logging.** One `slog` record per request with the fields in §3 step 10. Never log the API key
   or full history.
 - [ ] **5.8 Follow-up eval.** Add the 4–5 follow-up cases (§10); `make eval` reports them with and
   without condensing (`--no-condense`). Log in `EVAL_LOG.md`.
 - **Done when:** `curl -N -X POST localhost:8080/api/ask -H "Content-Type: application/json"
   -d '{"conversation_id":"…","question":"..."}'` streams `meta → sources → token… → done`; an off-topic
-  question returns the not-found message without an LLM call; the follow-up "E se eu comprei na loja
+  question returns the not-found message without a chat call; the follow-up "E se eu comprei na loja
   física?" (with CDC history) retrieves CDC articles.
 
 ### Phase 6 — Frontend (chat)
@@ -1017,11 +1046,11 @@ Commands below are written for `backend/` as the working directory unless stated
 - Server-side conversation storage (`conversations` / `messages` tables), history list in the UI.
 - Summarizing older turns instead of a fixed window.
 - Neighbor expansion (include adjacent articles via `GetNeighbors`).
-- ADCT of the Constitution (needs its own article namespace, e.g. a separate `adct` law entry).
+- Move ADCT articles to a separate `adct` law entry instead of the current `-ADCT` suffixes.
 - Accent-insensitive full-text search (`unaccent` extension + custom text search config).
 - Expanding article ranges in questions (`arts. 5 a 7`).
 - More laws via Senado Dados Abertos API; scheduled re-ingest.
-- Rate limiting; Docker images for API and frontend.
+- Rate limiting; container images for API and frontend.
 
 ---
 
@@ -1031,7 +1060,7 @@ Commands below are written for `backend/` as the working directory unless stated
   article-reference parsing (table of phrasings, accents, unknown laws); prompt builder;
   history truncation and condense fallback; RRF merge with pinned article hits; not-found sentence
   detection; SSE event encoding.
-- **Integration:** store queries against the Docker Postgres (build tag `integration`).
+- **Integration:** store queries against the Podman Postgres (build tag `integration`).
 - **LLM calls:** behind a small interface (`Embedder`, `ChatStreamer`) with fakes for tests; no network
   in unit tests.
 - **Retrieval quality:** the eval set (phase 4+), not unit tests.
@@ -1057,3 +1086,7 @@ Commands below are written for `backend/` as the working directory unless stated
 | Planalto has no reliable per-article anchors | Store `source_url` per chunk: real anchor if found, else a `#:~:text=` fragment |
 | Fixed `MIN_SCORE` too strict or too loose | Keep it loose as a pre-filter; the LLM's fixed not-found sentence is the second layer, both measured by eval |
 | Good retrieval, bad answer goes unnoticed | Eval answer mode measures citation validity/recall separately from Hit@k |
+| Container runtime | Podman with `compose.yaml`; Docker-specific commands and filenames are legacy |
+| CF ADCT corpus | Keep ADCT articles in the CF law with `-ADCT` suffixes; the main body still ends at Art. 250 |
+| Current `sources` contract | Seven legacy fields; `match` and nullable scores require an explicit later contract revision |
+| Chunk content hash | SHA-256 over length-prefixed `embed_text`, `model` and `dims`, matching the persisted hashes |

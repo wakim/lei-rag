@@ -12,18 +12,18 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 5 in progress — P5.1 complete
-- **Completed:** 12 of 21 active planned items (22 original; P2.4 Removed)
-- **In progress:** None (P5.1 complete; P5.2 pending)
+- **Current phase:** Phase 5 in progress — PLAN tasks 5.1 and 5.2 complete
+- **Next task:** 5.3 Prompt builder
+- **In progress:** None
 - **Blocked:** None
-- **Branch:** `phase-2/fetch-parse`
+- **Branch:** `main`
 - **Container runtime:** Podman 6.1.4
 - **Database:** PostgreSQL 19 + pgvector 0.8.7, running in `rag-postgres-1`
 - **Compose file:** `compose.yaml`
 - **Persistent volume:** `rag_pgdata`
-- **Local tooling:** No system-wide Go install; checks used a portable Go 1.27.4 toolchain at
+- **Local tooling:** No system-wide Go install; checks use the portable Go 1.27.4 toolchain at
   `C:\Users\wakim\AppData\Local\Temp\opencode\gotoolchain`. GNU make is still not installed on this
-  Windows machine, so the Makefile targets were not run; their raw command equivalents were.
+  Windows machine, so the Makefile targets are verified through their raw command equivalents.
 
 Status values: **Done**, **In progress**, **Pending**, **Blocked**, **Removed**.
 
@@ -92,11 +92,14 @@ no-answer false positives are recorded in `EVAL_LOG.md`.
 
 | ID | Status | Work item | Acceptance / verification |
 |---|---|---|---|
-| P5.1 | Done | Prompt, streaming chat, SSE, and guardrails | First-turn `/api/ask` validates UUID/question/history, retrieves with the existing `rag.Retriever`, streams `meta → sources → token… → done`, and handles not-found, upstream errors and disconnect cancellation. Real provider/PostgreSQL smoke returned CDC Art. 49 first (score `0.6059`), 67 content tokens, usage `2432/2246` with cost `0`, and `latency_ms` `15873`; no reasoning reached the client. Five invalid-request cases returned JSON 400. A process-only `MIN_SCORE=1` check produced empty retrieval and no chat call; client disconnect cancelled the upstream context, and an interrupted upstream emitted SSE `error`. Independent review PASS with no blocking findings; portable Go checks and `git diff --check` pass. |
-| P5.2 | Pending | CORS configuration | Allowed and disallowed preflights have the expected headers and status codes when checked manually with `curl`. |
-| P5.3 | Pending | Conversation memory | History, question condensing, fallback, history window, and the `meta` event work. |
-| P5.4 | Pending | Structured request logging | One `slog` record captures the planned fields without secrets or full history. |
-| P5.5 | Pending | Follow-up evaluation cases | Eval reports follow-ups with and without condensing. |
+| P5.1 | Done | Server skeleton | Router, CORS, `/health`, `/api/laws` and the legacy `/api/ask` route are wired. `httptest` coverage includes allowed/disallowed preflights, health failure, law listing and injected ask-handler dispatch. |
+| P5.2 | Done | `POST /api/search` | Retrieval-only JSON endpoint with an explicit `Searcher` dependency. `httptest` coverage includes success, empty results, invalid question, malformed JSON and retrieval failure; asserts the seven-field sources shape and no ask/chat dispatch. Commit `24ce5c3`. |
+| P5.3 | Pending | Prompt builder | Implement `BuildMessages` and golden-file tests from PLAN §13. |
+| P5.4 | Pending | Chat streaming client | Implement the planned `ChatStreamer` interface, content-only forwarding and fake-backed tests. |
+| P5.5 | Pending | Single-turn `/api/ask` | Reconcile the legacy handler with the planned validation, not-found and SSE contract. |
+| P5.6 | Pending | Conversation memory | Implement history truncation, condensing and fallback. |
+| P5.7 | Pending | Structured request logging | One `slog` record per request with the planned fields and no secrets/full history. |
+| P5.8 | Pending | Follow-up evaluation | Add follow-up cases and compare condensing on/off. |
 
 **Phase exit:** A manual `/api/ask` request streams `meta → sources → token… → done`; off-topic input
 returns the not-found message without a chat call; the store follow-up retrieves CDC articles.
@@ -365,6 +368,18 @@ link, and the store follow-up shows the rewritten search question.
     `go build ./...` and `git diff --check` all pass. No tests, fixtures or `go test`; no new
     commit or push. P5.2–P5.5, Phase 6, P7.1 and retrieval tuning remain untouched, and the
     Phase 5 exit criterion remains open.
+- **2026-11-28 — P5.2 complete (`POST /api/search`):** Added the retrieval-only endpoint with an
+  explicit `Searcher` interface, JSON validation and the current seven-field `sources` shape. The
+  existing `rag.Retriever` remains the only production search dependency; `laws` is accepted but
+  ignored until phase 8. Fake-backed `httptest` coverage includes success, empty results, invalid
+  questions, malformed JSON and retrieval failure, and verifies that the ask/chat handler is not
+  dispatched. Portable Go 1.27.4 `gofmt`, `go vet`, `go test`, `go build` and `git diff --check`
+  passed. Commit `24ce5c3` was fast-forwarded into `main` and pushed.
+- **2026-11-28 — Plan reconciliation:** Aligned infrastructure documentation with Podman,
+  recorded the ADCT and seven-field sources decisions, documented the length-prefixed content hash,
+  corrected the SSE and not-found wording, added an explicit 5.2 Verify step, refreshed the backlog
+  status and made `make check` run `go test ./...`. Code, schema and retrieval behavior were not
+  changed; their remaining gaps stay open under the existing §13 reconciliation tasks.
 
 ---
 
@@ -373,7 +388,9 @@ link, and the store follow-up shows the rewritten search question.
 | Date | Decision |
 |---|---|
 | 2026-11-28 | Use Podman instead of Docker as the project's container runtime. Standard Compose configuration lives in `compose.yaml`. |
-| 2026-11-28 | No automated tests in this project: validation is `gofmt`, `go vet ./...`, `go build ./...` plus manual dry-run/smoke checks. Retrieval evaluation remains product functionality; P2.4 removed accordingly. |
+| 2026-11-28 | Superseded: the legacy no-tests policy is retained only as history. Current `AGENTS.md` requires unit/integration tests and `make check` runs `go test ./...`. |
+| 2026-11-28 | Use the seven-field legacy `sources` shape for the current API; `match` and nullable scores require a later explicit contract revision. |
+| 2026-11-28 | Keep CF ADCT articles in the corpus with `-ADCT` suffixes instead of stopping the CF at Art. 250. |
 
 ## Completion rules
 
