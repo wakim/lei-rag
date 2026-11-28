@@ -14,3 +14,15 @@ RETURNING id;
 -- hashes does not have to wait for (or share) the write transaction.
 -- name: GetLawIDBySlug :one
 SELECT id FROM laws WHERE slug = $1;
+
+-- Count indexed chunks for each law, including laws with no chunks yet.
+-- name: CountChunksByLaw :many
+SELECT
+  l.slug,
+  l.short_name,
+  l.title,
+  COUNT(c.id)::bigint AS chunk_count
+FROM laws AS l
+LEFT JOIN chunks AS c ON c.law_id = l.id
+GROUP BY l.id, l.slug, l.short_name, l.title
+ORDER BY l.slug;

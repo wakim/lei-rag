@@ -150,6 +150,17 @@ func (e env) lookup(key string) (string, bool) {
 	return "", false
 }
 
+// lookupRaw distinguishes an absent variable from one explicitly set to an
+// empty value. Most settings treat both as unset; CORS must reject an explicit
+// empty allowlist instead of silently restoring the default.
+func (e env) lookupRaw(key string) (string, bool) {
+	if v, ok := os.LookupEnv(key); ok {
+		return v, true
+	}
+	v, ok := e.file[key]
+	return v, ok
+}
+
 func (e env) string(key, def string) string {
 	if v, ok := e.lookup(key); ok {
 		return v
@@ -182,7 +193,7 @@ func (e env) float(key string, def float64) (float64, error) {
 }
 
 func (e env) csv(key, def string) []string {
-	raw, ok := e.lookup(key)
+	raw, ok := e.lookupRaw(key)
 	if !ok {
 		raw = def
 	}
