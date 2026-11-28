@@ -3,7 +3,7 @@
 A learning project: a Retrieval-Augmented Generation (RAG) assistant that answers questions about
 Brazilian **federal** legislation, citing the exact articles it used.
 
-Status: **planning** (nothing implemented yet). Last updated: 2026-11-27.
+Status: **planning** (nothing implemented yet). Last updated: 2026-11-28.
 
 ---
 
@@ -127,14 +127,19 @@ All model names, dimensions and URLs live in config (`.env`), never hard-coded.
 1. Validate input (question non-empty, ≤ 1000 chars; history ≤ `HISTORY_TURNS` turns, each ≤ 4000 chars).
 2. **Condense** (only if history is non-empty): rewrite the follow-up into a standalone question
    using the history (non-streaming LLM call). See §7 "Conversation memory".
-3. Embed the (standalone) question (`dimensions: 1024`).
-4. Retrieve top-k chunks (k = 6 initially) by cosine distance.
-5. If best score < `MIN_SCORE` → stream a "not found in indexed laws" answer, no LLM call.
-6. Build the prompt (system rules + recent history + numbered context blocks + original question).
-7. Emit `meta` (standalone question) and `sources` events immediately.
-8. Call chat completions with `stream: true`; forward `content` deltas as `token` events
+3. **Article lookup:** if the standalone question names an article and a law ("art. 7º da LGPD"),
+   fetch those chunks directly. See §7.
+4. Embed the standalone question with the query instruction prefix (`dimensions: 1024`).
+5. Run vector search and full-text search (k = `RETRIEVE_CANDIDATES` each), merge with RRF, put direct
+   article hits first, keep `TOP_K`.
+6. If there are no direct hits and the best **vector** score < `MIN_SCORE` → stream a
+   "not found in indexed laws" answer, no LLM call.
+7. Build the prompt (system rules + recent history + numbered context blocks + original question).
+8. Emit `meta` (standalone question) and `sources` events immediately.
+9. Call chat completions with `stream: true`; forward `content` deltas as `token` events
    (drop `reasoning` deltas).
-9. Emit `done` with usage/cost; log question, standalone question, chunk ids, scores, latency, tokens.
+10. Emit `done` with usage/cost and `not_found` (true if the answer contains the fixed not-found
+    sentence); log question, standalone question, chunk ids, scores, latency, tokens.
 
 ---
 
@@ -154,7 +159,9 @@ URLs verified reachable on 2026-11-27.
 | `eca` | ECA (Lei 8.069/1990) | `https://www.planalto.gov.br/ccivil_03/leis/l8069compilado.htm` | 530 KB |
 | `inquilinato` | Lei do Inquilinato (Lei 8.245/1991) | `https://www.planalto.gov.br/ccivil_03/leis/l8245compilado.htm` | 97 KB |
 
-The list lives in `backend/data/laws.yaml` (slug, title, short name for citations, URL).
+The list lives in `backend/data/laws.yaml` (slug, title, short name for citations, URL, aliases).
+`aliases` are the names people use in questions, for article lookup (§7): e.g. CDC →
+`["código de defesa do consumidor", "código do consumidor"]`, LGPD → `["lei geral de proteção de dados", "lei 13.709"]`.
 
 ### Observed quirks (checked 2026-11-27)
 - **User-Agent:** Planalto **resets the connection** for non-browser User-Agents (`curl/x`, custom UAs).
@@ -184,6 +191,7 @@ CREATE TABLE laws (
   slug        text NOT NULL UNIQUE,          -- 'cdc'
   title       text NOT NULL,                 -- 'Código de Defesa do Consumidor'
   short_name  text NOT NULL,                 -- 'CDC' (used in citations)
+  aliases     text[] NOT NULL DEFAULT '{}',  -- lowercase names used for article lookup
   url         text NOT NULL,
   fetched_at  timestamptz
 );
@@ -197,6 +205,7 @@ CREATE TABLE chunks (
   path         text NOT NULL,                -- 'Título I > Capítulo VI > Seção II'
   content      text NOT NULL,                -- clean article text shown to users
   notes        text,                         -- '(Redação dada pela Lei ...)' annotations
+  source_url   text NOT NULL,                -- link to this article on Planalto (see §6 step 4)
   embed_text   text NOT NULL,                -- what was actually embedded (with context prefix)
   content_hash text NOT NULL,                -- sha256(embed_text + model + dims)
   embedding    vector(1024) NOT NULL,
@@ -219,7 +228,9 @@ DROP TABLE laws;
 - `UpsertChunk` — `ON CONFLICT (law_id, article, part) DO UPDATE`.
 - `DeleteStaleChunks(law_id, keep_ids[])` — remove articles no longer present.
 - `SearchChunks(query vector, k)` — vector top-k with `1 - (embedding <=> $1) AS score`.
-- `SearchChunksFTS(query text, k)` — `websearch_to_tsquery('portuguese', $1)`, `ts_rank_cd` (phase 8).
+- `SearchChunksFTS(query text, k)` — `websearch_to_tsquery('portuguese', $1)`, `ts_rank_cd`.
+- `GetChunksByArticle(law_id, article)` — all parts of one article (direct article lookup).
+- `ListLaws` — id, slug, short_name, aliases (loaded at API startup for article lookup).
 - `GetNeighbors(law_id, ordinal, radius)` — adjacent articles (optional context expansion).
 
 sqlc config maps `vector` → `github.com/pgvector/pgvector-go.Vector`.
@@ -249,6 +260,10 @@ ingest [--law cdc] [--refetch] [--dry-run]
      or heading.
    - Extract annotations `\((Redação dada|Incluído|Revogado|Vide|Vigência)[^)]*\)` into `notes`.
    - Drop articles whose whole content is revoked (e.g. only `(Revogado)`).
+   - **Source link:** if the article's block has a real anchor (`<a name="art49">` or similar), set
+     `source_url = law.url + "#" + anchor`. Otherwise use a text fragment:
+     `law.url + "#:~:text=" + urlencode("Art. 49")` (works in Chromium and Safari; other browsers just
+     open the page). Check a few links by hand per law in phase 2.
 5. **Chunk** (`internal/rag/chunk.go`)
    - Unit = one article. If `content` > ~1,500 tokens (approx. 6,000 chars), split on `§`/inciso
      boundaries into parts (`part = 1..n`), each repeating the caput as a prefix.
@@ -267,14 +282,39 @@ tool while iterating on the parser.
 
 ## 7. Retrieval and generation (`internal/rag`)
 
-### Retrieval v1 (phase 4)
-- Embed question → `SearchChunks(k=6)`.
-- Config: `TOP_K=6`, `MIN_SCORE` (calibrate with the eval set; start at 0.35).
+### Retrieval (phase 4)
 
-### Retrieval v2 — hybrid (phase 8)
-- Run vector (k=20) and full-text (k=20) in parallel.
-- Merge with **Reciprocal Rank Fusion**: `score = Σ 1 / (60 + rank)`; keep top 6.
-- Optional: law filter (`law_slugs[]` in the request).
+Built in steps, running `make eval` after each one and recording it in `docs/EVAL_LOG.md`, so each
+piece's effect is visible:
+
+1. **Vector only** (baseline): embed the question → `SearchChunks(k=TOP_K)`.
+2. **Query instruction:** Qwen3-Embedding expects queries (not documents) to carry a task
+   instruction. Embed the question as
+   `"Instruct: {EMBED_QUERY_INSTRUCTION}\nQuery: {question}"`; documents are embedded unchanged.
+   Default instruction:
+   `Dada uma pergunta sobre legislação brasileira, encontre os artigos de lei que a respondem`.
+   An empty `EMBED_QUERY_INSTRUCTION` disables it (for comparing).
+3. **Hybrid:** run vector and full-text (`SearchChunksFTS`) in parallel, k = `RETRIEVE_CANDIDATES`
+   (20) each, merge with **Reciprocal Rank Fusion**: `score = Σ 1 / (RRF_K + rank)`, `RRF_K = 60`;
+   keep `TOP_K`. Legal text is full of exact terms ("aviso prévio", "usucapião") that FTS matches well.
+4. **Article lookup** (`internal/rag/articleref.go`): a regex finds explicit references like
+   `art. 49 do CDC`, `artigo 7º da LGPD`, `arts. 5º e 6º da CF`. The law is matched by `slug`,
+   `short_name` or `aliases` (case- and accent-insensitive). Each match →
+   `GetChunksByArticle`; these chunks go **first**, ahead of the RRF list, deduplicated, and the total
+   is still capped at `TOP_K`. References without a recognizable law are ignored (no guessing).
+   Pure function, unit-tested on a table of phrasings.
+
+### Not-found handling (two layers)
+- **Before the LLM:** if there are no direct article hits and the best *vector* cosine score
+  < `MIN_SCORE`, answer "not found" without calling the LLM. RRF scores are ranks, not similarities,
+  so they are never compared with `MIN_SCORE`. Calibrate it on the eval's no-answer questions; keep it
+  loose (it is only a cheap filter), because cosine scores from this model cluster in a narrow band.
+- **In the LLM:** the prompt tells the model to answer with a fixed sentence when the context is not
+  enough (see the prompt below). The API checks the finished answer for that sentence and sets
+  `not_found: true` in the `done` event and in the log. Nothing is buffered; the sentence is shown as is.
+
+### Law filter (phase 8)
+- Optional `laws[]` in the request restricts all three retrievers to those laws.
 
 ### Prompt (`internal/rag/prompt.go`)
 
@@ -283,7 +323,8 @@ System:
 Você é um assistente que responde perguntas sobre legislação federal brasileira.
 Regras:
 - Responda APENAS com base nos trechos fornecidos em <contexto>.
-- Se os trechos não forem suficientes, diga que não encontrou a resposta nas leis indexadas.
+- Se os trechos não forem suficientes, responda exatamente:
+  "Não encontrei a resposta nas leis indexadas."
 - Cite cada afirmação no formato [SIGLA, art. N] usando apenas artigos do contexto.
 - Responda em português, de forma clara e objetiva.
 - Não dê aconselhamento jurídico; informe que a resposta é informativa.
@@ -374,7 +415,7 @@ event: meta
 data: {"standalone_question":"Posso devolver um produto comprado em loja física? …"}
 
 event: sources
-data: [{"n":1,"law":"CDC","article":"Art. 49","path":"…","url":"…#art49","score":0.71,"content":"…"}]
+data: [{"n":1,"law":"CDC","article":"Art. 49","path":"…","url":"<source_url>","match":"article","score":0.71,"content":"…"}]
 
 event: token
 data: {"text":"Sim. "}
@@ -383,11 +424,14 @@ event: token
 data: {"text":"O CDC garante ..."}
 
 event: done
-data: {"usage":{"prompt_tokens":812,"completion_tokens":143,"cost":0},"latency_ms":2310}
+data: {"usage":{"prompt_tokens":812,"completion_tokens":143,"cost":0},"latency_ms":2310,"not_found":false}
 
 event: error
 data: {"message":"..."}
 ```
+
+`match` in `sources` says how a chunk was found: `article` (direct lookup), `vector`, `fts` or `both`.
+`score` is the vector cosine score when there is one, else `null`.
 
 Errors before streaming starts → normal JSON `4xx/5xx`. Errors mid-stream → `error` event, then close.
 Handle client disconnect (`c.Request.Context().Done()`) by cancelling the upstream LLM call.
@@ -491,8 +535,19 @@ Styling: keep minimal (Tailwind or plain CSS). No component library needed.
   ```
   Report follow-up metrics separately, and also with condensing disabled, to see what it adds.
 - `go run ./cmd/eval` reports **Hit@1, Hit@3, Hit@6, MRR**, and lists misses with retrieved articles.
+  For no-answer questions it reports how many the `MIN_SCORE` filter caught.
+- Flags to compare retrieval steps (§7): `--no-instruction`, `--no-fts`, `--no-article-lookup`.
+- **Answer mode** (`--answers`, uses chat tokens): also generates each answer and reports
+  - *citation validity*: share of cited articles that were in the retrieved context (the phase 7
+    post-check, reused);
+  - *citation recall*: share of questions whose answer cites at least one `expect` article;
+  - *not-found accuracy*: no-answer questions that got the not-found sentence, and answerable ones
+    that wrongly got it.
+  This separates retrieval failures (right article never retrieved) from generation failures
+  (retrieved but not used, or invented).
 - Run after every change to chunking, embedding text, or retrieval. Record results in
-  `docs/EVAL_LOG.md` (date, change, metrics).
+  `docs/EVAL_LOG.md` (date, change, metrics). Run answer mode after prompt changes and at the end of
+  each phase.
 
 ---
 
@@ -507,11 +562,14 @@ See `.env.example`. Key variables:
 | `OPENCODE_BASE_URL` | `https://opencode.ai/inference/go/openai/v1/` | Go subscription path |
 | `EMBED_MODEL` | `qwen3-embedding-8b` | Changing it requires full re-embed |
 | `EMBED_DIMS` | `1024` | Must match `vector(N)` in schema |
+| `EMBED_QUERY_INSTRUCTION` | see §7 | Prefix for query embeddings only; empty disables |
 | `CHAT_MODEL` | `hy4-flash-free` | Free models can disappear — swap here |
 | `CONDENSE_MODEL` | `$CHAT_MODEL` | Model for follow-up rewriting |
 | `HISTORY_TURNS` | `4` | Max user/assistant pairs kept from history |
 | `TOP_K` | `6` | |
-| `MIN_SCORE` | `0.35` | Calibrate with eval |
+| `MIN_SCORE` | `0.35` | Calibrate with eval; vector cosine only |
+| `RETRIEVE_CANDIDATES` | `20` | k for each of vector and full-text before RRF |
+| `RRF_K` | `60` | RRF constant |
 | `API_ADDR` | `:8080` | Go API listen address |
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:3000` | Comma-separated exact origins; `*` rejected |
 | `VITE_API_URL` (frontend/.env) | `http://localhost:8080` | Go API base URL used by the browser |
@@ -570,11 +628,12 @@ Each phase ends with something runnable. Don't start the next until the current 
 - [ ] `laws.yaml`, fetcher with disk cache + browser UA + delay.
 - [ ] Windows-1252 decoding; cleaning of `<strike>`/`<s>`/`line-through`.
 - [ ] Structure parser (hierarchy path + articles + notes).
+- [ ] Source link per article (real anchor or text fragment), `aliases` in `laws.yaml`.
 - [ ] Unit tests with small HTML fixtures in `internal/planalto/testdata/` (revoked text, `Art. 7º-A`,
       `§ único`, incisos, accents).
 - **Done when:** `ingest --dry-run --law cdc` prints ~119 articles (CDC has arts. 1–119) with correct
-  paths, no revoked text, correct accents; spot-check Art. 49 and Art. 6 manually. Then all 8 laws parse
-  without errors.
+  paths, no revoked text, correct accents; spot-check Art. 49 and Art. 6 manually, and open their source
+  links. Then all 8 laws parse without errors.
 
 ### Phase 3 — Embed + store
 - [ ] OpenCode embeddings client (batching, `dimensions`, retries).
@@ -583,13 +642,17 @@ Each phase ends with something runnable. Don't start the next until the current 
   matches the parsed article count.
 
 ### Phase 4 — Retrieval + eval
-- [ ] `SearchChunks`; `/api/search` or a CLI `search "pergunta"`.
-- [ ] `eval/questions.yaml` + `cmd/eval`.
-- **Done when:** eval runs and baseline metrics are recorded in `docs/EVAL_LOG.md`. Target to aim for:
-  Hit@6 ≥ 0.8.
+- [ ] `eval/questions.yaml` + `cmd/eval`; `/api/search` or a CLI `search "pergunta"`.
+- [ ] Vector-only `SearchChunks` → record the baseline.
+- [ ] Query instruction prefix → record.
+- [ ] `SearchChunksFTS` + RRF merge → record.
+- [ ] Article lookup (`articleref.go` + `GetChunksByArticle`, table-driven unit tests) → record.
+- **Done when:** all four rows are in `docs/EVAL_LOG.md` and the final setup reaches Hit@6 ≥ 0.8.
+  Keep a step only if it helps (or is neutral and needed, like article lookup for exact references).
 
 ### Phase 5 — API with streaming + conversation memory
-- [ ] Prompt builder, streaming chat client, SSE handler, not-found guardrail, disconnect handling.
+- [ ] Prompt builder, streaming chat client, SSE handler, disconnect handling.
+- [ ] Not-found in two layers: `MIN_SCORE` pre-check + fixed sentence detection → `done.not_found`.
 - [ ] CORS middleware from `CORS_ALLOWED_ORIGINS`, with `httptest` cases for allowed/disallowed preflight.
 - [ ] Conversation memory: `history` + `conversation_id` in the request, condense step with fallback,
       history window in the answer prompt, `meta` event.
@@ -609,12 +672,15 @@ Each phase ends with something runnable. Don't start the next until the current 
   answers in context (showing the rewritten search question).
 
 ### Phase 7 — Quality pass
-- [ ] Tune `MIN_SCORE`, `TOP_K`, embed-text prefix, chunk splitting using the eval set.
 - [ ] Check citations only reference retrieved articles (post-check in Go; flag otherwise).
+- [ ] Eval answer mode (`--answers`): citation validity, citation recall, not-found accuracy.
+- [ ] Tune `MIN_SCORE`, `TOP_K`, `RETRIEVE_CANDIDATES`, embed-text prefix, query instruction, chunk
+      splitting using the eval set.
+- **Done when:** answer-mode metrics are recorded in `EVAL_LOG.md` before and after tuning.
 
-### Phase 8 — Hybrid search + filters
-- [ ] `SearchChunksFTS` + RRF merge; optional `laws` filter in API and UI.
-- **Done when:** eval Hit@3 improves vs. vector-only (record both in `EVAL_LOG.md`).
+### Phase 8 — Law filters
+- [ ] Optional `laws` filter in API and UI, applied to all retrievers.
+- **Done when:** filtering by `cdc` only ever returns CDC sources.
 
 ### Later / optional
 - Reranking (LLM-based or cross-encoder).
@@ -628,8 +694,10 @@ Each phase ends with something runnable. Don't start the next until the current 
 
 ## 14. Testing strategy
 
-- **Unit:** parser/cleaner on fixtures (most bugs live here); chunk splitting; prompt builder;
-  history truncation and condense fallback; RRF merge; SSE event encoding.
+- **Unit:** parser/cleaner on fixtures (most bugs live here); chunk splitting; source-link building;
+  article-reference parsing (table of phrasings, accents, unknown laws); prompt builder;
+  history truncation and condense fallback; RRF merge with pinned article hits; not-found sentence
+  detection; SSE event encoding.
 - **Integration:** store queries against the Docker Postgres (build tag `integration`).
 - **LLM calls:** behind a small interface (`Embedder`, `ChatStreamer`) with fakes for tests; no network
   in unit tests.
@@ -652,3 +720,7 @@ Each phase ends with something runnable. Don't start the next until the current 
 | Browser calls Go API directly | CORS allowlist from config, no `*`, no credentials; API URL is public by design |
 | Client-side history can be tampered with | Acceptable (no auth, no per-user data); server enforces size/turn limits |
 | No ORM | sqlc + pgx: SQL stays explicit, which is the point for learning |
+| Vector search misses article numbers / exact terms | Direct article lookup + full-text search merged with RRF, from phase 4 |
+| Planalto has no reliable per-article anchors | Store `source_url` per chunk: real anchor if found, else a `#:~:text=` fragment |
+| Fixed `MIN_SCORE` too strict or too loose | Keep it loose as a pre-filter; the LLM's fixed not-found sentence is the second layer, both measured by eval |
+| Good retrieval, bad answer goes unnoticed | Eval answer mode measures citation validity/recall separately from Hit@k |
