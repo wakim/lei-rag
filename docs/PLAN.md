@@ -822,7 +822,7 @@ Commands below are written for `backend/` as the working directory unless stated
 
 ### Phase 1 — Setup
 
-- [ ] **1.1 Postgres in Podman.** `compose.yaml` at the repo root: service `postgres`, image
+- [x] **1.1 Postgres in Podman.** `compose.yaml` at the repo root: service `postgres`, image
   `pgvector/pgvector:0.8.7-pg19-trixie`, env `POSTGRES_USER=rag`, `POSTGRES_PASSWORD=rag`,
   `POSTGRES_DB=rag`, port `5432:5432`, named volume `pgdata` on `/var/lib/postgresql`, healthcheck
   `pg_isready -U rag -d rag` (interval 5 s).
@@ -830,7 +830,7 @@ Commands below are written for `backend/` as the working directory unless stated
   `podman compose exec postgres psql -U rag -d rag -c "CREATE EXTENSION IF NOT EXISTS vector; SELECT extversion FROM pg_extension WHERE extname='vector';"`
   prints `0.8.7`. (Postgres 18+ images store data under `/var/lib/postgresql/<major>/`; if the
   container fails to start because of the volume path, check the image docs and note the fix here.)
-- [ ] **1.2 Go module.** `backend/go.mod` with `module leirag` and `go 1.27`. Add sqlc and goose as
+- [x] **1.2 Go module.** `backend/go.mod` with `module leirag` and `go 1.27`. Add sqlc and goose as
   tools: `go get -tool github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1` and
   `go get -tool github.com/pressly/goose/v3/cmd/goose@v3.30.2`. Add other dependencies only in the task
   that first imports them (`go mod tidy` drops unused ones).
@@ -922,7 +922,7 @@ Commands below are written for `backend/` as the working directory unless stated
   *Verify:* integration test (`//go:build integration`, run with `go test -tags integration ./...`
   against Podman Postgres, fake embedder): first sync inserts N chunks; second sync embeds 0; changing
   one chunk's content re-embeds exactly 1; removing one article deletes exactly 1.
-- [ ] **3.3 Full ingest.** `make ingest` for all laws.
+- [x] **3.3 Full ingest.** `make ingest` for all laws.
   *Verify:* report lines printed; second `make ingest` reports `0 embedded` for every law;
   `SELECT l.slug, count(*) FROM chunks c JOIN laws l ON l.id = c.law_id GROUP BY 1;` matches the dry-run
   chunk counts.
@@ -941,7 +941,7 @@ Commands below are written for `backend/` as the working directory unless stated
   retrieval, prints the metrics table (§10) and misses; `--query` mode; flags `--no-instruction`,
   `--no-fts`, `--no-article-lookup` (unimplemented steps are simply off).
   *Verify:* unit test of the metric math on a hand-made result list (known Hit@k/MRR).
-- [ ] **4.3 Baseline (vector only).** Run `make eval`, append the entry to `docs/EVAL_LOG.md`.
+- [x] **4.3 Baseline (vector only).** Run `make eval`, append the entry to `docs/EVAL_LOG.md`.
 - [ ] **4.4 Query instruction.** Implement §7 step 2. Run eval with and without `--no-instruction`;
   log both.
 - [ ] **4.5 Hybrid (FTS + RRF).** `internal/rag/rrf.go`: pure function

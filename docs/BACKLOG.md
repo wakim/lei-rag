@@ -12,11 +12,11 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 5 in progress — PLAN tasks 5.1 and 5.2 complete
-- **Next task:** 5.3 Prompt builder
+- **Current phase:** Phase 5 in progress — PLAN tasks 5.1–5.5 complete
+- **Next task:** 1.3 Config loader (first unchecked); 5.6 is next within Phase 5
 - **In progress:** None
 - **Blocked:** None
-- **Branch:** `main`
+- **Branch:** `phase-5/ask` (implementation); `docs/audit-plan` (checklist audit)
 - **Container runtime:** Podman 6.1.4
 - **Database:** PostgreSQL 19 + pgvector 0.8.7, running in `rag-postgres-1`
 - **Compose file:** `compose.yaml`
@@ -94,9 +94,9 @@ no-answer false positives are recorded in `EVAL_LOG.md`.
 |---|---|---|---|
 | P5.1 | Done | Server skeleton | Router, CORS, `/health`, `/api/laws` and the legacy `/api/ask` route are wired. `httptest` coverage includes allowed/disallowed preflights, health failure, law listing and injected ask-handler dispatch. |
 | P5.2 | Done | `POST /api/search` | Retrieval-only JSON endpoint with an explicit `Searcher` dependency. `httptest` coverage includes success, empty results, invalid question, malformed JSON and retrieval failure; asserts the seven-field sources shape and no ask/chat dispatch. Commit `24ce5c3`. |
-| P5.3 | Pending | Prompt builder | Implement `BuildMessages` and golden-file tests from PLAN §13. |
-| P5.4 | Pending | Chat streaming client | Implement the planned `ChatStreamer` interface, content-only forwarding and fake-backed tests. |
-| P5.5 | Pending | Single-turn `/api/ask` | Reconcile the legacy handler with the planned validation, not-found and SSE contract. |
+| P5.3 | Done | Prompt builder | `BuildMessages` and four golden-file scenarios are implemented and tested. |
+| P5.4 | Done | Chat streaming client | `ChatStreamer` provides callback streaming and non-streaming completion; tests cover content-only forwarding, usage, headers and the deterministic fake. |
+| P5.5 | Done | Single-turn `/api/ask` | Validation, retrieval, not-found pre-check, SSE ordering, mid-stream errors and cancellation are covered by fake-backed tests. Real `curl -N` checks passed. Commit `5707e4d`. |
 | P5.6 | Pending | Conversation memory | Implement history truncation, condensing and fallback. |
 | P5.7 | Pending | Structured request logging | One `slog` record per request with the planned fields and no secrets/full history. |
 | P5.8 | Pending | Follow-up evaluation | Add follow-up cases and compare condensing on/off. |
@@ -375,6 +375,15 @@ link, and the store follow-up shows the rewritten search question.
   questions, malformed JSON and retrieval failure, and verifies that the ask/chat handler is not
   dispatched. Portable Go 1.27.4 `gofmt`, `go vet`, `go test`, `go build` and `git diff --check`
   passed. Commit `24ce5c3` was fast-forwarded into `main` and pushed.
+- **2026-11-28 — Current PLAN checklist audit:** Reconciled `PLAN.md` §13 with the code,
+  tests and recorded verification evidence. Tasks 1.1, 1.2, 3.3 and 4.3 were marked complete,
+  bringing the checked total to 9 of 41 (5.1–5.5 were already checked). Tasks 3.3 and 4.3 rely
+  on the recorded historical full-ingest and baseline-eval runs; repeat them if the pending
+  ingestion/retrieval reconciliation changes the corpus or retrieval behavior. All other tasks
+  remain unchecked, including partial implementations whose current contracts or Verify steps
+  are still missing. `docs/BACKLOG.md` historical entries use superseded criteria and are not
+  proof of completion for the current PLAN. The first unchecked task is 1.3; continuing with
+  5.6 requires an explicit choice to work within Phase 5 despite the earlier gaps.
 - **2026-11-28 — Plan reconciliation:** Aligned infrastructure documentation with Podman,
   recorded the ADCT and seven-field sources decisions, documented the length-prefixed content hash,
   corrected the SSE and not-found wording, added an explicit 5.2 Verify step, refreshed the backlog

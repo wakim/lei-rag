@@ -16,7 +16,7 @@ embedding provider, and PostgreSQL 19 + pgvector 0.8.7 in the `rag-postgres-1` P
 The command exited 0.
 
 **Dataset:** 24 answerable questions (three for each of the eight indexed laws) and four questions
-with no answer in the corpus. No follow-up/history cases are included yet; those belong to P5.5.
+with no answer in the corpus. No follow-up/history cases are included yet; those belong to P5.8.
 
 ### Answerable questions
 
