@@ -933,7 +933,7 @@ Commands below are written for `backend/` as the working directory unless stated
 
 ### Phase 5 — API with streaming + conversation memory
 
-- [ ] **5.1 Server skeleton.** `internal/httpapi/server.go` (`NewRouter(deps) *gin.Engine`),
+- [x] **5.1 Server skeleton.** `internal/httpapi/server.go` (`NewRouter(deps) *gin.Engine`),
   `cors.go` (§8), `cmd/api/main.go` (`http.Server` settings from §8, graceful shutdown on Ctrl+C).
   Routes `GET /health` and `GET /api/laws`.
   *Verify:* `httptest` tests: allowed preflight → 204 + `Access-Control-Allow-Origin`; disallowed →

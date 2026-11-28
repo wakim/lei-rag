@@ -9,6 +9,51 @@ import (
 	"context"
 )
 
+const countChunksByLaw = `-- name: CountChunksByLaw :many
+SELECT
+  l.slug,
+  l.short_name,
+  l.title,
+  COUNT(c.id)::bigint AS chunk_count
+FROM laws AS l
+LEFT JOIN chunks AS c ON c.law_id = l.id
+GROUP BY l.id, l.slug, l.short_name, l.title
+ORDER BY l.slug
+`
+
+type CountChunksByLawRow struct {
+	Slug       string
+	ShortName  string
+	Title      string
+	ChunkCount int64
+}
+
+// Count indexed chunks for each law, including laws with no chunks yet.
+func (q *Queries) CountChunksByLaw(ctx context.Context) ([]CountChunksByLawRow, error) {
+	rows, err := q.db.Query(ctx, countChunksByLaw)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountChunksByLawRow
+	for rows.Next() {
+		var i CountChunksByLawRow
+		if err := rows.Scan(
+			&i.Slug,
+			&i.ShortName,
+			&i.Title,
+			&i.ChunkCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getLawIDBySlug = `-- name: GetLawIDBySlug :one
 SELECT id FROM laws WHERE slug = $1
 `

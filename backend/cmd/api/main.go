@@ -18,13 +18,13 @@ import (
 	"leirag/internal/rag"
 	"leirag/internal/store"
 
-	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const (
 	startupPingTimeout = 5 * time.Second
 	shutdownTimeout    = 10 * time.Second
+	readHeaderTimeout  = 10 * time.Second
 )
 
 func main() {
@@ -63,7 +63,8 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	retriever, err := rag.NewRetriever(embedder, store.New(pool), cfg.TopK, cfg.MinScore)
+	queries := store.New(pool)
+	retriever, err := rag.NewRetriever(embedder, queries, cfg.TopK, cfg.MinScore)
 	if err != nil {
 		return err
 	}
@@ -72,18 +73,19 @@ func run(ctx context.Context) error {
 		return err
 	}
 
-	router := gin.New()
-	router.Use(gin.Recovery())
-	router.GET("/health", func(c *gin.Context) {
-		if err := pool.Ping(c.Request.Context()); err != nil {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "indisponível"})
-			return
-		}
-		c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	router := httpapi.NewRouter(httpapi.Dependencies{
+		DB:                 pool,
+		Laws:               queries,
+		Ask:                httpapi.NewHandler(retriever, streamer),
+		CORSAllowedOrigins: cfg.CORSAllowedOrigins,
 	})
-	router.POST("/api/ask", httpapi.NewHandler(retriever, streamer).Ask)
 
-	server := &http.Server{Addr: cfg.APIAddr, Handler: router}
+	server := &http.Server{
+		Addr:              cfg.APIAddr,
+		Handler:           router,
+		WriteTimeout:      0,
+		ReadHeaderTimeout: readHeaderTimeout,
+	}
 	serveErr := make(chan error, 1)
 	go func() {
 		err := server.ListenAndServe()
