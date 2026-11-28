@@ -68,7 +68,7 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	streamer, err := llm.NewLegacyOpenCodeChatStreamer(cfg)
+	streamer, err := llm.NewOpenCodeChatStreamer(cfg)
 	if err != nil {
 		return err
 	}

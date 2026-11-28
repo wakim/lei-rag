@@ -66,7 +66,7 @@ func searchHandler(searcher Searcher) gin.HandlerFunc {
 }
 
 // sourceEvents keeps the debug response identical to the fields currently
-// emitted by the legacy ask endpoint's sources event.
+// emitted by the ask endpoint's sources event.
 func sourceEvents(results []rag.Result) []sourceEvent {
 	sources := make([]sourceEvent, 0, len(results))
 	for i, result := range results {

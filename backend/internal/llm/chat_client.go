@@ -14,11 +14,11 @@ import (
 
 const condenseTemperature = 0.0
 
-// OpenCodeChat implements the callback-based ChatStreamer contract. It shares
-// the upstream streaming implementation with the legacy iterator client so the
-// existing POST /api/ask behavior remains unchanged until task 5.5.
+// OpenCodeChat implements ChatStreamer through the OpenCode Go OpenAI-compatible
+// API. Model, base URL and API key all come from config.Config.
 type OpenCodeChat struct {
-	streamer      *legacyOpenCodeChat
+	client        *openai.Client
+	model         string
 	condenseModel string
 }
 
@@ -28,15 +28,26 @@ var _ ChatStreamer = (*OpenCodeChat)(nil)
 // Stream uses CHAT_MODEL; Complete uses CONDENSE_MODEL, falling back to
 // CHAT_MODEL when no separate condense model is configured.
 func NewOpenCodeChatStreamer(cfg config.Config) (*OpenCodeChat, error) {
-	streamer, err := newLegacyOpenCodeChat(cfg)
-	if err != nil {
+	if err := cfg.RequireLLM(); err != nil {
 		return nil, err
+	}
+	if strings.TrimSpace(cfg.ChatModel) == "" {
+		return nil, fmt.Errorf("invalid ChatModel: must not be empty")
 	}
 	condenseModel := cfg.CondenseModel
 	if strings.TrimSpace(condenseModel) == "" {
 		condenseModel = cfg.ChatModel
 	}
-	return &OpenCodeChat{streamer: streamer, condenseModel: condenseModel}, nil
+	client := openai.NewClient(
+		option.WithAPIKey(cfg.OpenCodeAPIKey),
+		option.WithBaseURL(cfg.OpenCodeBaseURL),
+		option.WithMaxRetries(0),
+	)
+	return &OpenCodeChat{
+		client:        &client,
+		model:         cfg.ChatModel,
+		condenseModel: condenseModel,
+	}, nil
 }
 
 // Stream forwards only non-empty delta.content values to onToken. Reasoning
@@ -46,22 +57,46 @@ func (c *OpenCodeChat) Stream(ctx context.Context, req ChatRequest, onToken func
 	if onToken == nil {
 		return Usage{}, fmt.Errorf("chat token callback is nil")
 	}
-	stream, err := c.streamer.Stream(ctx, req)
+	if err := validateChatRequest(ctx, req); err != nil {
+		return Usage{}, err
+	}
+	messages, err := buildChatMessages(req.Messages)
 	if err != nil {
 		return Usage{}, err
 	}
+
+	stream := c.client.Chat.Completions.NewStreaming(ctx, openai.ChatCompletionNewParams{
+		Messages:      messages,
+		Model:         c.model,
+		Temperature:   param.NewOpt(chatTemperature),
+		StreamOptions: openai.ChatCompletionStreamOptionsParam{IncludeUsage: param.NewOpt(true)},
+	},
+		option.WithHeader("x-opencode-session", req.ConversationID),
+		option.WithHeader("User-Agent", chatUserAgent),
+	)
+	if err := stream.Err(); err != nil {
+		_ = stream.Close()
+		return Usage{}, fmt.Errorf("start chat stream: %w", err)
+	}
 	defer stream.Close()
 
+	var usage Usage
 	for stream.Next() {
-		text := stream.Text()
+		chunk := stream.Current()
+		if chunk.Usage.JSON.PromptTokens.Valid() || chunk.Usage.JSON.CompletionTokens.Valid() {
+			usage = usageFromCompletion(chunk.Usage)
+		}
+		if len(chunk.Choices) == 0 {
+			continue
+		}
+		text := chunk.Choices[0].Delta.Content
 		if text == "" {
 			continue
 		}
 		if err := onToken(text); err != nil {
-			return stream.Usage(), fmt.Errorf("handle chat token: %w", err)
+			return usage, fmt.Errorf("handle chat token: %w", err)
 		}
 	}
-	usage := stream.Usage()
 	if err := stream.Err(); err != nil {
 		return usage, fmt.Errorf("read chat stream: %w", err)
 	}
@@ -80,7 +115,7 @@ func (c *OpenCodeChat) Complete(ctx context.Context, req ChatRequest) (string, U
 		return "", Usage{}, err
 	}
 
-	res, err := c.streamer.client.Chat.Completions.New(ctx, openai.ChatCompletionNewParams{
+	res, err := c.client.Chat.Completions.New(ctx, openai.ChatCompletionNewParams{
 		Messages:    messages,
 		Model:       c.condenseModel,
 		Temperature: param.NewOpt(condenseTemperature),

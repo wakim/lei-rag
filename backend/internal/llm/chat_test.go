@@ -159,43 +159,6 @@ func TestOpenCodeChatStreamStopsOnCallbackError(t *testing.T) {
 	<-requests
 }
 
-func TestLegacyChatStreamerPreservesIteratorContract(t *testing.T) {
-	server, requests := newRecordedChatServer(t, http.StatusOK, "text/event-stream", recordedChatSSE)
-	defer server.Close()
-	client, err := NewLegacyOpenCodeChatStreamer(config.Config{
-		OpenCodeAPIKey:  "test-api-key",
-		OpenCodeBaseURL: server.URL + "/v1/",
-		ChatModel:       "chat-model-from-config",
-	})
-	if err != nil {
-		t.Fatalf("NewLegacyOpenCodeChatStreamer() error = %v", err)
-	}
-	stream, err := client.Stream(context.Background(), testChatRequest())
-	if err != nil {
-		t.Fatalf("legacy Stream() error = %v", err)
-	}
-	defer stream.Close()
-
-	var tokens []string
-	for stream.Next() {
-		if text := stream.Text(); text != "" {
-			tokens = append(tokens, text)
-		}
-	}
-	if err := stream.Err(); err != nil {
-		t.Fatalf("legacy stream error = %v", err)
-	}
-	if want := []string{"Primeiro ", "token."}; !reflect.DeepEqual(tokens, want) {
-		t.Errorf("legacy tokens = %q, want %q", tokens, want)
-	}
-	wantCost := 0.001
-	wantUsage := Usage{PromptTokens: 11, CompletionTokens: 5, Cost: &wantCost}
-	if got := stream.Usage(); !reflect.DeepEqual(got, wantUsage) {
-		t.Errorf("legacy usage = %+v, want %+v", got, wantUsage)
-	}
-	<-requests
-}
-
 func TestFakeChatStreamer(t *testing.T) {
 	wantCost := 0.0
 	fake := &FakeChatStreamer{

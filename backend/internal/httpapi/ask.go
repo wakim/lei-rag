@@ -59,8 +59,8 @@ type tokenEvent struct {
 }
 
 type doneEvent struct {
-	Usage     *llm.ChatUsage `json:"usage,omitempty"`
-	LatencyMS int64          `json:"latency_ms"`
+	Usage     *llm.Usage `json:"usage,omitempty"`
+	LatencyMS int64      `json:"latency_ms"`
 }
 
 type errorEvent struct {
@@ -70,13 +70,13 @@ type errorEvent struct {
 // Handler serves POST /api/ask with the already wired retrieval and chat
 // dependencies. It holds no request state: history is client-side.
 type Handler struct {
-	retriever *rag.Retriever
-	streamer  llm.LegacyChatStreamer
+	retriever Searcher
+	streamer  llm.ChatStreamer
 }
 
 // NewHandler wires the retrieval and generation dependencies into an API
 // handler.
-func NewHandler(retriever *rag.Retriever, streamer llm.LegacyChatStreamer) *Handler {
+func NewHandler(retriever Searcher, streamer llm.ChatStreamer) *Handler {
 	return &Handler{retriever: retriever, streamer: streamer}
 }
 
@@ -112,44 +112,13 @@ func (h *Handler) Ask(c *gin.Context) {
 	}
 	prompt := rag.BuildPrompt(question, results)
 	meta := metaEvent{StandaloneQuestion: question}
-	sources := make([]sourceEvent, 0, len(results))
-	for i, result := range results {
-		sources = append(sources, sourceEvent{
-			N:       i + 1,
-			Law:     result.LawShortName,
-			Article: result.Article,
-			Path:    result.Path,
-			URL:     result.URL,
-			Score:   result.Score,
-			Content: result.Content,
-		})
-	}
+	sources := sourceEvents(results)
 
 	if len(results) == 0 {
 		h.writeNotFound(ctx, c, meta, started)
 		return
 	}
 
-	stream, err := h.streamer.Stream(ctx, llm.ChatRequest{
-		ConversationID: req.ConversationID,
-		Messages: []llm.ChatMessage{
-			{Role: "system", Content: prompt.System},
-			{Role: "user", Content: prompt.User},
-		},
-	})
-	if err != nil {
-		status := http.StatusBadGateway
-		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-			status = http.StatusGatewayTimeout
-		}
-		jsonError(c, status, "Não foi possível iniciar a resposta do modelo.")
-		return
-	}
-	defer stream.Close()
-
-	if ctx.Err() != nil {
-		return
-	}
 	setSSEHeaders(c)
 	if err := writeEvent(ctx, c, "meta", meta); err != nil {
 		return
@@ -158,27 +127,31 @@ func (h *Handler) Ask(c *gin.Context) {
 		return
 	}
 
-	for stream.Next() {
-		text := stream.Text()
+	var tokenWriteErr error
+	usage, err := h.streamer.Stream(ctx, llm.ChatRequest{
+		ConversationID: req.ConversationID,
+		Messages: []llm.ChatMessage{
+			{Role: "system", Content: prompt.System},
+			{Role: "user", Content: prompt.User},
+		},
+	}, func(text string) error {
 		if text == "" {
-			continue
+			return nil
 		}
-		if err := writeEvent(ctx, c, "token", tokenEvent{Text: text}); err != nil {
-			return
-		}
-	}
+		tokenWriteErr = writeEvent(ctx, c, "token", tokenEvent{Text: text})
+		return tokenWriteErr
+	})
 	// A disconnected client cancels ctx, so an upstream error at that point is
 	// expected and must not produce a misleading error event.
-	if ctx.Err() != nil {
+	if tokenWriteErr != nil || ctx.Err() != nil {
 		return
 	}
-	if err := stream.Err(); err != nil {
+	if err != nil {
 		_ = writeEvent(ctx, c, "error", errorEvent{Message: streamErrorText})
 		return
 	}
 
 	done := doneEvent{LatencyMS: time.Since(started).Milliseconds()}
-	usage := stream.Usage()
 	if usage.PromptTokens > 0 || usage.CompletionTokens > 0 || usage.Cost != nil {
 		done.Usage = &usage
 	}

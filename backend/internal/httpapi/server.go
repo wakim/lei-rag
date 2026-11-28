@@ -19,7 +19,7 @@ type LawCounter interface {
 	CountChunksByLaw(context.Context) ([]store.CountChunksByLawRow, error)
 }
 
-// AskHandler serves the legacy streaming question endpoint.
+// AskHandler serves the streaming question endpoint.
 type AskHandler interface {
 	Ask(*gin.Context)
 }
@@ -33,8 +33,8 @@ type Dependencies struct {
 	CORSAllowedOrigins []string
 }
 
-// NewRouter builds the public HTTP router, including CORS, the legacy ask
-// handler and the retrieval-only search endpoint.
+// NewRouter builds the public HTTP router, including CORS, the ask handler and
+// the retrieval-only search endpoint.
 func NewRouter(deps Dependencies) *gin.Engine {
 	router := gin.New()
 	router.Use(gin.Recovery())
