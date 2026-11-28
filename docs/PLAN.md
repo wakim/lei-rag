@@ -979,7 +979,7 @@ Commands below are written for `backend/` as the working directory unless stated
   Only `delta.content` is forwarded. Fake implementation for tests.
   *Verify:* `httptest.Server` replaying a recorded SSE stream with `reasoning` and `content` deltas:
   only content reaches `onToken`; usage parsed from the last chunk.
-- [ ] **5.5 `POST /api/ask` (single turn).** Request validation (§3 step 1), retrieval, not-found
+- [x] **5.5 `POST /api/ask` (single turn).** Request validation (§3 step 1), retrieval, not-found
   pre-check, events `meta → sources → token… → done`, `error` event, disconnect cancels upstream.
   `meta.standalone_question` equals the question when there is no history.
   *Verify:* handler test with fake retriever + fake streamer asserting the exact event sequence; a

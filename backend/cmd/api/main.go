@@ -76,7 +76,7 @@ func run(ctx context.Context) error {
 	router := httpapi.NewRouter(httpapi.Dependencies{
 		DB:                 pool,
 		Laws:               queries,
-		Ask:                httpapi.NewHandler(retriever, streamer),
+		Ask:                httpapi.NewHandler(retriever, streamer, cfg.HistoryTurns),
 		Search:             retriever,
 		CORSAllowedOrigins: cfg.CORSAllowedOrigins,
 	})

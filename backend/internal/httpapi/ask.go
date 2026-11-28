@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"leirag/internal/llm"
@@ -17,13 +18,15 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"golang.org/x/text/unicode/norm"
 )
 
 const (
-	maxQuestionRunes = 1000
-	maxRequestBytes  = 1 << 20
-	notFoundText     = "Não encontrei a resposta nas leis indexadas."
-	streamErrorText  = "Não foi possível concluir a resposta do modelo."
+	maxQuestionRunes       = 1000
+	maxHistoryContentRunes = 4000
+	maxRequestBytes        = 1 << 20
+	notFoundText           = "Não encontrei a resposta nas leis indexadas."
+	streamErrorText        = "Não foi possível concluir a resposta do modelo."
 )
 
 type askRequest struct {
@@ -61,6 +64,7 @@ type tokenEvent struct {
 type doneEvent struct {
 	Usage     *llm.Usage `json:"usage,omitempty"`
 	LatencyMS int64      `json:"latency_ms"`
+	NotFound  bool       `json:"not_found"`
 }
 
 type errorEvent struct {
@@ -70,14 +74,16 @@ type errorEvent struct {
 // Handler serves POST /api/ask with the already wired retrieval and chat
 // dependencies. It holds no request state: history is client-side.
 type Handler struct {
-	retriever Searcher
-	streamer  llm.ChatStreamer
+	retriever    Searcher
+	streamer     llm.ChatStreamer
+	historyTurns int
 }
 
 // NewHandler wires the retrieval and generation dependencies into an API
-// handler.
-func NewHandler(retriever Searcher, streamer llm.ChatStreamer) *Handler {
-	return &Handler{retriever: retriever, streamer: streamer}
+// handler. historyTurns is the configured maximum number of user/assistant
+// pairs accepted in request history; follow-up handling arrives in phase 5.6.
+func NewHandler(retriever Searcher, streamer llm.ChatStreamer, historyTurns int) *Handler {
+	return &Handler{retriever: retriever, streamer: streamer, historyTurns: historyTurns}
 }
 
 // Ask handles a first-turn question. Validation and retrieval failures are
@@ -97,7 +103,7 @@ func (h *Handler) Ask(c *gin.Context) {
 		return
 	}
 
-	question, problem := validateAsk(req)
+	question, problem := validateAsk(req, h.historyTurns)
 	if problem != "" {
 		jsonError(c, http.StatusBadRequest, problem)
 		return
@@ -109,35 +115,38 @@ func (h *Handler) Ask(c *gin.Context) {
 		jsonError(c, http.StatusInternalServerError, "Não foi possível buscar trechos das leis.")
 		return
 	}
-	prompt := rag.BuildPrompt(question, results)
 	meta := metaEvent{StandaloneQuestion: question}
-	sources := sourceEvents(results)
-
 	if len(results) == 0 {
 		h.writeNotFound(ctx, c, meta, started)
 		return
 	}
+	sources := sourceEvents(results)
 
 	setSSEHeaders(c)
-	if err := writeEvent(ctx, c, "meta", meta); err != nil {
+	if err := writeActiveEvent(ctx, c.Writer, "meta", meta); err != nil {
 		return
 	}
-	if err := writeEvent(ctx, c, "sources", sources); err != nil {
+	if err := writeActiveEvent(ctx, c.Writer, "sources", sources); err != nil {
 		return
 	}
 
+	promptMessages := rag.BuildMessages(question, nil, results)
+	messages := make([]llm.ChatMessage, len(promptMessages))
+	for i, message := range promptMessages {
+		messages[i] = llm.ChatMessage{Role: message.Role, Content: message.Content}
+	}
+
+	var answer strings.Builder
 	var tokenWriteErr error
 	usage, err := h.streamer.Stream(ctx, llm.ChatRequest{
 		ConversationID: req.ConversationID,
-		Messages: []llm.ChatMessage{
-			{Role: "system", Content: prompt.System},
-			{Role: "user", Content: prompt.User},
-		},
+		Messages:       messages,
 	}, func(text string) error {
 		if text == "" {
 			return nil
 		}
-		tokenWriteErr = writeEvent(ctx, c, "token", tokenEvent{Text: text})
+		answer.WriteString(text)
+		tokenWriteErr = writeActiveEvent(ctx, c.Writer, "token", tokenEvent{Text: text})
 		return tokenWriteErr
 	})
 	// A disconnected client cancels ctx, so an upstream error at that point is
@@ -146,20 +155,24 @@ func (h *Handler) Ask(c *gin.Context) {
 		return
 	}
 	if err != nil {
-		_ = writeEvent(ctx, c, "error", errorEvent{Message: streamErrorText})
+		_ = writeActiveEvent(ctx, c.Writer, "error", errorEvent{Message: streamErrorText})
 		return
 	}
 
-	done := doneEvent{LatencyMS: time.Since(started).Milliseconds()}
+	done := doneEvent{
+		LatencyMS: time.Since(started).Milliseconds(),
+		NotFound:  isNotFoundAnswer(answer.String()),
+	}
 	if usage.PromptTokens > 0 || usage.CompletionTokens > 0 || usage.Cost != nil {
 		done.Usage = &usage
 	}
-	_ = writeEvent(ctx, c, "done", done)
+	_ = writeActiveEvent(ctx, c.Writer, "done", done)
 }
 
 // validateAsk returns the normalized question and, on failure, a Portuguese
-// message for the client.
-func validateAsk(req askRequest) (string, string) {
+// message for the client. Non-empty history is validated before it is rejected
+// so phase 5.6 can enable follow-ups without changing the request contract.
+func validateAsk(req askRequest, historyTurns int) (string, string) {
 	question := strings.TrimSpace(req.Question)
 	if strings.TrimSpace(req.ConversationID) == "" {
 		return "", "O campo conversation_id é obrigatório."
@@ -173,6 +186,23 @@ func validateAsk(req askRequest) (string, string) {
 	if utf8.RuneCountInString(question) > maxQuestionRunes {
 		return "", fmt.Sprintf("O campo question deve ter no máximo %d caracteres.", maxQuestionRunes)
 	}
+
+	maxHistoryMessages := historyTurns * 2
+	if len(req.History) > maxHistoryMessages {
+		return "", fmt.Sprintf("O campo history deve ter no máximo %d turnos (%d mensagens).", historyTurns, maxHistoryMessages)
+	}
+	for i, entry := range req.History {
+		position := i + 1
+		if entry.Role != "user" && entry.Role != "assistant" {
+			return "", fmt.Sprintf("O campo history[%d].role deve ser \"user\" ou \"assistant\".", position)
+		}
+		if strings.TrimSpace(entry.Content) == "" {
+			return "", fmt.Sprintf("O campo history[%d].content não pode ser vazio.", position)
+		}
+		if utf8.RuneCountInString(entry.Content) > maxHistoryContentRunes {
+			return "", fmt.Sprintf("O campo history[%d].content deve ter no máximo %d caracteres.", position, maxHistoryContentRunes)
+		}
+	}
 	if len(req.History) > 0 {
 		return "", "Perguntas de acompanhamento ainda não estão disponíveis. Envie apenas a primeira pergunta."
 	}
@@ -180,19 +210,23 @@ func validateAsk(req askRequest) (string, string) {
 }
 
 // writeNotFound streams the plan's not-found answer without calling the model
-// and without inventing token usage.
+// and reports zero usage rather than estimating tokens or cost.
 func (h *Handler) writeNotFound(ctx context.Context, c *gin.Context, meta metaEvent, started time.Time) {
 	setSSEHeaders(c)
-	if err := writeEvent(ctx, c, "meta", meta); err != nil {
+	if err := writeActiveEvent(ctx, c.Writer, "meta", meta); err != nil {
 		return
 	}
-	if err := writeEvent(ctx, c, "sources", []sourceEvent{}); err != nil {
+	if err := writeActiveEvent(ctx, c.Writer, "sources", []sourceEvent{}); err != nil {
 		return
 	}
-	if err := writeEvent(ctx, c, "token", tokenEvent{Text: notFoundText}); err != nil {
+	if err := writeActiveEvent(ctx, c.Writer, "token", tokenEvent{Text: notFoundText}); err != nil {
 		return
 	}
-	_ = writeEvent(ctx, c, "done", doneEvent{LatencyMS: time.Since(started).Milliseconds()})
+	_ = writeActiveEvent(ctx, c.Writer, "done", doneEvent{
+		Usage:     &llm.Usage{},
+		LatencyMS: time.Since(started).Milliseconds(),
+		NotFound:  true,
+	})
 }
 
 func setSSEHeaders(c *gin.Context) {
@@ -201,21 +235,55 @@ func setSSEHeaders(c *gin.Context) {
 	c.Writer.Header().Set("X-Accel-Buffering", "no")
 }
 
-// writeEvent writes and flushes one SSE event. The context check keeps a
-// client that has gone away from receiving misleading done/error events.
-func writeEvent(ctx context.Context, c *gin.Context, name string, data any) error {
+// writeActiveEvent suppresses writes after the request context is cancelled.
+func writeActiveEvent(ctx context.Context, w http.ResponseWriter, name string, data any) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	return writeEvent(w, name, data)
+}
+
+// writeEvent writes and flushes one SSE event using the exact framing required
+// by the API contract. JSON encoding keeps every data payload on one line.
+func writeEvent(w http.ResponseWriter, name string, data any) error {
 	payload, err := json.Marshal(data)
 	if err != nil {
-		return err
+		return fmt.Errorf("encode %s event: %w", name, err)
 	}
-	if _, err := fmt.Fprintf(c.Writer, "event: %s\ndata: %s\n\n", name, payload); err != nil {
-		return err
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		return fmt.Errorf("response writer does not support SSE flushing")
 	}
-	c.Writer.Flush()
+	if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", name, payload); err != nil {
+		return fmt.Errorf("write %s event: %w", name, err)
+	}
+	flusher.Flush()
 	return nil
+}
+
+// isNotFoundAnswer applies the plan's normalization before looking for the
+// fixed sentence in the streamed answer.
+func isNotFoundAnswer(answer string) bool {
+	return strings.Contains(normalizeNotFoundText(answer), normalizeNotFoundText(notFoundText))
+}
+
+func normalizeNotFoundText(text string) string {
+	decomposed := norm.NFKD.String(strings.ToLower(text))
+	cleaned := strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Mn, r) {
+			return -1
+		}
+		switch r {
+		case '"', '\'', '“', '”', '‘', '’':
+			return -1
+		default:
+			return r
+		}
+	}, decomposed)
+	cleaned = strings.TrimRightFunc(cleaned, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsPunct(r)
+	})
+	return strings.Join(strings.Fields(cleaned), " ")
 }
 
 func jsonError(c *gin.Context, status int, message string) {
