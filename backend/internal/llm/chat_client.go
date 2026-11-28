@@ -51,8 +51,8 @@ func NewOpenCodeChatStreamer(cfg config.Config) (*OpenCodeChat, error) {
 }
 
 // Stream forwards only non-empty delta.content values to onToken. Reasoning
-// and other delta fields never reach the callback. Returning from onToken stops
-// the upstream stream and propagates its error.
+// and other delta fields never reach the callback. Returning an error from
+// onToken stops the upstream stream and propagates that error.
 func (c *OpenCodeChat) Stream(ctx context.Context, req ChatRequest, onToken func(string) error) (Usage, error) {
 	if onToken == nil {
 		return Usage{}, fmt.Errorf("chat token callback is nil")

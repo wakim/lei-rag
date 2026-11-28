@@ -80,9 +80,8 @@ func NewHandler(retriever Searcher, streamer llm.ChatStreamer) *Handler {
 	return &Handler{retriever: retriever, streamer: streamer}
 }
 
-// Ask handles a first-turn question. Validation, retrieval and upstream setup
-// failures are plain JSON errors; once SSE headers are written, every failure
-// is reported as an SSE error event instead.
+// Ask handles a first-turn question. Validation and retrieval failures are
+// plain JSON errors. Once SSE starts, chat failures are reported as error events.
 func (h *Handler) Ask(c *gin.Context) {
 	ctx := c.Request.Context()
 
