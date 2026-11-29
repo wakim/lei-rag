@@ -55,15 +55,16 @@ type runOptions struct {
 	questionsPath string
 	query         string
 	queryMode     bool
+	noInstruction bool
 }
 
 func main() {
 	var opts runOptions
 	flag.StringVar(&opts.questionsPath, "questions", defaultQuestionsPath, "arquivo YAML com as perguntas")
 	flag.StringVar(&opts.query, "query", "", "inspeciona os chunks recuperados para uma pergunta")
+	flag.BoolVar(&opts.noInstruction, "no-instruction", false, "desativa a instrução nas embeddings da pergunta")
 	// These compatibility flags are accepted now so later retrieval steps can be
-	// compared. Every optional stage is still unimplemented and remains off.
-	flag.Bool("no-instruction", false, "instruction permanece off (etapa ainda não implementada)")
+	// compared. Both optional stages remain unimplemented and off.
 	flag.Bool("no-fts", false, "FTS permanece off (etapa ainda não implementada)")
 	flag.Bool("no-article-lookup", false, "article lookup permanece off (etapa ainda não implementada)")
 	flag.Usage = func() {
@@ -121,14 +122,16 @@ func run(ctx context.Context, opts runOptions) error {
 	if err != nil {
 		return err
 	}
-	retriever, err := rag.NewRetriever(embedder, store.New(pool), cfg.TopK, cfg.MinScore)
+	retriever, err := rag.NewRetriever(embedder, store.New(pool), cfg.TopK, cfg.MinScore, cfg.EmbedQueryInstruction)
 	if err != nil {
 		return err
 	}
-	printRetrievalConfig(cfg)
+	retrievalOptions := rag.Options{Instruction: !opts.noInstruction}
+	instructionEnabled := retrievalOptions.Instruction && strings.TrimSpace(cfg.EmbedQueryInstruction) != ""
+	printRetrievalConfig(cfg, instructionEnabled)
 
 	if opts.queryMode {
-		results, err := retriever.Retrieve(ctx, query, rag.Options{})
+		results, err := retriever.Retrieve(ctx, query, retrievalOptions)
 		if err != nil {
 			return fmt.Errorf("inspecionar pergunta: %w", err)
 		}
@@ -138,7 +141,7 @@ func run(ctx context.Context, opts runOptions) error {
 
 	var answerable, unanswerable []outcome
 	for i, question := range questions {
-		results, err := retriever.Retrieve(ctx, question.Q, rag.Options{})
+		results, err := retriever.Retrieve(ctx, question.Q, retrievalOptions)
 		if err != nil {
 			return fmt.Errorf("pergunta %d (%q): %w", i+1, question.Q, err)
 		}
@@ -153,10 +156,14 @@ func run(ctx context.Context, opts runOptions) error {
 	return nil
 }
 
-func printRetrievalConfig(cfg config.Config) {
+func printRetrievalConfig(cfg config.Config, instructionEnabled bool) {
 	fmt.Printf("Configuração: EMBED_MODEL=%s, EMBED_DIMS=%d, TOP_K=%d, MIN_SCORE=%s\n",
 		cfg.EmbedModel, cfg.EmbedDims, cfg.TopK, decimal(cfg.MinScore))
-	fmt.Println("Etapas: instruction=off, fts=off, article_lookup=off")
+	instruction := "off"
+	if instructionEnabled {
+		instruction = "on"
+	}
+	fmt.Printf("Etapas: instruction=%s, fts=off, article_lookup=off\n", instruction)
 	fmt.Println()
 }
 

@@ -1045,7 +1045,7 @@ Commands below are written for `backend/` as the working directory unless stated
   the printed ranks for a small documented subset, inspect misses/no-answer output, and confirm the
   disabled-step flags are accepted. Record the results and run `make check`.
 - [x] **4.3 Baseline (vector only).** Run `make eval`, append the entry to `docs/EVAL_LOG.md`.
-- [ ] **4.4 Query instruction.** Implement §7 step 2. Run eval with and without `--no-instruction`;
+- [x] **4.4 Query instruction.** Implement §7 step 2. Run eval with and without `--no-instruction`;
   log both.
 - [ ] **4.5 Hybrid (FTS + RRF).** `internal/rag/rrf.go`: pure function
   `MergeRRF(vector, fts []Result, k int, topK int) []Result` setting `match` (`vector`/`fts`/`both`) and

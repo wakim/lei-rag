@@ -147,3 +147,142 @@ and CLT Art. 5. Thus the three CF Art. 5 parts consume one article rank, not thr
 
 **Decision:** keep this as the current vector-only P4.2 revalidation. The target is met; record the CC
 Art. 389 miss and all four no-answer false positives without tuning. The next unchecked task is 4.4.
+
+---
+
+## 2026-11-29 — P4.4 query instruction (on)
+
+**Change evaluated:** implemented the PLAN §7 query-only prefix. With `Options.Instruction` enabled and
+a non-empty configured instruction, the retriever embeds exactly
+`Instruct: {EMBED_QUERY_INSTRUCTION}\nQuery: {question}`. Document embeddings, stored chunks, hashes,
+`SearchChunks`, `TOP_K`, `MIN_SCORE`, the 28-question set and the HTTP contract were unchanged. FTS and
+article lookup remained off.
+
+**Config:** `EMBED_MODEL=qwen3-embedding-8b`, `EMBED_DIMS=1024`, `TOP_K=6`, `MIN_SCORE=0.35`,
+`EMBED_QUERY_INSTRUCTION="Dada uma pergunta sobre legislação brasileira, encontre os artigos de lei que
+a respondem"`, `instruction=on`, `fts=off`, `article_lookup=off`.
+
+**Run:** from `backend/`, through the explicit Git Bash executable and offline Go environment:
+
+```bash
+export EMBED_QUERY_INSTRUCTION="Dada uma pergunta sobre legislação brasileira, encontre os artigos de lei que a respondem"
+make eval
+```
+
+The real-provider evaluation exited 0 against the preserved PostgreSQL 19 + pgvector 0.8.7 volume
+(8 laws, 4,304 chunks). Output was captured in
+`C:\Users\wakim\AppData\Local\Temp\opencode\task44-20261129-98452e8\eval-instruction-on-configured.log`.
+The dataset remained 24 answerable and four no-answer questions.
+
+### Answerable questions
+
+| Metric | Result |
+|---|---:|
+| Hit@1 | 0.9167 (22/24) |
+| Hit@3 | 1.0000 (24/24) |
+| Hit@6 | 1.0000 (24/24) |
+| MRR | 0.9514 |
+
+The printed article ranks were 22 at rank 1, LGPD Art. 5 at rank 2 and CC Art. 389 at rank 3. This gives
+`(22 + 1/2 + 1/3) / 24 = 0.9514` for MRR. There were no answerable misses. CC Art. 389 was retrieved at
+rank 3 with score 0.7288, resolving the P4.2 miss without changing the question or retrieval settings.
+
+### Questions with no answer in the corpus
+
+All four still produced false positives; none was caught by `MIN_SCORE`.
+
+| Question | Top retrieved article | Score | Behavior |
+|---|---|---:|---|
+| Quais documentos são necessários para emitir a carteira nacional de habilitação? | CLT, Art. 329 | 0.6007 | False positive |
+| Qual é a pena aplicada pelo Código de Trânsito Brasileiro a quem dirige embriagado? | CP, Art. 28 | 0.6692 | False positive |
+| Como solicitar um visto de trabalho para o Brasil? | CLT, Art. 359 | 0.6444 | False positive |
+| Qual é o regulamento da temporada de 2026 do campeonato brasileiro de futebol? | CF, Art. 217 | 0.4990 | False positive |
+
+Summary: **0 abstentions, 4 false positives**. The complete six-article output for each question is in
+the captured log and the P4.4 BACKLOG entry.
+
+**Decision:** keep query instruction enabled by default. It improves Hit@3, Hit@6 and MRR, leaves Hit@1
+unchanged and removes the CC Art. 389 miss. It does not improve no-answer retrieval; no threshold or
+future retrieval feature was changed in this task.
+
+---
+
+## 2026-11-29 — P4.4 query instruction (off comparison)
+
+**Change evaluated:** the same P4.4 implementation with `--no-instruction`, changing only the query
+embedding input. The configured instruction text remained non-empty in both controlled runs so the
+comparison isolates the flag.
+
+**Config:** `EMBED_MODEL=qwen3-embedding-8b`, `EMBED_DIMS=1024`, `TOP_K=6`, `MIN_SCORE=0.35`,
+`EMBED_QUERY_INSTRUCTION="Dada uma pergunta sobre legislação brasileira, encontre os artigos de lei que
+a respondem"`, `instruction=off`, `fts=off`, `article_lookup=off`.
+
+**Run:** from `backend/`, through the explicit Git Bash executable and offline Go environment:
+
+```bash
+export EMBED_QUERY_INSTRUCTION="Dada uma pergunta sobre legislação brasileira, encontre os artigos de lei que a respondem"
+make eval ARGS="--no-instruction"
+```
+
+The real-provider evaluation exited 0 against the same preserved corpus. Output was captured in
+`C:\Users\wakim\AppData\Local\Temp\opencode\task44-20261129-98452e8\eval-instruction-off-flag.log`.
+The runner echoed `go run ./cmd/eval --no-instruction` and printed all three effective stage states.
+
+### Answerable questions
+
+| Metric | Result |
+|---|---:|
+| Hit@1 | 0.9167 (22/24) |
+| Hit@3 | 0.9583 (23/24) |
+| Hit@6 | 0.9583 (23/24) |
+| MRR | 0.9375 |
+
+The printed article ranks were 22 at rank 1, LGPD Art. 5 at rank 2 and one miss. The only miss was the
+same CC Art. 389 question from P4.2. Its retrieved article ranks were CC Art. 391 (0.7661), Art. 390
+(0.7580), Art. 398 (0.7410), Art. 408 (0.7326), Art. 247 (0.7303) and Art. 396 (0.7254).
+
+### Questions with no answer in the corpus
+
+All four again produced false positives; none was caught by `MIN_SCORE`.
+
+| Question | Top retrieved article | Score | Behavior |
+|---|---|---:|---|
+| Quais documentos são necessários para emitir a carteira nacional de habilitação? | CC, Art. 1525 | 0.4947 | False positive |
+| Qual é a pena aplicada pelo Código de Trânsito Brasileiro a quem dirige embriagado? | CP, Art. 28 | 0.6427 | False positive |
+| Como solicitar um visto de trabalho para o Brasil? | CLT, Art. 353 | 0.5357 | False positive |
+| Qual é o regulamento da temporada de 2026 do campeonato brasileiro de futebol? | CF, Art. 165 (part 2) | 0.4581 | False positive |
+
+Summary: **0 abstentions, 4 false positives**. The complete six-article output for each question is in
+the captured log and the P4.4 BACKLOG entry.
+
+### Controlled comparison
+
+| Measure | Instruction on | Instruction off | Change |
+|---|---:|---:|---:|
+| Hit@1 | 0.9167 | 0.9167 | 0.0000 |
+| Hit@3 | 1.0000 | 0.9583 | +0.0417 |
+| Hit@6 | 1.0000 | 0.9583 | +0.0417 |
+| MRR | 0.9514 | 0.9375 | +0.0139 |
+| Answerable misses | 0 | 1 | -1 |
+| No-answer false positives | 4 | 4 | 0 |
+
+### Empty-configuration observation
+
+Before the controlled pair, an unmodified `make eval` was run with the effective
+`EMBED_QUERY_INSTRUCTION` empty. It exited 0 and printed `instruction=off`, with Hit@1 0.9167, Hit@3
+0.9583, Hit@6 0.9583, MRR 0.9375, one CC Art. 389 miss and four no-answer false positives. This
+confirms that an empty configured instruction disables the prefix even though the default runner
+requests `Options.Instruction=true`. The `.env` file was not inspected or changed. Because this first
+run could not provide the required `instruction=on` measurement, the user explicitly authorized one
+additional eval; the two controlled runs above are the logged P4.4 comparison.
+
+### Validation
+
+- `gofmt -l .`, `go vet ./...`, `go build ./...`, `make check`, and `git diff --check`: clean, exit 0.
+- No automated tests, fixtures, goldens, fakes, `go test`, Planalto request, real ingest, migration,
+  database write, chat call, schema/query change, model/dimension/base-URL change, chunking/embed-text/
+  hash change or dependency change was made.
+- PostgreSQL was stopped afterward and `rag_pgdata` remained present.
+
+**Decision:** enable query instruction by default and retain `--no-instruction` as the comparison
+switch. Keep FTS and article lookup off for task 4.5. The next unchecked task is 4.5 Hybrid (FTS + RRF).

@@ -11,8 +11,8 @@ import (
 	pgvector "github.com/pgvector/pgvector-go"
 )
 
-// Options selects the optional retrieval stages. Task 4.2 implements vector
-// retrieval only, so callers use the zero value until later phases land.
+// Options selects the optional retrieval stages. Instruction is implemented;
+// FTS and ArticleLookup remain off until later phases land.
 type Options struct {
 	Instruction   bool
 	FTS           bool
@@ -37,16 +37,17 @@ type Result struct {
 // SearchChunks query. Scores below MinScore are filtered out, so callers never
 // have to apply the not-found guardrail themselves.
 type Retriever struct {
-	embedder llm.Embedder
-	queries  *store.Queries
-	topK     int
-	minScore float64
+	embedder         llm.Embedder
+	queries          *store.Queries
+	topK             int
+	minScore         float64
+	queryInstruction string
 }
 
-// NewRetriever wires an Embedder and a store.Queries into a Retriever. topK and
-// minScore come from config and are validated here so bad wiring fails at
-// startup rather than during a search.
-func NewRetriever(embedder llm.Embedder, queries *store.Queries, topK int, minScore float64) (*Retriever, error) {
+// NewRetriever wires an Embedder and a store.Queries into a Retriever. topK,
+// minScore and queryInstruction come from config. Numeric retrieval settings
+// are validated here so bad wiring fails at startup rather than during a search.
+func NewRetriever(embedder llm.Embedder, queries *store.Queries, topK int, minScore float64, queryInstruction string) (*Retriever, error) {
 	if embedder == nil {
 		return nil, fmt.Errorf("embedder is nil")
 	}
@@ -60,21 +61,22 @@ func NewRetriever(embedder llm.Embedder, queries *store.Queries, topK int, minSc
 		return nil, fmt.Errorf("minScore must be between 0 and 1, got %v", minScore)
 	}
 	return &Retriever{
-		embedder: embedder,
-		queries:  queries,
-		topK:     topK,
-		minScore: minScore,
+		embedder:         embedder,
+		queries:          queries,
+		topK:             topK,
+		minScore:         minScore,
+		queryInstruction: queryInstruction,
 	}, nil
 }
 
 // Retrieve embeds question, retrieves the top-k chunks by cosine similarity and
 // keeps only those whose score is at least MinScore. An empty question is an
-// error; an empty result slice means "not found in the indexed laws". Optional
-// stages are rejected rather than silently ignored until they are implemented.
+// error; an empty result slice means "not found in the indexed laws". FTS and
+// article lookup are rejected rather than silently ignored until implemented.
 func (r *Retriever) Retrieve(ctx context.Context, question string, opts Options) ([]Result, error) {
-	if opts != (Options{}) {
-		return nil, fmt.Errorf("etapas opcionais de retrieval ainda não implementadas: instruction=%t fts=%t article_lookup=%t",
-			opts.Instruction, opts.FTS, opts.ArticleLookup)
+	if opts.FTS || opts.ArticleLookup {
+		return nil, fmt.Errorf("etapas opcionais de retrieval ainda não implementadas: fts=%t article_lookup=%t",
+			opts.FTS, opts.ArticleLookup)
 	}
 
 	question = strings.TrimSpace(question)
@@ -82,7 +84,11 @@ func (r *Retriever) Retrieve(ctx context.Context, question string, opts Options)
 		return nil, fmt.Errorf("pergunta vazia")
 	}
 
-	vectors, _, err := r.embedder.Embed(ctx, []string{question})
+	embeddingInput := question
+	if opts.Instruction && strings.TrimSpace(r.queryInstruction) != "" {
+		embeddingInput = fmt.Sprintf("Instruct: %s\nQuery: %s", r.queryInstruction, question)
+	}
+	vectors, _, err := r.embedder.Embed(ctx, []string{embeddingInput})
 	if err != nil {
 		return nil, fmt.Errorf("embedir pergunta: %w", err)
 	}
@@ -121,8 +127,9 @@ func (r *Retriever) Retrieve(ctx context.Context, question string, opts Options)
 	return results, nil
 }
 
-// Search preserves the vector-only interface used by the existing API and
-// search command. New retrieval code should call Retrieve with Options{}.
+// Search preserves the interface used by the existing API and search command,
+// enabling the configured query instruction by default. Call Retrieve with
+// explicit Options when comparing retrieval stages.
 func (r *Retriever) Search(ctx context.Context, question string) ([]Result, error) {
-	return r.Retrieve(ctx, question, Options{})
+	return r.Retrieve(ctx, question, Options{Instruction: true})
 }

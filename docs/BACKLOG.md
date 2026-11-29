@@ -12,14 +12,14 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 4 retrieval and evaluation underway — task 4.2 retriever/eval revalidated; tasks 4.1 and 4.3 remain checked
-- **PLAN checklist:** 20 complete, 21 open (41 total)
-- **Next task:** 4.4 Query instruction (Wave 3 revalidation)
+- **Current phase:** Phase 4 retrieval and evaluation underway — task 4.4 query instruction verified; tasks 4.1–4.4 remain checked
+- **PLAN checklist:** 21 complete, 20 open (41 total)
+- **Next task:** 4.5 Hybrid (FTS + RRF)
 - **In progress:** None
 - **Blocked:** None
-- **Branch:** `main` (task 4.2 verified; only `main` remains locally and remotely)
+- **Branch:** `main` (task 4.4 verified; only `main` remains locally and remotely)
 - **Container runtime:** Podman 6.1.4
-- **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (left stopped after the 4.2 eval and read-only SQL inspection; `rag_pgdata` preserved)
+- **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (left stopped after the 4.4 evals and read-only SQL inspections; `rag_pgdata` preserved)
 - **Compose file:** `compose.yaml`
 - **Persistent volume:** `rag_pgdata`
 - **Local tooling:** No system-wide Go install; checks use the portable Go 1.27.4 toolchain at
@@ -86,10 +86,12 @@ fingerprints for ids, content hashes and embedding vectors (see P3.2).
 |---|---|---|---|
 | P4.1 | Done | Vector search and debug interface | Implemented `internal/rag/retrieve.go` and the `cmd/search` CLI using the existing `SearchChunks` query, with TOP_K/MIN_SCORE from config. Independent review found no code issues; its documentation-status finding was fixed. Portable Go 1.27.4 `gofmt -l .`, `go vet ./...`, `go build ./...` and `git diff --check` pass. Real provider/PostgreSQL search returned six hits with CDC Art. 49 first (score 0.6910); TOP_K=2 returned two hits and MIN_SCORE=0.99 returned the not-found message. No tests or `go test`; P4.2 and `EVAL_LOG.md` untouched. |
 | P4.2 | Done | Retriever + `cmd/eval` | Reconciled `Retrieve(ctx, question, opts)` with `Options{Instruction, FTS, ArticleLookup}` (all off), added `--query` and the three disabled-step flags, deduplicated metric ranks by law/article using the best part, and printed per-question ranks. Current real-provider eval: Hit@1 0.9167, Hit@3 0.9583, Hit@6 0.9583, MRR 0.9375; target met. One CC Art. 389 miss and four no-answer false positives were recorded without tuning. Portable Go checks and `git diff --check` pass; evidence is in `EVAL_LOG.md`. |
+| P4.4 | Done | Query instruction | `Retrieve` applies the exact config-driven `Instruct: …\nQuery: …` prefix only when requested and non-empty; `Search`, API wiring and default eval enable it, while `--no-instruction` disables it. Controlled real-provider eval: on → Hit@1 0.9167, Hit@3/6 1.0000, MRR 0.9514, zero misses; off → 0.9167/0.9583/0.9583/0.9375, one CC Art. 389 miss. Both rounds retained four no-answer false positives. Empty config was observed to force `instruction=off`; FTS/article lookup stayed off. Static checks pass; full evidence is below and in `EVAL_LOG.md`. |
 
 **Phase exit:** Baseline evaluation runs with a target of Hit@6 ≥ 0.8. **Revalidated on 2026-11-29:**
-Hit@6 0.9583 (23/24), with Hit@1 0.9167, Hit@3 0.9583 and MRR 0.9375; the CC Art. 389 miss and
-four no-answer false positives are recorded in `EVAL_LOG.md`.
+vector-only Hit@6 was 0.9583 (23/24); query instruction raised it to 1.0000 (24/24), with Hit@1
+0.9167, Hit@3 1.0000 and MRR 0.9514. The instruction-off comparison and all four no-answer false
+positives are recorded in `EVAL_LOG.md`.
 
 ---
 
@@ -158,6 +160,200 @@ link, and the store follow-up shows the rewritten search question.
 ---
 
 ## Recent progress
+
+- **2026-11-29 — PLAN task 4.4 verification complete (Query instruction):**
+  - **Baseline:** clean `main` and `origin/main` both pointed at
+    `98452e868b00c5334a7a7112145bf346a797b4b1`; only `main` existed locally and remotely. Work stayed
+    directly on `main` as requested, with no branch or merge. The checklist started at 20 complete,
+    21 open (41 total), with 4.4 as the first unchecked task.
+  - **Audit and scope:** the config loader already read `EMBED_QUERY_INSTRUCTION` with the PLAN default
+    and preserved an explicitly empty value; the embedder, `SearchChunks`, pgvector pool registration,
+    ingestion `planChunks`, Makefile and eval dataset already matched the task. The gaps were in
+    `internal/rag/retrieve.go`, its three constructor call sites and `cmd/eval`: instruction was
+    rejected, no config text reached the retriever, `Search` used `Options{}`, and the runner always
+    reported `instruction=off`. Only those four Go files plus PLAN/BACKLOG/EVAL_LOG documentation changed.
+  - **Exact embedding input:** `Retrieve` now starts with the trimmed question and constructs the sole
+    provider input as:
+
+    ```go
+    embeddingInput := question
+    if opts.Instruction && strings.TrimSpace(r.queryInstruction) != "" {
+        embeddingInput = fmt.Sprintf("Instruct: %s\nQuery: %s", r.queryInstruction, question)
+    }
+    vectors, _, err := r.embedder.Embed(ctx, []string{embeddingInput})
+    ```
+
+    Source inspection confirms the exact `Instruct: {EMBED_QUERY_INSTRUCTION}\nQuery: {question}`
+    format, one newline and no extra prefix. The default instruction text remains only in
+    `internal/config`; it is not embedded in the retriever. A whitespace-only configured value is
+    treated as empty, while a non-empty value is preserved verbatim in the formatted input.
+  - **Defaults and consumers:** `NewRetriever` now receives `cfg.EmbedQueryInstruction` in `cmd/api`,
+    `cmd/search` and `cmd/eval`. `Search` calls `Retrieve` with `Options{Instruction:true}`, so the
+    existing HTTP API and search CLI get the configured instruction by default without changing the
+    `Searcher` interface or HTTP request/response contracts. Eval uses the same option by default and
+    sets it to false only for `--no-instruction`. `Options.FTS` and `Options.ArticleLookup` still cause
+    an explicit unimplemented-stage error; the CLI flags remain accepted compatibility flags and both
+    stages print `off`.
+  - **Documents and corpus:** ingestion still appends `chunk.EmbedText` directly in `planChunks` and
+    sends those inputs to the embedder; no document prefix, chunk, `embed_text`, hash, stored embedding
+    or re-ingestion was changed. `backend/eval/questions.yaml` remained byte-for-byte unchanged at
+    28 questions (24 answerable, four `expect: []`). The exact integrity check from the repository root
+    was:
+
+    ```bash
+    git diff --exit-code -- backend/eval/questions.yaml backend/internal/llm backend/internal/store backend/migrations backend/internal/rag/chunk.go backend/internal/rag/ingest.go backend/Makefile .env.example
+    ```
+
+    It printed nothing and exited 0.
+  - **Execution environment:** backend commands ran from
+    `C:\Users\wakim\Projects\rag\backend` through
+    `C:\Program Files\Git\bin\bash.exe --noprofile --norc` with:
+
+    ```bash
+    export PATH="/c/Users/wakim/AppData/Local/Temp/opencode/gotoolchain/go/bin:/c/Users/wakim/AppData/Local/Microsoft/WinGet/Packages/ezwinports.make_Microsoft.Winget.Source_8wekyb3d8bbwe/bin:$PATH"
+    export GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local
+    ```
+
+    `go version` printed `go version go1.27.4 windows/amd64`; GNU Make printed `4.4.1`. Evidence logs
+    were written under `C:\Users\wakim\AppData\Local\Temp\opencode\task44-20261129-98452e8`.
+  - **Infrastructure:** before startup, `podman ps --filter name=rag-postgres-1 --format
+    '{{.Names}} {{.Status}}'` printed nothing and exited 0; `podman volume exists rag_pgdata` exited 0.
+    From `backend/`, `podman compose -f ../compose.yaml up -d --wait postgres` exited 0 and reported
+    `rag-postgres-1` healthy. No migration or ingest ran. Read-only psql reported PostgreSQL
+    `19.0 (Debian 19.0-1.pgdg13+1)`, pgvector `0.8.7`, eight laws and 4,304 chunks. The exact read-only
+    command from `backend/` was:
+
+    ```bash
+    podman compose -f ../compose.yaml exec -T postgres psql -U rag -d rag -c "SELECT current_setting('server_version') AS server_version, (SELECT extversion FROM pg_extension WHERE extname = 'vector') AS vector_version, (SELECT count(*) FROM laws) AS laws, (SELECT count(*) FROM chunks) AS chunks;"
+    ```
+
+    It exited 0 and printed one row: `19.0 (Debian 19.0-1.pgdg13+1) | 0.8.7 | 8 | 4304`. After the
+    controlled evals, the exact count command was:
+
+    ```bash
+    podman compose -f ../compose.yaml exec -T postgres psql -U rag -d rag -c "SELECT (SELECT count(*) FROM laws) AS laws, (SELECT count(*) FROM chunks) AS chunks;"
+    ```
+
+    It also exited 0 and printed `8 | 4304`.
+  - **Empty-configuration surprise and approval:** the first required `make eval` exited 0 but printed
+    `instruction=off`, showing that the effective configured instruction was empty. Its metrics were
+    Hit@1 0.9167, Hit@3 0.9583, Hit@6 0.9583 and MRR 0.9375, with one CC Art. 389 miss and four
+    no-answer false positives. Two provider 429 responses were retried by the existing embedder before
+    the eval completed. This dynamically confirmed that empty config disables the prefix even when
+    the default runner requests `Options.Instruction=true`. The `.env` file was not inspected or
+    changed. PostgreSQL was stopped while the mismatch was reviewed; the user explicitly authorized
+    one additional eval so the required on/off pair could be run with the public PLAN instruction
+    supplied only through the process environment.
+  - **Controlled eval with instruction:** after restarting the same preserved PostgreSQL volume, the
+    exact command was:
+
+    ```bash
+    export EMBED_QUERY_INSTRUCTION="Dada uma pergunta sobre legislação brasileira, encontre os artigos de lei que a respondem"
+    make eval
+    ```
+
+    It exited 0, echoed `go run ./cmd/eval`, and printed
+    `EMBED_MODEL=qwen3-embedding-8b, EMBED_DIMS=1024, TOP_K=6, MIN_SCORE=0,3500` plus
+    `Etapas: instruction=on, fts=off, article_lookup=off`. Output was captured in
+    `.../task44-20261129-98452e8/eval-instruction-on-configured.log`. Observed metrics:
+
+    ```text
+    Hit@1: 0,9167 (22/24)
+    Hit@3: 1,0000 (24/24)
+    Hit@6: 1,0000 (24/24)
+    MRR: 0,9514
+    Meta Hit@6 ≥ 0,8: atingida
+    Erros em perguntas respondíveis (0): Nenhum.
+    ```
+
+    The article-rank distribution was 22 at rank 1, LGPD Art. 5 at rank 2 and CC Art. 389 at rank 3,
+    so MRR is `(22 + 1/2 + 1/3) / 24 = 0.9514`. CC Art. 389 matched at rank 3 with score 0.7288.
+  - **Controlled eval without instruction:** the exact command, with the same non-empty process-level
+    instruction config as the on run, was:
+
+    ```bash
+    export EMBED_QUERY_INSTRUCTION="Dada uma pergunta sobre legislação brasileira, encontre os artigos de lei que a respondem"
+    make eval ARGS="--no-instruction"
+    ```
+
+    It exited 0, echoed `go run ./cmd/eval --no-instruction`, and printed the same model/dimension/
+    TOP_K/MIN_SCORE values plus `Etapas: instruction=off, fts=off, article_lookup=off`. Output was
+    captured in `.../task44-20261129-98452e8/eval-instruction-off-flag.log`. Observed metrics:
+
+    ```text
+    Hit@1: 0,9167 (22/24)
+    Hit@3: 0,9583 (23/24)
+    Hit@6: 0,9583 (23/24)
+    MRR: 0,9375
+    Meta Hit@6 ≥ 0,8: atingida
+    Erros em perguntas respondíveis (1)
+    ```
+
+    The article-rank distribution was 22 at rank 1, LGPD Art. 5 at rank 2 and one miss. The initial
+    empty-config run was captured separately in `.../task44-20261129-98452e8/eval-empty-config.log`.
+  - **Comparison:** instruction improved Hit@3 and Hit@6 by 0.0417, improved MRR by 0.0139, left Hit@1
+    unchanged and removed the only answerable miss. Both controlled rounds still had zero abstentions
+    and four no-answer false positives, so no `MIN_SCORE` or future-stage tuning was made.
+
+    | Measure | Instruction on | Instruction off | Difference |
+    |---|---:|---:|---:|
+    | Hit@1 | 0.9167 | 0.9167 | 0.0000 |
+    | Hit@3 | 1.0000 | 0.9583 | +0.0417 |
+    | Hit@6 | 1.0000 | 0.9583 | +0.0417 |
+    | MRR | 0.9514 | 0.9375 | +0.0139 |
+    | Answerable misses | 0 | 1 | -1 |
+    | No-answer false positives | 4 | 4 | 0 |
+
+  - **Miss inspection:** with instruction off, “O que o art. 389 do Código Civil prevê para quem não
+    cumpre a obrigação?” still missed `cc/Art. 389`; its six deduplicated results were CC Art. 391
+    (0.7661), Art. 390 (0.7580), Art. 398 (0.7410), Art. 408 (0.7326), Art. 247 (0.7303) and Art. 396
+    (0.7254). With instruction on there were no misses and the expected article was rank 3 (0.7288).
+  - **No-answer inspection:** all four questions were printed with six deduplicated articles in both
+    controlled rounds. The complete observed sequences were:
+    - Driver's-license documents — on: CLT Art. 329 (0.6007), CC Art. 1525 (0.5982), CC Art. 1531
+      (0.5949), CLT Art. 326 (0.5634), CLT Art. 14 (0.5550), CLT Art. 15 (0.5539); off: CC Art. 1525
+      (0.4947), CLT Art. 329 (0.4825), CLT Art. 326 (0.4654), CC Art. 1531 (0.4484), CC Art. 1128
+      (0.4464), CLT Art. 14 (0.4442).
+    - Drunk-driving penalty — on: CP Art. 28 (0.6692), CP Art. 57 (0.6419), CP Art. 47 (0.6040), ECA
+      Art. 243 (0.5755), CDC Art. 65 (0.5723), CP Art. 92 (0.5587); off: CP Art. 28 (0.6427), CP Art. 57
+      (0.6390), CP Art. 47 (0.5738), ECA Art. 243 (0.5505), CP Art. 58 (0.5441), CDC Art. 65 (0.5420).
+    - Work-visa request — on: CLT Art. 359 (0.6444), CLT Art. 366 (0.6244), CLT Art. 353 (0.6231), CP
+      Art. 206 (0.5899), CP Art. 205 (0.5878), CLT Art. 365 (0.5812); off: CLT Art. 353 (0.5357), CLT
+      Art. 366 (0.5262), CLT Art. 359 (0.5151), CP Art. 205 (0.5149), CP Art. 206 (0.5062), CLT Art. 354
+      (0.4995).
+    - 2026 football-season regulation — on: CF Art. 217 (0.4990), CC Art. 2046 (0.4929), ECA Art. 260-L
+      (0.4894), CF Art. 65-ADCT (0.4747), CF Art. 165 part 2 (0.4737), CC Art. 816 (0.4709); off: CF
+      Art. 165 part 2 (0.4581), CF Art. 125-ADCT (0.4517), ECA Art. 260-L (0.4365), CC Art. 2046
+      (0.4340), CF Art. 118-ADCT (0.4338), CF Art. 65-ADCT (0.4337).
+  - **Static verification:** final backend commands used the explicit Git Bash/offline environment
+    above:
+
+    | Command | Observed output | Exit code |
+    |---|---|---:|
+    | `gofmt -l .` | no output | 0 |
+    | `go vet ./...` | no output | 0 |
+    | `go build ./...` | no output | 0 |
+    | `make check` | `go vet ./...`, `go build ./...` | 0 |
+    | `git diff --check` | no output | 0 |
+
+  - **Isolation:** no automated test, `go test`, `make test`, `make test-integration`, Vitest/Jest/
+    Playwright suite, `*_test.go`, testdata, golden, fixture, fake, assertion harness or replacement
+    test was created or run. No Planalto request, `--refetch`, real ingest, migration, database write,
+    chat call, model/dimension/base-URL change, schema/API/query change, chunking/embed-text/hash
+    change, dependency change or Makefile change occurred. No `.env` or `OPENCODE_API_KEY` value was
+    opened directly, printed, committed or logged; `make eval` and `config.Load` loaded `.env`
+    internally as permitted. Provider activity consisted only of the initial empty-config eval and the
+    user-authorized controlled on/off evals: 28 logical question inputs per run, 84 total, with no
+    query-mode smoke or extra chat call.
+  - **Shutdown:** `podman compose -f ../compose.yaml down` exited 0 and stopped/removed
+    `rag-postgres-1` while retaining the named volume. A repeat container query printed no running
+    `rag-postgres-1`, and `podman volume exists rag_pgdata` exited 0. The preserved volume was not
+    removed or reset.
+  - **Result:** PLAN §13 task 4.4 is complete with current evidence. Query instruction is enabled by
+    default and improves the controlled eval without changing documents or no-answer behavior. The
+    checklist is **21 complete, 20 open (41 total)**; the next unchecked task is **4.5 Hybrid (FTS +
+    RRF)**. Task 4.5 and all later features were not implemented, and all historical backlog/eval
+    entries remain unchanged.
 
 - **2026-11-29 — PLAN task 4.2 verification complete (Retriever + `cmd/eval`):**
   - **Baseline:** clean `main` and `origin/main` both pointed at
