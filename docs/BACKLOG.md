@@ -1,6 +1,6 @@
 # Lei RAG — Implementation Backlog
 
-Last updated: **2026-11-28**
+Last updated: **2026-11-29**
 
 This file tracks implementation progress. Architecture, schemas, and API contracts remain in
 [PLAN.md](PLAN.md). Update task status and verification notes here as work lands, and keep the phase
@@ -12,12 +12,12 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 1 setup reconciliation — task 1.3 verified under the no-automated-tests policy
-- **PLAN checklist:** 11 complete, 30 open (41 total)
-- **Next task:** 2.2 Canonical article ids (first unchecked)
+- **Current phase:** Phase 2 fetch + parse reconciliation — task 2.2 verified under the no-automated-tests policy
+- **PLAN checklist:** 12 complete, 29 open (41 total)
+- **Next task:** 2.4 Decode + clean (first unchecked)
 - **In progress:** None
 - **Blocked:** None
-- **Branch:** `phase-1/config-verification` (config verification; no commit made)
+- **Branch:** `phase-2/lawref-verification` (lawref verification; no commit made)
 - **Container runtime:** Podman 6.1.4
 - **Database:** PostgreSQL 19 + pgvector 0.8.7, running in `rag-postgres-1`
 - **Compose file:** `compose.yaml`
@@ -158,6 +158,104 @@ link, and the store follow-up shows the rewritten search question.
 ---
 
 ## Recent progress
+
+- **2026-11-29 — PLAN task 2.2 verification complete (Canonical article ids; no commit):**
+  - **Baseline and branch:** clean `main` and `origin/main` both pointed at
+    `32b2171ac4409091c05eeb06c3cb6edbf5ae97f2`. From the repository root,
+    `git switch -c phase-2/lawref-verification main` created the requested branch.
+    The existing `phase-2/lawref` branch was inspected without checkout or changes;
+    `git diff --exit-code main phase-2/lawref -- backend/internal/lawref/lawref.go`
+    exited 0, confirming that its `lawref.go` implementation is already the one on
+    `main`. Every pre-existing branch was preserved. No commit, merge or push was made.
+  - **Source inspection:** `backend/internal/lawref/lawref.go` implements the PLAN §4
+    number pattern `\d{1,3}(?:\.\d{3})*`, removes thousands dots, accepts the optional
+    `º`/`o`/`°` marker and letter suffix, and uppercases the suffix. `ArticleNumber`
+    accepts only canonical `Art. {digits}` / `Art. {digits}-{UPPERCASE}` identifiers,
+    converts the numeric part with `strconv.Atoi`, and returns the suffix separately;
+    malformed or overflowing identifiers return `(0, "")`. In `parse.go:181-193`, the
+    parser builds the raw article label and stores the result of
+    `lawref.NormalizeArticle` in `Article.Article`. No contract gap was found, so no
+    production code changed.
+  - **Temporary read-only function inspector:** created
+    `backend/cmd/lawrefinspect/main.go`, containing only a list of inputs and print
+    calls to `NormalizeArticle` / `ArticleNumber` (no assertions, fixtures, fakes or
+    I/O). From `backend/`, through `C:\Program Files\Git\bin\bash.exe --noprofile
+    --norc`, `gofmt -w cmd/lawrefinspect/main.go` exited 0 and
+    `go run ./cmd/lawrefinspect` exited 0. Observed stdout:
+
+    | Input | `NormalizeArticle` | `ArticleNumber(normalized)` |
+    |---|---|---|
+    | `Art. 1º` | `Art. 1` | `(1, "")` |
+    | `Art. 1o` | `Art. 1` | `(1, "")` |
+    | `Art. 1°` | `Art. 1` | `(1, "")` |
+    | `Art. 10.` | `Art. 10` | `(10, "")` |
+    | `Art. 1.000` | `Art. 1000` | `(1000, "")` |
+    | `Art. 7º-A` | `Art. 7-A` | `(7, "A")` |
+    | `art. 7` | `Art. 7` | `(7, "")` |
+    | `artigo 49` | `Art. 49` | `(49, "")` |
+    | `art. 59-a` | `Art. 59-A` | `(59, "A")` |
+    | `Art. 2.046` | `Art. 2046` | `(2046, "")` |
+    | `Art. 125-ADCT` | `Art. 125-ADCT` | `(125, "ADCT")` |
+
+    Direct canonical-input calls also printed `Art. 1000 → (1000, "")`,
+    `Art. 7-A → (7, "A")`, and `Art. 59-A → (59, "A")`.
+  - **Cached parser/dry-run evidence:** all eight required files existed under
+    `backend/data/raw/` (`cf`, `cdc`, `clt`, `cc`, `cp`, `lgpd`, `eca`, `inquilinato`);
+    `sha256sum data/raw/*.htm` counted 8 files. The exact ingest invocations below ran
+    from `backend/` without `--refetch`, with stdout/stderr captured under the approved
+    temporary root `C:\Users\wakim\AppData\Local\Temp\opencode\lawref-verification-20261129-32b2171`:
+    - `go run ./cmd/ingest --law cdc --dry-run` → exit 0. stderr printed
+      `INFO cache hit slug=cdc path=data\raw\cdc.htm`. Selected parsed output was
+      `[1] Art. 1` (source fragment `Art. 1°`), `[10] Art. 10`, `[40] Art. 42-A`, and
+      `[46] Art. 49`, each with a hierarchy path, source URL and content preview. The
+      report printed 118 processed articles, 12 dropped, 118 chunks, 0 embeddings,
+      0 unchanged, 0 deleted, and `0 (dry-run: nenhum embedding)` tokens.
+    - `go run ./cmd/ingest --law cc --dry-run` → exit 0. stderr printed
+      `INFO cache hit slug=cc path=data\raw\cc.htm`. `[955] Art. 1000` retained the
+      source-facing fragment `Art. 1.000`, with path, source URL and content preview.
+      The report printed 2018 processed articles, 63 dropped, 2018 chunks, 0 embeddings,
+      0 unchanged, 0 deleted, and zero dry-run tokens.
+    - `go run ./cmd/ingest --law clt --dry-run` → exit 1 after a cache hit. The existing
+      duplicate guard reported `duplicate (article, part) keys in clt: Art. 58-A,
+      Art. 373-A, Art. 448-A, Art. 627-A, Art. 642-A (part 0)`. This parser/ingest
+      limitation is outside task 2.2 and was not fixed or hidden. As the PLAN permits,
+      the direct function inspection above and the successful CDC/CC parsed output
+      provide the alternative read-only evidence. A cache-only source observation,
+      `grep -a -o -E "Art\. 59-[Aa]" data/raw/clt.htm | head -n 10`, printed
+      `Art. 59-A` and exited 0; the inspector independently observed its canonical
+      split as `(59, "A")`.
+    - Before/after `sha256sum data/raw/*.htm` files compared with
+      `diff -u "$TMP/cache.before" "$TMP/cache.after"` → no diff, exit 0. The unchanged
+      selected hashes were CDC
+      `850e5d6d5051cc43c25eb6f47a91cccf0f14ce0fbc2d65a6e96656241cf229e7`, CLT
+      `7e1b9f94c12f8b18174bce9d332df272ea45dcbf29283cd3f4bbb863a72b48b2`, and CC
+      `d275bd727479a6049475881ab595377fd97523a43d62bf3879511e3d5adcd7a1`.
+  - **Isolation:** Go 1.27.4 and GNU Make 4.4.1 were resolved from the two approved local
+    directories, prepended only to the command-session PATH. `GOPROXY=off`,
+    `GOSUMDB=off`, `GOTOOLCHAIN=local`, HTTP/HTTPS/ALL proxy variables (upper- and
+    lowercase) pointed at `http://127.0.0.1:9`, and `NO_PROXY`/`no_proxy` were empty.
+    The dry-run branch bypasses config, PostgreSQL and provider setup; no network,
+    database, embedding, provider or eval call was made. The agent never opened,
+    inspected or printed `.env` or any secret. `make check` used the existing Makefile,
+    whose `-include ../.env` loads configuration internally; its observed output
+    contained only `go vet ./...` and `go build ./...`, with no environment values.
+  - **Cleanup:** removed `backend/cmd/lawrefinspect/` before static checks;
+    `inspector_removed=true`. The external temporary script, captured stdout/stderr and
+    hash logs were also removed before the final checks. No inspector, fixture, test,
+    golden, fake or other temporary repository artifact remains.
+  - **Static verification after cleanup:** the following commands ran from `backend/`
+    through the explicit Git Bash executable with the session environment above:
+    `gofmt -l .` → no output, exit 0; `go vet ./...` → no output, exit 0;
+    `go build ./...` → no output, exit 0; `make check` → printed `go vet ./...` and
+    `go build ./...`, exit 0; `git diff --check` → no output, exit 0. No automated test
+    command was run. An initial PowerShell-embedded Bash wrapper failed at shell parsing
+    (exit 1) before executing any verification; rerunning the same observations from a
+    temporary Bash script produced the results recorded above.
+  - **Result:** PLAN §13 task 2.2 is complete. The checklist is now **12 complete,
+    29 open (41 total)** and the first unchecked task is **2.4 Decode + clean**.
+    Only `docs/PLAN.md` and `docs/BACKLOG.md` changed; all historical backlog/audit
+    entries were preserved. Task 2.8, the CLT duplicate issue, parser counts, retrieval,
+    `docs/EVAL_LOG.md`, dependencies, schema, prompts and infrastructure were untouched.
 
 - **2026-11-28 — Automated-test retirement and full checkbox reassessment (no commit):**
   - **Policy change:** automated tests and test-only artifacts are no longer allowed. Removed all 12

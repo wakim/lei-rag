@@ -891,7 +891,7 @@ Commands below are written for `backend/` as the working directory unless stated
   *Verify:* run a cache-only ingest dry run for all eight laws so `LoadLaws` reads the repository
   catalog, inspect every required field/alias, and review the duplicate-slug and empty-field error
   paths in source. Record the observed law count and slugs; run `make check`.
-- [ ] **2.2 Canonical article ids.** `internal/lawref/lawref.go`: `NormalizeArticle`, `ArticleNumber`
+- [x] **2.2 Canonical article ids.** `internal/lawref/lawref.go`: `NormalizeArticle`, `ArticleNumber`
   (§4).
   *Verify:* inspect `NormalizeArticle` and `ArticleNumber`, then manually confirm every §4 example
   through representative cached-law dry runs or a documented read-only inspection of parsed output.
