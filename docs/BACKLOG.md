@@ -12,12 +12,12 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 2 fetch + parse reconciliation — task 2.8 verified under the no-automated-tests policy
-- **PLAN checklist:** 15 complete, 26 open (41 total)
-- **Next task:** 2.9 All 8 laws (first unchecked)
+- **Current phase:** Phase 2 fetch + parse reconciliation complete — task 2.9 verified under the no-automated-tests policy
+- **PLAN checklist:** 16 complete, 25 open (41 total)
+- **Next task:** 3.1 Embeddings client (Wave 2 revalidation)
 - **In progress:** None
 - **Blocked:** None
-- **Branch:** `main` (task 2.8 integrated from `phase-2/dry-run-verification`)
+- **Branch:** `main` (task 2.9 integrated; only `main` remains locally and remotely)
 - **Container runtime:** Podman 6.1.4
 - **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (left stopped after read-only inspection)
 - **Compose file:** `compose.yaml`
@@ -158,6 +158,194 @@ link, and the store follow-up shows the rewritten search question.
 ---
 
 ## Recent progress
+
+- **2026-11-29 — PLAN task 2.9 verification complete (All 8 laws):**
+  - **Baseline and branch:** clean `main` and `origin/main` both pointed at
+    `a62e018af17c6fbc85c990382b526224cfc42678`. From the repository root,
+    `git switch -c phase-2/all-laws-verification main` created the requested branch and exited 0.
+    Task 2.8's `cmd/ingest/main.go` output was not changed. No merge or push to `main` was made
+    during task-branch verification; the later integration is recorded below.
+  - **Read-only cache audits:** five parallel read-only audits covered CF; CLT; CDC + ECA;
+    CC + CP; and LGPD + Inquilinato. They inspected the existing Windows-1252 caches and parser
+    source without network, tests, fixtures, database/provider calls or file edits. The integrator
+    alone changed shared parser/normalizer/cleaner files.
+  - **Minimal corrections, with user approval for the boundary/link extensions:**
+    - `lawref.NormalizeArticle` now accepts already-canonical ungrouped thousands such as
+      `Art. 1000` and compound suffixes such as `Art. 18-A-ADCT`; `ArticleNumber` returns suffix
+      `A-ADCT`. Source suffix hyphens must attach to the number/ordinal, so `Art. 58 - A` is not
+      mistaken for `Art. 58-A`.
+    - `parse.go` separates the CLT's legacy spaced dash from real suffixes. This fixes 334
+      spaced-dash starts, including the false duplicates `58-A`, `373-A`, `448-A`, `627-A` and
+      `642-A`, and the false endpoint `922-O`. Letter-suffixed headings such as `TÍTULO VII-A`
+      retain their full ordinal.
+    - A leading split number such as LGPD's `Art. 5 7. (VETADO).` is joined to `Art. 57.` before
+      matching; the real `art57` anchor corroborates it. Existing veto-drop and duplicate guards
+      then run normally. Ordinary prose such as `Art. 5 7 dias` is unchanged.
+    - A terminal malformed revocation annotation without `)` (ECA Art. 233) is extracted as a
+      note, allowing the existing whole-article revocation drop to work.
+    - Continuation blocks containing only `(VETADO)` are omitted. After a veto-only caput, only
+      short unnumbered heading-like blocks without sentence punctuation are skipped; later
+      operative provisions still count. CP `359-O`, `359-Q` and `359-U` are dropped while current
+      `359-N`, `359-P` and `359-T` remain.
+    - The cleaner surfaces the CLT `<h5>` `ANEXO` heading and the parser treats it as terminal,
+      so Art. 922 no longer absorbs the annex table.
+    - Source links keep source-label punctuation and, without an anchor, use the label plus up to
+      six leading caput words. Article-anchor comparison trims harmless trailing dots; a real
+      source alias physically attached to the block remains usable even when its name is mistyped
+      (CLT Art. 642 uses `#art950`, which lands on Art. 642).
+    - Independent read-only review follow-up: the spaced-dash branch was made explicit, the
+      veto-only caput exception was narrowed to short heading-like blocks, and unchanged-row
+      `source_url` persistence was documented rather than changing hashes, schema or database code
+      in this cache-only task. Final counts and dry-run exits were unchanged.
+    - Chunking, `embed_text` format, hashes, retrieval, schema, API shapes, models, dependencies,
+      prompts and `cmd/ingest/main.go` were not changed.
+  - **Blocked-network environment:** all Go commands ran from
+    `C:\Users\wakim\Projects\rag\backend` through
+    `C:\Program Files\Git\bin\bash.exe --noprofile --norc`. The exact environment block was:
+
+    ```bash
+    export PATH="/c/Users/wakim/AppData/Local/Temp/opencode/gotoolchain/go/bin:/c/Users/wakim/AppData/Local/Microsoft/WinGet/Packages/ezwinports.make_Microsoft.Winget.Source_8wekyb3d8bbwe/bin:$PATH"
+    export GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local
+    export HTTP_PROXY=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 ALL_PROXY=http://127.0.0.1:9
+    export http_proxy=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9 all_proxy=http://127.0.0.1:9
+    export NO_PROXY= no_proxy=
+    unset DATABASE_URL OPENCODE_API_KEY OPENCODE_BASE_URL EMBED_MODEL EMBED_DIMS EMBED_QUERY_INSTRUCTION CHAT_MODEL CONDENSE_MODEL HISTORY_TURNS TOP_K MIN_SCORE RETRIEVE_CANDIDATES RRF_K API_ADDR CORS_ALLOWED_ORIGINS LAWS_FILE LOG_LEVEL
+    ```
+
+    `go version` printed `go version go1.27.4 windows/amd64` and GNU Make printed `4.4.1`.
+    Every dry run logged `INFO cache hit`; `fetch.go:64-69` returns before the download branch.
+    No `--refetch` was used. During verification, the only external content requests were the
+    approved read-only Planalto browser inspections below; the requested Git push published only
+    the task branch.
+  - **Required final dry runs:** each exact command ran from `backend/` with the environment
+    above, omitted `--refetch`, captured stdout/stderr, and printed exit 0:
+
+    | Command | Observed report line | Exit code |
+    |---|---|---:|
+    | `go run ./cmd/ingest --law cf --dry-run` | `cf: 411 artigos, 0 descartados, 427 chunks, 0 embeddings, 0 inalterados, 0 removidos, 0 tokens (dry-run: nenhum embedding)` | 0 |
+    | `go run ./cmd/ingest --law cdc --dry-run` | `cdc: 118 artigos, 12 descartados, 118 chunks, 0 embeddings, 0 inalterados, 0 removidos, 0 tokens (dry-run: nenhum embedding)` | 0 |
+    | `go run ./cmd/ingest --law clt --dry-run` | `clt: 837 artigos, 175 descartados, 837 chunks, 0 embeddings, 0 inalterados, 0 removidos, 0 tokens (dry-run: nenhum embedding)` | 0 |
+    | `go run ./cmd/ingest --law cc --dry-run` | `cc: 2018 artigos, 63 descartados, 2018 chunks, 0 embeddings, 0 inalterados, 0 removidos, 0 tokens (dry-run: nenhum embedding)` | 0 |
+    | `go run ./cmd/ingest --law cp --dry-run` | `cp: 412 artigos, 10 descartados, 412 chunks, 0 embeddings, 0 inalterados, 0 removidos, 0 tokens (dry-run: nenhum embedding)` | 0 |
+    | `go run ./cmd/ingest --law lgpd --dry-run` | `lgpd: 73 artigos, 6 descartados, 74 chunks, 0 embeddings, 0 inalterados, 0 removidos, 0 tokens (dry-run: nenhum embedding)` | 0 |
+    | `go run ./cmd/ingest --law eca --dry-run` | `eca: 327 artigos, 2 descartados, 329 chunks, 0 embeddings, 0 inalterados, 0 removidos, 0 tokens (dry-run: nenhum embedding)` | 0 |
+    | `go run ./cmd/ingest --law inquilinato --dry-run` | `inquilinato: 89 artigos, 2 descartados, 89 chunks, 0 embeddings, 0 inalterados, 0 removidos, 0 tokens (dry-run: nenhum embedding)` | 0 |
+
+  - **Final article/chunk table and structural inspection:** a temporary read-only
+    `backend/cmd/corpusinspect` called the production decoder/parser/chunker and printed real ids,
+    ordinals, paths, notes, source URLs and contents. It contained no assertions, fixtures, fakes,
+    tests, network, database or provider I/O. Its final summary was:
+
+    | Law | Articles | Unique canonical ids | Dropped | Chunks | Highest main article | ADCT | Empty paths | Empty source URLs | Garbled accents | Whole-content `(VETADO)` lines |
+    |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+    | CF | 411 | 411 | 0 | 427 | 250 | 138 (max 138) | 0 | 0 | 0 | 0 |
+    | CDC | 118 | 118 | 12 | 118 | 119 | 0 | 0 | 0 | 0 | 0 |
+    | CLT | 837 | 837 | 175 | 837 | 922 | 0 | 0 | 0 | 0 | 0 |
+    | CC | 2,018 | 2,018 | 63 | 2,018 | 2,046 | 0 | 0 | 0 | 0 | 0 |
+    | CP | 412 | 412 | 10 | 412 | 361 | 0 | 0 | 0 | 0 | 0 |
+    | LGPD | 73 | 73 | 6 | 74 | 65 | 0 | 0 | 0 | 0 | 0 |
+    | ECA | 327 | 327 | 2 | 329 | 267 | 0 | 0 | 0 | 0 | 0 |
+    | Inquilinato | 89 | 89 | 2 | 89 | 90 | 0 | 0 | 0 | 0 | 0 |
+
+    CF ADCT ids all end in `-ADCT`, including `Art. 18-A-ADCT`; the main body still ends at
+    `Art. 250`. `NormalizeArticle(article.Article) == article.Article` held for every emitted id.
+    The eight stdout files contained 427/118/837/2,018/412/74/329/89 chunk lines respectively.
+    `awk -F " [|] " "/^[0-9]+ [|] / && NF != 5 {n++} END {print n+0}"` printed `0` malformed
+    lines for every law, and a grep for `Ã§`, `Ã£` or U+FFFD printed no matches. Thus each chunk has
+    exactly one `ordinal | article | part | path | preview` line in the 2.8 format.
+  - **Manual Planalto inspection — 24 articles:** the browser skill was loaded before the first
+    browser call. One source page per law was inspected read-only; no page was downloaded to a
+    fixture. Current text was compared with the production-cleaned cache output, struck/revoked
+    wording was checked in the DOM, and each generated source URL was opened and its target
+    label/caput located manually.
+
+    | Law / article | Current-text and revocation observation | Source-link observation |
+    |---|---|---|
+    | CF Art. 5 | Caput and incisos I–V match; no struck text in the inspected range | `#art5`, anchor at top 0 |
+    | CF Art. 250 | Caput and closing signature blocks match; ADCT heading excluded | `#art250`, anchor at top ≈0 |
+    | CF Art. 18-A-ADCT | Full Tocantins sentence and amendment note match | `#adctart18a`, anchor at top ≈0 |
+    | CDC Art. 6 | Caput, incisos and parágrafo único match; no struck text | Fragment `Art. 6º São direitos básicos do consumidor:` located |
+    | CDC Art. 49 | Caput and parágrafo único match | Fragment `Art. 49. O consumidor pode desistir do contrato,` located |
+    | CDC Art. 54-C | Current incisos II–V match; source clause-level veto markers remain per policy; no struck text | Fragment `Art. 54-C. É vedado, expressa ou implicitamente, na` located |
+    | CLT Art. 58 | Base caput and §§1–2 match; §3 revocation note is stripped, leaving its label | `#art58`, anchor at top ≈2 |
+    | CLT Art. 642 | Base caput and parágrafo único match; `TÍTULO VII-A` is a path boundary | `#art950` is a source-owned alias physically on this block; anchor and Art. 642 both at top ≈0 |
+    | CLT Art. 922 | Only the operative caput remains; the `ANEXO` table is excluded | `#art922`, anchor at top ≈0 |
+    | CC Art. 1.000 | Caput and parágrafo único match; following Seção heading excluded | Fragment `Art. 1.000. A sociedade simples que instituir sucursal,` located |
+    | CC Art. 1.583 | Current guarda provisions match; historical struck wording is absent; source punctuation remnants remain | Fragment `Art. 1.583. A guarda será unilateral ou compartilhada.` located |
+    | CC Art. 2.046 | Caput and closing material match | Fragment `Art. 2.046. Todas as remissões, em diplomas legislativos,` located |
+    | CP Art. 359-N | Caput and pena match; loose `(VETADO)` block omitted | Fragment `Art. 359-N. Impedir ou perturbar a eleição ou` located |
+    | CP Art. 359-T | Current caput matches; loose `(VETADO)` block omitted | Fragment `Art. 359-T. Não constitui crime previsto neste Título` located |
+    | CP Art. 361 | Vigência caput and closing material match | Fragment `Art. 361 - Este Código entrará em vigor no` located |
+    | LGPD Art. 5 | Current definitions, including XIX, match; historical struck VIII/XIX versions are absent | `#art5`, anchor at top 0 |
+    | LGPD Art. 7 | Current hypotheses match; struck old VIII and §§1–2 are absent | `#art7`, anchor at top 0 |
+    | LGPD Art. 65 | Current effectiveness clauses match; historical struck Art. 65/II versions are absent | `#art65..`; attached current anchor reads `Art. 65. Esta Lei entra em vigor:` and is not struck |
+    | ECA Art. 52 | Caput, incisos and §15 match; no struck text in the inspected range | Fragment `Art. 52. A adoção internacional observará o procedimento` located |
+    | ECA Art. 101 | Caput, incisos I–IX and §12 match | Fragment `Art. 101. Verificada qualquer das hipóteses previstas no` located |
+    | ECA Art. 267 | Revocation caput and closing material match | Fragment starts `Art. 267. Revogam-se as Leis n.º 4.513, de`; label located, full phrase spans DOM text nodes |
+    | Inquilinato Art. 6 | Caput and parágrafo único match; cache has no revoked markup | Fragment `Art. 6º O locatário poderá denunciar a locação` located |
+    | Inquilinato Art. 46 | Caput and §§1–2 match | Fragment `Art. 46. Nas locações ajustadas por escrito e` located |
+    | Inquilinato Art. 90 | Incisos I–VIII and closing material match | Fragment `Art. 90. Revogam-se as disposições em contrário, especialmente:` located |
+
+    Real anchors scrolled to the expected block. Text-fragment URLs opened the correct source
+    page and their exact label/caput phrases were found manually; automatic scroll-to-text was
+    inconsistent in the in-app Chromium (one longer CDC fragment scrolled correctly, later
+    same-document attempts did not). The fragment text itself was verified in every case, and
+    this client behavior is recorded rather than claimed as uniformly observed.
+  - **Limitations and surprises:** counts were not forced to historical values. CDC has 130
+    article starts but 12 wholly vetoed drops, hence 118 kept articles. CLT's 837 kept / 175 dropped
+    result follows the corrected spaced-dash parsing and actual surviving revocation markers.
+    LGPD's malformed Art. 57 is now recognized and dropped, yielding 73 kept articles; ECA Art. 233
+    is dropped, yielding 327. CP now drops all three wholly vetoed `359-O/Q/U` articles (two more
+    than the baseline) and omits three loose veto-only blocks. Clause-level `(VETADO)`/revocation
+    labels, dangling revoked labels, source punctuation remnants, final-article signatures/disclaimers
+    (except the CLT annex), and incomplete title-case ECA heading names remain under the existing PLAN
+    policy; they were not silently rewritten. A future deliberate real ingest will hash the corrected
+    content normally; no re-embed was performed here. Existing database rows whose content hash is
+    unchanged are outside this cache-only task: `UpdateChunkMetadata` does not rewrite `source_url`,
+    so previously stored fallback URLs remain until the chunk changes or a separate metadata migration
+    is approved. No database write was performed.
+  - **Cache integrity:** before and after all dry runs, `sha256sum data/raw/*.htm` and
+    `wc -c data/raw/*.htm` were captured under the approved external temporary root. Both
+    `diff -u` comparisons printed no output and exited 0. Final unchanged values:
+
+    | Cache | Bytes | SHA-256 |
+    |---|---:|---|
+    | `cc.htm` | 923,805 | `d275bd727479a6049475881ab595377fd97523a43d62bf3879511e3d5adcd7a1` |
+    | `cdc.htm` | 170,672 | `850e5d6d5051cc43c25eb6f47a91cccf0f14ce0fbc2d65a6e96656241cf229e7` |
+    | `cf.htm` | 1,847,715 | `3500db74f05147ae21c15428c2c38fd3c6272871fe1d94c905910d563bee6170` |
+    | `clt.htm` | 1,532,358 | `7e1b9f94c12f8b18174bce9d332df272ea45dcbf29283cd3f4bbb863a72b48b2` |
+    | `cp.htm` | 683,589 | `2fae4b7c77756986f6e785e37106d9d98c971f0ac012c10c7417e58d06724e5d` |
+    | `eca.htm` | 534,570 | `ca55fe4f92ca9c0c24e8e6ad8c2afb3e4c751dfb02da74fef855f6d4c47302c1` |
+    | `inquilinato.htm` | 97,424 | `3a5d4ffd818321995b99baf599bf78f4bf727427d8f1f2254d6ae5d8f5638ce4` |
+    | `lgpd.htm` | 310,252 | `2371cfcbd50db00330b791369bb43ebac6a806f08ec0a139428185e5d529111a` |
+
+  - **Isolation and cleanup:** no PostgreSQL inspection/connection/write, real ingest, provider/LLM
+    call, embedding, full re-embed, eval, or automated test was performed. `docs/EVAL_LOG.md` was
+    not changed. The agent did not open, inspect or print `.env` or secrets; the existing
+    `make check` include printed no environment values. `backend/cmd/corpusinspect/` was removed
+    before static checks; `test ! -e cmd/corpusinspect` exited 0. The external capture root
+    `C:\Users\wakim\AppData\Local\Temp\opencode\all-laws-verification-20261129-a62e018` was removed
+    after evidence was transcribed. No cache was deleted and no temporary repository artifact
+    remains.
+  - **Static verification after cleanup:** from `backend/`, through the explicit Git Bash
+    executable and environment above:
+
+    | Command | Observed output | Exit code |
+    |---|---|---:|
+    | `gofmt -l .` | no output | 0 |
+    | `go vet ./...` | no output | 0 |
+    | `go build ./...` | no output | 0 |
+    | `make check` | `go vet ./...`, `go build ./...` | 0 |
+    | `git diff --check` | no output | 0 |
+
+    No `go test`, `make test`, `make test-integration`, Vitest/Jest/Playwright, fixture, golden,
+    fake or replacement assertion was created or run.
+  - **Result:** PLAN §13 task 2.9 is complete. The checklist is now **16 complete, 25 open
+    (41 total)** and the first unchecked task is **3.1 Embeddings client**. PLAN §4 records the
+    parsed article counts; all historical backlog entries remain unchanged.
+  - **Integration follow-up (2026-11-29):** at the user's request, `main` was fast-forwarded to
+    this task's final commit and pushed. `phase-2/all-laws-verification` was then deleted locally
+    and remotely; only `main` remains.
 
 - **2026-11-29 — PLAN task 2.8 verification complete (`cmd/ingest --dry-run`):**
   - **Baseline and branch:** clean `main` and `origin/main` both pointed at

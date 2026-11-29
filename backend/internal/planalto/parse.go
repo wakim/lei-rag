@@ -49,11 +49,17 @@ var (
 var (
 	// PLAN §6 step 4 defines the article and heading patterns. Blocks are
 	// normalized before either expression is applied.
-	articleStartRE = regexp.MustCompile(`^Art\.?\s*(\d{1,3}(?:\.\d{3})*)\s*(?:º|o|°)?\s*(?:-\s*([A-Za-z]{1,2}))?\s*[.:]?\s+`)
-	headingRE      = regexp.MustCompile(`(?i)^(PARTE|LIVRO|T[IÍ]TULO|CAP[ÍI]TULO|SE[CÇ][AÃ]O|SUBSE[CÇ][AÃ]O)\s+([IVXLCDM]+|[ÚU]NIC[OA]|\w+)\b`)
-	headingLabelRE = regexp.MustCompile(`(?i)^(PARTE|LIVRO|T[ÍI]TULO|CAP[ÍI]TULO|SUBSE[ÇC][ÃA]O|SE[ÇC][ÃA]O)\b`)
+	articleStartRE = regexp.MustCompile(`^Art\.?\s*(\d{1,3}(?:\.\d{3})*)(?:\s*(?:º|o|°))?(?:-\s*([A-Za-z]{1,2}))?(?:\s+-)?\s*[.:]?\s+`)
+	// Planalto can split one article number across inline spans. Join only a
+	// leading second numeric token followed by article punctuation, so ordinary
+	// prose such as "Art. 5 7 dias" is left unchanged.
+	splitArticleNumberRE = regexp.MustCompile(`(?i)^(Art\.?\s*\d{1,3})\s+(\d{1,3})\s*([.:])`)
+	headingRE            = regexp.MustCompile(`(?i)^(PARTE|LIVRO|T[IÍ]TULO|CAP[ÍI]TULO|SE[CÇ][AÃ]O|SUBSE[CÇ][AÃ]O)\s+([IVXLCDM]+(?:-[A-Z])?|[ÚU]NIC[OA]|\w+)\b`)
+	headingLabelRE       = regexp.MustCompile(`(?i)^(PARTE|LIVRO|T[ÍI]TULO|CAP[ÍI]TULO|SUBSE[ÇC][ÃA]O|SE[ÇC][ÃA]O)\b`)
 
 	noteRE = regexp.MustCompile(`(?i)\((Redação\s+dada|Incluíd[oa]|Acrescid[oa]|Renumerad[oa]|Revogad[oa]|Vide|Vigência|Regulamento|Produção\s+de\s+efeitos?)[^)]*\)`)
+	// ECA Art. 233 has a terminal revocation annotation with no closing parenthesis.
+	malformedRevocationRE = regexp.MustCompile(`(?i)\(Revogad[oa][^)]*$`)
 	// Planalto sometimes leaves a bare "Vigência" link label at the end of a
 	// block; it belongs in notes, not in the article text.
 	bareVigenciaRE = regexp.MustCompile(`(?i)(?:^|\s+)Vig[eê]ncia\s*$`)
@@ -99,7 +105,7 @@ func parseBlocks(blocks []Block, law Law) ([]Article, int, error) {
 	normalized := make([]Block, len(blocks))
 	for i, block := range blocks {
 		normalized[i] = Block{
-			Text:    normalizeSpace(block.Text),
+			Text:    splitArticleNumberRE.ReplaceAllString(normalizeSpace(block.Text), "$1$2$3"),
 			Anchors: append([]string(nil), block.Anchors...),
 		}
 	}
@@ -143,6 +149,11 @@ func parseBlocks(blocks []Block, law Law) ([]Article, int, error) {
 		block := normalized[i]
 		if block.Text == "" {
 			continue
+		}
+
+		if strings.EqualFold(law.Slug, "clt") && strings.EqualFold(strings.Fields(block.Text)[0], "ANEXO") {
+			flush()
+			break
 		}
 
 		if suffix, component, ok := documentHeading(block.Text, seenArticleStart, law.Slug); ok {
@@ -194,12 +205,12 @@ func parseBlocks(blocks []Block, law Law) ([]Article, int, error) {
 			}
 			anchor := articleAnchor(block.Anchors, start[1], start[2], labelSuffix == "-ADCT")
 			sourceLabel := sourceArticleLabel(block.Text, len(start[0]))
+			content, found := stripNotes(block.Text[len(start[0]):])
 			current = &Article{
 				Article:   canonical,
 				Path:      joinPath(path),
-				SourceURL: articleSourceURL(law.URL, sourceLabel, anchor),
+				SourceURL: articleSourceURL(law.URL, sourceLabel, content, anchor),
 			}
-			content, found := stripNotes(block.Text[len(start[0]):])
 			if content != "" {
 				lines = append(lines, content)
 			}
@@ -211,7 +222,10 @@ func parseBlocks(blocks []Block, law Law) ([]Article, int, error) {
 			continue
 		}
 		content, found := stripNotes(block.Text)
-		if content != "" {
+		// Veto-only blocks have no operative text. After a veto-only caput, skip
+		// only short heading-like blocks; later operative provisions still count.
+		vetoOnlyCaput := len(lines) == 1 && isVetoOnly(lines[0])
+		if content != "" && !isVetoOnly(content) && !(vetoOnlyCaput && isUnlabeledSubheading(content)) {
 			lines = append(lines, content)
 		}
 		notes = appendNotes(notes, found)
@@ -317,6 +331,10 @@ func stripNotes(fragment string) (string, []string) {
 		found = append(found, normalizeSpace(match))
 		return ""
 	})
+	cleaned = malformedRevocationRE.ReplaceAllStringFunc(cleaned, func(match string) string {
+		found = append(found, normalizeSpace(match))
+		return ""
+	})
 	cleaned = bareVigenciaRE.ReplaceAllStringFunc(cleaned, func(_ string) string {
 		found = append(found, "(Vigência)")
 		return ""
@@ -334,9 +352,7 @@ func cleanFragment(fragment string) string {
 // A bare (Revogado) is itself an annotation, so punctuation-only content plus a
 // revocation note also means the whole article was revoked.
 func fullyVetoedOrRevoked(content string, notes []string) bool {
-	marker := strings.TrimFunc(content, func(r rune) bool {
-		return unicode.IsSpace(r) || unicode.IsPunct(r)
-	})
+	marker := contentMarker(content)
 	switch strings.ToLower(marker) {
 	case "vetado", "revogado", "revogados":
 		return true
@@ -350,6 +366,46 @@ func fullyVetoedOrRevoked(content string, notes []string) bool {
 		}
 	}
 	return false
+}
+
+func contentMarker(content string) string {
+	return strings.TrimFunc(content, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsPunct(r)
+	})
+}
+
+func isVetoOnly(content string) bool {
+	return strings.EqualFold(contentMarker(content), "vetado")
+}
+
+// isUnlabeledSubheading recognizes short title-case or uppercase source labels
+// such as "Violência política" and "DISPOSIÇÕES FINAIS". Sentence punctuation and
+// provision labels keep operative blocks out of this exception.
+func isUnlabeledSubheading(content string) bool {
+	if strings.HasSuffix(content, ".") || strings.HasSuffix(content, "!") ||
+		strings.HasSuffix(content, "?") || strings.HasSuffix(content, ":") ||
+		strings.HasSuffix(content, ";") {
+		return false
+	}
+	words := strings.Fields(content)
+	if len(words) == 0 || len(words) > 8 {
+		return false
+	}
+	allUpper := true
+	for i, word := range words {
+		upper := false
+		for _, r := range word {
+			upper = unicode.IsUpper(r)
+			break
+		}
+		if i == 0 && !upper {
+			return false
+		}
+		if !upper {
+			allUpper = false
+		}
+	}
+	return allUpper || len(words) <= 2
 }
 
 func appendNotes(dst, src []string) []string {
@@ -392,19 +448,37 @@ func duplicateArticles(articles []Article, slug string) error {
 	return fmt.Errorf("duplicate (article, part) keys in %s: %s (part 0)", slug, strings.Join(duplicates, ", "))
 }
 
-func articleSourceURL(lawURL, sourceLabel, anchor string) string {
+func articleSourceURL(lawURL, sourceLabel, content, anchor string) string {
 	base := strings.SplitN(lawURL, "#", 2)[0]
 	if anchor != "" {
 		return base + "#" + url.PathEscape(anchor)
 	}
-	return base + "#~:text=" + url.PathEscape(sourceLabel)
+	return base + "#~:text=" + url.PathEscape(sourceArticleFragment(sourceLabel, content))
 }
 
-// sourceArticleLabel keeps the rendered spelling (for example Art. 1.000 or
-// Art. 7º) for browser text matching, while Article.Article stays canonical.
+// sourceArticleLabel keeps the rendered spelling and punctuation (for example
+// Art. 1.000 or Art. 7º) for browser text matching, while Article.Article stays canonical.
 func sourceArticleLabel(block string, prefixLen int) string {
-	label := strings.TrimSpace(block[:prefixLen])
-	return strings.TrimRight(label, ".:")
+	return strings.TrimSpace(block[:prefixLen])
+}
+
+// sourceArticleFragment includes a short caput prefix because bare labels such
+// as "Art. 49" can be repeated or fail to scroll reliably in Chromium.
+func sourceArticleFragment(sourceLabel, content string) string {
+	words := make([]string, 0, 6)
+	for _, word := range strings.Fields(content) {
+		if strings.TrimFunc(word, func(r rune) bool { return unicode.IsPunct(r) || unicode.IsSymbol(r) }) == "" {
+			continue
+		}
+		words = append(words, word)
+		if len(words) == 6 {
+			break
+		}
+	}
+	if len(words) == 0 {
+		return sourceLabel
+	}
+	return sourceLabel + " " + strings.Join(words, " ")
 }
 
 // articleAnchor prefers the source's article-specific name when a block has
@@ -430,7 +504,7 @@ func articleAnchor(anchors []string, number, suffix string, adct bool) string {
 	}
 	for _, candidate := range candidates {
 		for _, anchor := range available {
-			if strings.EqualFold(anchor, candidate) {
+			if strings.EqualFold(strings.TrimRight(anchor, "."), candidate) {
 				return anchor
 			}
 		}

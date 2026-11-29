@@ -8,14 +8,20 @@ import (
 )
 
 var (
-	articleRE          = regexp.MustCompile(`(?i)^(?:Art\.\s*|artigo\s+)(\d{1,3}(?:\.\d{3})*)\s*(?:º|o|°)?\s*(?:-\s*([A-Za-z]+))?\s*\.?$`)
-	canonicalArticleRE = regexp.MustCompile(`^Art\. ([0-9]+)(?:-([A-Z]+))?$`)
+	articleRE          = regexp.MustCompile(`(?i)^(?:Art\.\s*|artigo\s+)(\d{1,3}(?:\.\d{3})*)(?:\s*(?:º|o|°))?(?:-\s*([A-Za-z]+))?\s*\.?$`)
+	canonicalArticleRE = regexp.MustCompile(`^Art\. ([0-9]+)(?:-([A-Z]+(?:-[A-Z]+)*))?$`)
 )
 
 // NormalizeArticle converts a supported article label to its canonical form.
 // Unrecognized labels produce an empty string.
 func NormalizeArticle(label string) string {
-	match := articleRE.FindStringSubmatch(strings.TrimSpace(label))
+	label = strings.TrimSpace(label)
+	// Parsed ids are already canonical. Accept them directly so ungrouped
+	// thousands (Art. 1000) and compound suffixes (Art. 18-A-ADCT) round-trip.
+	if canonicalArticleRE.MatchString(label) {
+		return label
+	}
+	match := articleRE.FindStringSubmatch(label)
 	if match == nil {
 		return ""
 	}

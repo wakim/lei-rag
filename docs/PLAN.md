@@ -166,22 +166,26 @@ All model names, dimensions and URLs live in config (`.env`), never hard-coded.
 All from Planalto (`planalto.gov.br/ccivil_03`), "compilado" versions (current consolidated text).
 URLs verified reachable on 2026-11-27.
 
-| slug | Law | URL | Size |
-|---|---|---|---|
-| `cf` | Constituição Federal de 1988 | `https://www.planalto.gov.br/ccivil_03/constituicao/constituicao.htm` | 1.8 MB |
-| `cdc` | Código de Defesa do Consumidor (Lei 8.078/1990) | `https://www.planalto.gov.br/ccivil_03/leis/l8078compilado.htm` | 170 KB |
-| `clt` | CLT (Decreto-Lei 5.452/1943) | `https://www.planalto.gov.br/ccivil_03/decreto-lei/del5452compilado.htm` | 1.5 MB |
-| `cc` | Código Civil (Lei 10.406/2002) | `https://www.planalto.gov.br/ccivil_03/leis/2002/l10406compilada.htm` | 920 KB |
-| `cp` | Código Penal (Decreto-Lei 2.848/1940) | `https://www.planalto.gov.br/ccivil_03/decreto-lei/del2848compilado.htm` | 680 KB |
-| `lgpd` | LGPD (Lei 13.709/2018) | `https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm` | 310 KB |
-| `eca` | ECA (Lei 8.069/1990) | `https://www.planalto.gov.br/ccivil_03/leis/l8069compilado.htm` | 530 KB |
-| `inquilinato` | Lei do Inquilinato (Lei 8.245/1991) | `https://www.planalto.gov.br/ccivil_03/leis/l8245compilado.htm` | 97 KB |
+| slug | Law | URL | Size | Parsed articles |
+|---|---|---|---|---:|
+| `cf` | Constituição Federal de 1988 | `https://www.planalto.gov.br/ccivil_03/constituicao/constituicao.htm` | 1.8 MB | 411 |
+| `cdc` | Código de Defesa do Consumidor (Lei 8.078/1990) | `https://www.planalto.gov.br/ccivil_03/leis/l8078compilado.htm` | 170 KB | 118 |
+| `clt` | CLT (Decreto-Lei 5.452/1943) | `https://www.planalto.gov.br/ccivil_03/decreto-lei/del5452compilado.htm` | 1.5 MB | 837 |
+| `cc` | Código Civil (Lei 10.406/2002) | `https://www.planalto.gov.br/ccivil_03/leis/2002/l10406compilada.htm` | 920 KB | 2,018 |
+| `cp` | Código Penal (Decreto-Lei 2.848/1940) | `https://www.planalto.gov.br/ccivil_03/decreto-lei/del2848compilado.htm` | 680 KB | 412 |
+| `lgpd` | LGPD (Lei 13.709/2018) | `https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm` | 310 KB | 73 |
+| `eca` | ECA (Lei 8.069/1990) | `https://www.planalto.gov.br/ccivil_03/leis/l8069compilado.htm` | 530 KB | 327 |
+| `inquilinato` | Lei do Inquilinato (Lei 8.245/1991) | `https://www.planalto.gov.br/ccivil_03/leis/l8245compilado.htm` | 97 KB | 89 |
+
+Parsed article counts are the kept articles observed in the cache-only task 2.9 dry runs on
+2026-11-29; wholly vetoed/revoked articles are excluded. Chunk counts and dropped counts are
+recorded in `BACKLOG.md`.
 
 The list lives in `backend/data/laws.yaml` (slug, title, short name for citations, URL, aliases).
 `aliases` are the names people use in questions, for article lookup (§7): e.g. CDC →
 `["código de defesa do consumidor", "código do consumidor"]`, LGPD → `["lei geral de proteção de dados", "lei 13.709"]`.
 
-### Observed quirks (checked 2026-11-27)
+### Observed quirks (checked 2026-11-27; extended 2026-11-29)
 - **User-Agent:** Planalto **resets the connection** for non-browser User-Agents (`curl/x`, custom UAs).
   The fetcher must send a browser-like UA. Be polite: sequential requests, ≥ 2 s apart, download once.
 - **Encoding:** pages are **Windows-1252** with no charset declared (header is just `text/html`).
@@ -201,6 +205,13 @@ The list lives in `backend/data/laws.yaml` (slug, title, short name for citation
   Transitórias* (ADCT), which restarts numbering at Art. 1. **Decision for v1:** keep the ADCT in the
   CF corpus and disambiguate it with `-ADCT` suffixes (for example, `Art. 125-ADCT`). The main CF body
   still ends at Art. 250; ADCT articles form a separate namespace within the same law.
+- **Legacy CLT separators:** many current caputs use `Art. 58 - A duração...` / `Art. 922 - O
+  disposto...`. The spaced dash is punctuation, not an article suffix; only attached forms such as
+  `Art. 58-A.` carry a letter suffix. The CLT annex starts in an `<h5>` and is a terminal boundary.
+- **Split numeric labels:** LGPD Art. 57 is rendered as `Art. 5` + `7.` across inline spans. Join
+  only a leading second numeric token followed by `.` or `:` before matching an article start.
+- **Malformed revocation:** ECA Art. 233 has a terminal `(Revogado ...` annotation without its
+  closing parenthesis; treat that terminal fragment as a revocation note so the article is dropped.
 - **CLT preamble:** the Planalto page starts with the enacting decree's Art. 1/2 before the
   `CONSOLIDAÇÃO DAS LEIS DO TRABALHO` heading. **Decision for v1:** exclude that preamble from the CLT
   corpus instead of inventing a noncanonical namespace; excerpts without both headings are unchanged.
@@ -219,6 +230,8 @@ the eval all call it. Never compare raw article strings.
   no `º`/`o`/`°`, letter suffix uppercase.
 - Examples: `Art. 1º` → `Art. 1`; `Art. 1.000` → `Art. 1000`; `Art. 7º-A` → `Art. 7-A`;
   `art. 59-a` → `Art. 59-A`; `artigo 49` → `Art. 49`.
+- Already-canonical ids round-trip unchanged, including ungrouped thousands (`Art. 1000`) and
+  compound ADCT suffixes (`Art. 18-A-ADCT`, whose `ArticleNumber` suffix is `A-ADCT`).
 - Number regex: `\d{1,3}(?:\.\d{3})*` then remove the dots. The Código Civil goes up to `Art. 2.046`;
   a plain `\d+` would read `Art. 1.000` as `Art. 1`.
 - `chunks.article`, `expect.article` in `eval/questions.yaml` and the `GetChunksByArticle` parameter
@@ -288,7 +301,9 @@ produce the same byte sequence.
 - `UpsertChunk` — insert every column except `tsv` (it is generated), return the inserted/updated id;
   `ON CONFLICT (law_id, article, part) DO UPDATE`.
 - `UpdateChunkMetadata(id, ordinal, path, content, notes, embed_text, content_hash)` — for chunks whose
-  hash did not change: refresh metadata while keeping the existing embedding.
+  hash did not change: refresh metadata while keeping the existing embedding. `source_url` is not part
+  of this update; URL-only changes reach persisted rows through `UpsertChunk` when content changes or
+  through a separately approved migration.
 - `DeleteStaleChunks(law_id, keep_ids bigint[])` — delete rows of this law whose ids are not in
   `keep_ids`.
 - `SearchChunks(query vector, k)` — `SELECT …, 1 - (embedding <=> $1) AS score … ORDER BY embedding <=> $1
@@ -356,46 +371,57 @@ ingest [--law cdc] [--refetch] [--dry-run]
    - Remove `<strike>`, `<s>`, `<del>` and any element whose `style` contains `line-through`.
    - Drop header table (brasão / "Presidência da República"), scripts, images.
    - Extract text per `<p>` block, normalize whitespace and NBSP, keep line breaks between blocks.
-     `Blocks` returns the text as `[]string`; `BlocksWithAnchors` additionally retains each block's
-     real `<a name>`/`<a id>` anchors in `Block{Text, Anchors}`.
+     Also surface the CLT's `<h5>` `ANEXO` heading as a terminal block. `Blocks` returns the text as
+     `[]string`; `BlocksWithAnchors` additionally retains each block's real `<a name>`/`<a id>` anchors
+     in `Block{Text, Anchors}`.
 4. **Parse structure** (`internal/planalto/parse.go`)
    - `Parse(blocks []string, law Law) ([]Article, error)` is the text-only contract and uses textual
      source fragments. `ParseWithAnchors(blocks []Block, law Law)` is the metadata-preserving variant
      used by ingest so real article anchors can be retained; `ParseWithAnchorsStats` additionally
      returns the dropped-article count for ingestion reports.
-   - Normalize each block first: NBSP → space, collapse runs of whitespace, trim. Run the regexes below
-     only on normalized text.
+   - Normalize each block first: NBSP → space, collapse runs of whitespace, trim. Repair a split
+     leading article number only when it has the shape `Art. 5 7.` / `Art. 5 7:`; ordinary prose such
+     as `Art. 5 7 dias` is unchanged. Run the regexes below only on normalized text.
    - Walk blocks in order, tracking the current hierarchy from headings. Levels, highest first:
      `PARTE`, `LIVRO`, `TÍTULO`, `CAPÍTULO`, `SEÇÃO`, `SUBSEÇÃO`. A new heading **clears all lower
      levels** (a new `CAPÍTULO` clears `SEÇÃO` and `SUBSEÇÃO`).
    - Heading regex (case-insensitive, on block start):
-     `^(PARTE|LIVRO|T[IÍ]TULO|CAP[IÍ]TULO|SE[CÇ][AÃ]O|SUBSE[CÇ][AÃ]O)\s+([IVXLCDM]+|[ÚU]NIC[OA]|\w+)\b`.
+     `^(PARTE|LIVRO|T[IÍ]TULO|CAP[IÍ]TULO|SE[CÇ][AÃ]O|SUBSE[CÇ][AÃ]O)\s+([IVXLCDM]+(?:-[A-Z])?|[ÚU]NIC[OA]|\w+)\b`.
      The heading's name ("DOS DIREITOS BÁSICOS DO CONSUMIDOR") is either the rest of the same block or
      the next block if that block is all uppercase and is not an article. Path element format:
      `Capítulo III — Dos Direitos Básicos do Consumidor` is nice but optional; plain
      `CAPÍTULO III - DOS DIREITOS BÁSICOS DO CONSUMIDOR` is acceptable. Join levels with ` > `.
    - Article start regex (on block start):
-     `^Art\.?\s*(\d{1,3}(?:\.\d{3})*)\s*(?:º|o|°)?\s*(?:-\s*([A-Za-z]{1,2}))?\s*[.:]?\s+`
-     then build the canonical id with `lawref.NormalizeArticle` (§4).
+     `^Art\.?\s*(\d{1,3}(?:\.\d{3})*)(?:\s*(?:º|o|°))?(?:-\s*([A-Za-z]{1,2}))?(?:\s+-)?\s*[.:]?\s+`
+     then build the canonical id with `lawref.NormalizeArticle` (§4). A suffix hyphen must attach to
+     the number/ordinal; the legacy spaced dash is consumed separately and stays out of the id.
    - An article = its caput + all following blocks (`§`, incisos `I –`, alíneas `a)`, quoted text) until
      the next article start or heading.
    - Extract annotations into `notes` (case-insensitive):
      `\((Redação dada|Incluíd[oa]|Acrescid[oa]|Renumerad[oa]|Revogad[oa]|Vide|Vigência|Regulamento|Produção de efeitos?)[^)]*\)`.
-     Several notes are joined with `\n`. Then normalize whitespace again.
+     Several notes are joined with `\n`. Then normalize whitespace again. A terminal `(Revogado ...`
+     fragment without `)` is also a revocation note.
    - Drop an article if, after removing notes, its text is only the article label plus `(VETADO)`,
-     `VETADO`, `(Revogado)` or `Revogado` (any case, any trailing punctuation). Count dropped articles
-     through `ParseWithAnchorsStats` and include the count in the ingestion report.
+     `VETADO`, `(Revogado)` or `Revogado` (any case, any trailing punctuation). Omit continuation
+     blocks that contain only `(VETADO)`; after a veto-only caput, skip only short unnumbered
+     heading-like blocks without sentence punctuation. Later operative provisions still count.
+     Count dropped articles through `ParseWithAnchorsStats` and include the count in the ingestion
+     report.
+   - For the CLT, an `ANEXO` block is terminal: flush the current article and ignore the annex.
    - Do not treat quoted blocks as new articles (§4). For the CF, keep ADCT articles and append the
      `-ADCT` suffix to their canonical ids (§4).
    - Two chunks with the same `(article, part)` in one law → **return an error** listing them. Never
      overwrite silently.
    - **Source link:** if the article's block has a real anchor (`<a name="art49">` or similar), set
-     `source_url = law.url + "#" + anchor`. Otherwise use a text fragment:
-     `law.url + "#:~:text=" + urlencode("Art. 49")` (works in Chromium and Safari; other browsers just
-     open the page). The fragment uses the source-facing label (for example `Art. 1.000`), while the
-     stored id remains canonical (`Art. 1000`). `Parse([]string, law)` has no anchor metadata and
-     therefore always uses the fragment fallback; ingest uses `BlocksWithAnchors` +
-     `ParseWithAnchorsStats`. Check a few links by hand per law in phase 2.
+     `source_url = law.url + "#" + anchor`. Prefer an article-specific anchor; otherwise keep the
+     first real anchor physically attached to the block, since Planalto sometimes uses a mistyped
+     alias that still lands at the correct article. Without an anchor, use a text fragment containing
+     the source-facing label with punctuation plus up to six leading caput words, for example
+     `law.url + "#:~:text=" + urlencode("Art. 49. O consumidor pode desistir do contrato,")`. Bare
+     labels can be repeated or fail to scroll reliably. The stored id remains canonical (`Art. 1000`).
+     `Parse([]string, law)` has no anchor metadata and therefore always uses the fragment fallback;
+     ingest uses `BlocksWithAnchors` + `ParseWithAnchorsStats`. Check a few links by hand per law in
+     phase 2.
 5. **Chunk** (`internal/rag/chunk.go`)
    - Unit = one article. If `content` > ~1,500 tokens (approx. 6,000 chars), split on `§`/inciso
      boundaries into parts (`part = 1..n`), each repeating the caput as a prefix.
@@ -966,7 +992,7 @@ Commands below are written for `backend/` as the working directory unless stated
   observations and run `make check`; do not create synthetic fixtures.
 - [x] **2.8 `cmd/ingest --dry-run`.** Flags `--law`, `--dry-run`, `--refetch`; output format in §6.
   *Verify:* `go run ./cmd/ingest --law cdc --dry-run` runs without `.env`.
-- [ ] **2.9 All 8 laws.** Run the dry run for every law and fix the parser, verifying each fix with
+- [x] **2.9 All 8 laws.** Run the dry run for every law and fix the parser, verifying each fix with
   cache-only dry runs and manual browser inspection rather than new fixtures or automated tests, until
   the checks below pass. Expected last article in each law's main body: CF 250,
   CDC 119, CLT 922, CC 2046, CP 361, LGPD 65, ECA 267, Inquilinato 90. CF ADCT articles are additional
@@ -974,10 +1000,10 @@ Commands below are written for `backend/` as the working directory unless stated
   *Verify per law:* no error; the highest main-body article number equals the expected last article; no line
   contains `(VETADO)` as the whole content; no garbled accents (`Ã§`, `Ã£`, `�`); spot-check 3 articles
   against Planalto in the browser (text matches, struck text absent, source link opens the right spot).
-- **Done when:** `ingest --dry-run --law cdc` prints roughly 130 article labels (119 base numbers plus
-  suffixed articles) with correct paths, no
-  revoked text, correct accents; Art. 49 and Art. 6 match Planalto and their source links work; all 8
-  laws pass 2.9. Write the parsed article counts per law into §4's table (new column).
+- **Done when:** `ingest --dry-run --law cdc` prints 118 kept article labels (130 source starts
+  minus 12 wholly vetoed articles; 119 base numbers plus suffixed articles before drops) with correct
+  paths, no revoked text, correct accents; Art. 49 and Art. 6 match Planalto and their source links
+  work; all 8 laws pass 2.9. Parsed article counts per law are recorded in §4's table.
 
 ### Phase 3 — Embed + store
 
@@ -1205,6 +1231,6 @@ implementations, `httptest` cases, frontend test runners, `go test`, or Makefile
 | Fixed `MIN_SCORE` too strict or too loose | Keep it loose as a pre-filter; the LLM's fixed not-found sentence is the second layer, both measured by eval |
 | Good retrieval, bad answer goes unnoticed | Eval answer mode measures citation validity/recall separately from Hit@k |
 | Container runtime | Podman with `compose.yaml`; Docker-specific commands and filenames are legacy |
-| CF ADCT corpus | Keep ADCT articles in the CF law with `-ADCT` suffixes; the main body still ends at Art. 250 |
+| CF ADCT corpus | Keep ADCT articles in the CF law with `-ADCT` suffixes (`A-ADCT` when the source article also has an intrinsic suffix); the main body still ends at Art. 250 |
 | Current `sources` contract | Seven legacy fields; `match` and nullable scores require an explicit later contract revision |
 | Chunk content hash | SHA-256 over length-prefixed `embed_text`, `model` and `dims`, matching the persisted hashes |

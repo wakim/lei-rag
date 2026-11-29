@@ -19,18 +19,19 @@ func Decode(data []byte) (string, error) {
 	return string(decoded), nil
 }
 
-// Block is one normalized <p> element. Anchors contains the real name/id
-// anchors found in that block, in document order, so the parser can build
-// article-specific source links without exposing HTML to legal-text consumers.
+// Block is one normalized <p> element, plus the CLT's terminal ANEXO heading.
+// Anchors contains the real name/id anchors found in that block, in document
+// order, so the parser can build article-specific source links without exposing
+// HTML to legal-text consumers.
 type Block struct {
 	Text    string
 	Anchors []string
 }
 
 // Blocks strips Planalto-specific markup from decoded HTML and returns one
-// normalized block per <p> element, in document order. Revoked text
-// (strike/s/del/line-through), the header table, scripts and images are removed.
-// Empty blocks are discarded.
+// normalized block per <p> element, in document order, plus a terminal ANEXO
+// heading when present. Revoked text (strike/s/del/line-through), the header
+// table, scripts and images are removed. Empty blocks are discarded.
 func Blocks(html string) ([]string, error) {
 	blocks, err := BlocksWithAnchors(html)
 	if err != nil {
@@ -53,8 +54,10 @@ func BlocksWithAnchors(html string) ([]Block, error) {
 	}
 
 	anchorsByNode := make(map[any][]string)
-	doc.Find("p").Each(func(_ int, p *goquery.Selection) {
-		anchorsByNode[p.Get(0)] = blockAnchors(p)
+	doc.Find("p, h5").Each(func(_ int, block *goquery.Selection) {
+		if isContentBlock(block) {
+			anchorsByNode[block.Get(0)] = blockAnchors(block)
+		}
 	})
 
 	removeRevoked(doc)
@@ -68,12 +71,29 @@ func BlocksWithAnchors(html string) ([]Block, error) {
 	})
 
 	blocks := make([]Block, 0)
-	doc.Find("p").Each(func(_ int, p *goquery.Selection) {
+	doc.Find("p, h5").Each(func(_ int, p *goquery.Selection) {
+		if !isContentBlock(p) {
+			return
+		}
 		if block := normalizeSpace(p.Text()); block != "" {
 			blocks = append(blocks, Block{Text: block, Anchors: anchorsByNode[p.Get(0)]})
 		}
 	})
 	return blocks, nil
+}
+
+// isContentBlock keeps ordinary paragraphs and surfaces only the CLT annex
+// heading, which is an <h5> rather than a <p> in the cached Planalto HTML.
+func isContentBlock(selection *goquery.Selection) bool {
+	if selection.Get(0).Data != "h5" {
+		return true
+	}
+	for _, anchor := range blockAnchors(selection) {
+		if strings.EqualFold(anchor, "anexo") {
+			return true
+		}
+	}
+	return strings.HasPrefix(strings.ToUpper(normalizeSpace(selection.Text())), "ANEXO")
 }
 
 func blockAnchors(p *goquery.Selection) []string {
