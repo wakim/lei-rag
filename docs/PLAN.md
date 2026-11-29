@@ -842,6 +842,34 @@ before ticking its checkbox. Verification uses static checks, cache-only dry run
 and manual API/browser inspection as specified below; automated tests and test-only fixtures are
 prohibited. A phase is done when its **Done when** passes. Don't start the next phase before that.
 
+### Execution waves
+
+Remaining work is executed in waves to reduce orchestration overhead. Waves group tasks only: every
+original checkbox and **Verify** step remains mandatory. Task 2.8 stays independent and may be handled
+separately.
+
+| Wave | Scope | Exit gate |
+|---|---|---|
+| 1. Corpus reliability | 2.9 | All eight laws parse from cache with the expected final articles, clean text and working source links. |
+| 2. Complete ingestion | 3.1, 3.2; revalidate 3.3 | Real provider/PostgreSQL ingest succeeds, counts match the dry run, and a second run embeds zero chunks. |
+| 3. Retrieval and evaluation | 4.1, 4.2, 4.4–4.7; revalidate 4.3 | Eval set/runner, query instruction, hybrid/RRF, article lookup and first-pass calibration are measured and logged. |
+| 4. API foundation | 5.1–5.4 | Server/CORS, search, prompt builder and chat client are verified against the real API/provider. |
+| 5. Conversational API | 5.5–5.8 | Single-turn SSE, memory, structured logging and follow-up evaluation pass. |
+| 6. Frontend chat | 6.1–6.4 | TanStack Start UI streams answers, handles history/cancellation and renders working citations. |
+| 7. Quality pass | 7.1–7.3 | Citation post-check and answer-mode metrics are recorded before and after approved tuning. |
+| 8. Law filters | 8.1–8.2 | API and UI filter retrieval by one or several law slugs with the expected HNSW behavior. |
+
+Orchestration rules:
+
+- Start with read-only parallel audits when an implementation already exists; implement only the verified
+  gaps.
+- One integrator owns documentation and commits. Parallel implementation must use disjoint files or
+  separate worktrees/branches.
+- Provider calls, database mutations, embeddings, eval runs and tuning stay sequential. Re-embedding or
+  changing chunking/embed text requires explicit user approval.
+- A wave is complete only when every included checklist item has current evidence. Unless explicitly
+  changed, keep one commit per task; a wave is an execution batch, not a replacement acceptance item.
+
 Commands below are written for `backend/` as the working directory unless stated otherwise.
 
 ### Phase 1 — Setup
