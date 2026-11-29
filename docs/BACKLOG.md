@@ -12,12 +12,12 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 2 fetch + parse reconciliation — task 2.2 verified under the no-automated-tests policy
-- **PLAN checklist:** 12 complete, 29 open (41 total)
-- **Next task:** 2.4 Decode + clean (first unchecked)
+- **Current phase:** Phase 2 fetch + parse reconciliation — task 2.4 verified under the no-automated-tests policy
+- **PLAN checklist:** 13 complete, 28 open (41 total)
+- **Next task:** 2.7 Chunker (first unchecked)
 - **In progress:** None
 - **Blocked:** None
-- **Branch:** `phase-2/lawref-verification` (lawref verification; no commit made)
+- **Branch:** `phase-2/decode-clean-verification` (created from `main` at `54b36d4` after task 2.2 integration)
 - **Container runtime:** Podman 6.1.4
 - **Database:** PostgreSQL 19 + pgvector 0.8.7, running in `rag-postgres-1`
 - **Compose file:** `compose.yaml`
@@ -158,6 +158,150 @@ link, and the store follow-up shows the rewritten search question.
 ---
 
 ## Recent progress
+
+- **2026-11-29 — PLAN task 2.4 verification complete (Decode + clean):**
+  - **Baseline and branch:** the orchestrator had already integrated task 2.2, so clean `main` and
+    `origin/main` both pointed at `54b36d4` (`docs(lawref): verify canonical article identifiers`). From the
+    repository root, `git switch -c phase-2/decode-clean-verification main` created the requested
+    branch from that updated base. The existing `phase-2/decode-clean` branch was inspected with
+    read-only `git diff`/`git ls-tree` commands and was not checked out or changed. Every pre-existing
+    branch was preserved; no merge was made. `Decode` is in `backend/internal/planalto/clean.go` in
+    this tree; there is no `decode.go`.
+  - **Required inputs:** `backend/data/raw/cdc.htm` and `lgpd.htm` existed before verification. Their
+    observed sizes and SHA-256 values were CDC 170,672 bytes /
+    `850e5d6d5051cc43c25eb6f47a91cccf0f14ce0fbc2d65a6e96656241cf229e7` and LGPD 310,252 bytes /
+    `2371cfcbd50db00330b791369bb43ebac6a806f08ec0a139428185e5d529111a`.
+  - **Source inspection:** `clean.go:14-19` decodes explicitly with
+    `charmap.Windows1252.NewDecoder().Bytes` and wraps errors. `Blocks` delegates to
+    `BlocksWithAnchors`, preserving the planned `[]string` contract. `BlocksWithAnchors` collects
+    anchors before revocation removal, removes `strike`, `s`, `del` and every element whose
+    case-folded `style` contains `line-through`, removes the Planalto header table, scripts and
+    images, turns `<br>` into a space, walks `<p>` elements in document order, discards empty blocks
+    and normalizes each block with NBSP replacement plus `strings.Fields`. `CleanText` joins the
+    blocks with `\n`. `removeHeader` requires the Presidência phrase plus Casa Civil or a brasão,
+    preserving unrelated tables. `cmd/ingest/main.go:190-202` consumes
+    `Decode` → `BlocksWithAnchors` → `ParseWithAnchorsStats`; `parse.go:181-193` still sends every
+    article label through `lawref.NormalizeArticle`. The dry-run branch at `main.go:107-135` bypasses
+    config, PostgreSQL and provider setup. No contract gap or production-code change was found.
+  - **Temporary read-only inspector:** created `backend/cmd/decodeinspect/main.go`, which only read
+    the two real caches, called the production functions and printed observations. It contained no
+    assertions, fixtures, fakes, test harness, network, database or provider I/O. From `backend/`,
+    through `C:\Program Files\Git\bin\bash.exe --noprofile --norc`, with Go 1.27.4 and GNU Make 4.4.1
+    supplied only in that process PATH, `gofmt -w cmd/decodeinspect/main.go` and
+    `go run ./cmd/decodeinspect` each exited 0. Selected observed output:
+
+    | Observation | CDC | LGPD |
+    |---|---:|---:|
+    | Raw bytes invalid as UTF-8 | yes | yes |
+    | Decoded string valid UTF-8 | yes | yes |
+    | Raw `E7 E3 6F` → decoded `ção` | offset 3654 → 3668 | offset 5333 → 5341 |
+    | Source `<p>` / source-empty `<p>` | 551 / 3 | 677 / 16 |
+    | Source DOM NBSP / cleaned NBSP | 3605 / 0 | 3401 / 0 |
+    | Output blocks / anchored blocks | 547 / 547 | 517 / 517 |
+    | Empty output blocks | 0 | 0 |
+    | Clean newlines / block boundaries | 546 / 546 | 516 / 516 |
+    | Anchored/text-only block mismatches | 0 | 0 |
+    | Blocks with outer whitespace, newline, tab or double space | 0 | 0 |
+    | Cleaned `Ã§`, `Ã£` or U+FFFD | 0 | 0 |
+    | Cleaned `ç` / `ã` / `º` / `§` counts | 822 / 741 / 152 / 146 | 639 / 643 / 331 / 136 |
+
+    Real accent examples included CDC `Dispõe sobre a proteção do consumidor e dá outras
+    providências.`, `LEI Nº 8.078, DE 11 DE SETEMBRO DE 1990.` and `§ 1° Produto é qualquer bem...`;
+    LGPD `Lei Geral de Proteção de Dados Pessoais (LGPD).`, `LEI Nº 13.709, DE 14 DE AGOSTO DE
+    2018` and `§ 1º Consideram-se coletados no território nacional...`. The first cleaned blocks
+    remained in source order: CDC starts with the law heading, Vigência/regulation links, ementa and
+    enacting preamble; LGPD starts with the law heading, Texto compilado, Mensagem de veto,
+    Vigência, title, enacting preamble and Capítulo I.
+  - **Header, script and image evidence:** each source had two tables, one script and one image.
+    The exact header-table text `Presidência da República Casa Civil Subchefia para Assuntos
+    Jurídicos` (CDC) and `Presidência da República Secretaria-Geral Subchefia para Assuntos
+    Jurídicos` (LGPD) was absent from cleaned text. The script sample and image alt text
+    (`Brastra.gif (4376 bytes)` / `Brasão das Armas Nacionais da República Federativa do Brasil`)
+    were also absent. LGPD still contains Presidência/Casa Civil phrases in body text; those are
+    not the removed header table, whose exact text is absent.
+  - **Revocation matrix and real-source evidence:**
+
+    | Law | `<strike>` | `<s>` | `<del>` | `line-through` | Observed cleaned result |
+    |---|---:|---:|---:|---|
+    | CDC | 0 | 2 | 0 | 0 | The two `<s>` elements wrap only the ordinal in Art. 6 § 1º/§ 2º. Cleaned blocks are `§ 1 Em se tratando de produto industrial...` and `§ 2 O fornecedor deverá higienizar...`; the marked ordinal instances are removed. Other `º` characters in current text remain. |
+    | LGPD | 74 | 0 | 0 | 98 | Unique struck and line-through samples were absent from cleaned text; see excerpts below. |
+
+    LGPD struck examples absent from cleaned text included `II - a atividade de tratamento tenha
+    por objetivo a oferta ou o fornecimento de bens ou serviços ou o tratamento de dados de
+    indivíduos localizados no território nacional; ou (Redação dada pela Medida Provisória nº 869,
+    de 2018)` and `b) acadêmicos; (Redação dada pela Medida Provisória nº 869, de 2018)`. LGPD
+    line-through examples absent included the struck ementa `Dispõe sobre a proteção de dados
+    pessoais e altera a Lei nº 12.965, de 23 de abril de 2014 (Marco Civil da Internet).`,
+    `(Revogado pela Medida Provisória nº 869, de 2018)` and `VIII - encarregado: pessoa natural,
+    indicada pelo controlador, que atua como canal de comunicação entre o controlador e os
+    titulares e a autoridade nacional;`. Some struck strings also occur verbatim in current,
+    non-struck paragraphs; browser DOM inspection confirmed those current duplicates, so a global
+    exact-string search alone would be misleading. `<del>` is absent from both real sources; its
+    removal selector was verified in source without creating a synthetic fixture.
+  - **Blocked-network dry runs:** the exact program commands below ran from
+    `C:\Users\wakim\Projects\rag\backend` through the explicit Git Bash executable. The session used
+    `GOPROXY=off`, `GOSUMDB=off`, `GOTOOLCHAIN=local`, upper- and lowercase HTTP/HTTPS/ALL proxies
+    set to `http://127.0.0.1:9`, and empty `NO_PROXY`/`no_proxy`. Go resolved to
+    `go1.27.4 windows/amd64`; GNU Make resolved to 4.4.1.
+    - `go run ./cmd/ingest --law cdc --dry-run` → exit 0. stderr:
+      `INFO cache hit slug=cdc path=data\raw\cdc.htm`. The report observed **118 processed
+      articles, 12 dropped, 118 chunks, 0 embeddings, 0 unchanged, 0 deleted and 0 dry-run
+      tokens**. Canonical `[6] Art. 6` and `[46] Art. 49` printed the expected Título/Capítulo and
+      Título/Capítulo/Seção paths, official source URLs and clean previews. CDC stdout/stderr scans
+      found 0 `Ã§`/`Ã£` lines and 0 U+FFFD lines. These are the current observed counts; historical
+      130-article entries were not forced.
+    - `go run ./cmd/ingest --law lgpd --dry-run` → exit 1 after
+      `INFO cache hit slug=lgpd path=data\raw\lgpd.htm`. The downstream parser duplicate guard
+      reported `duplicate (article, part) keys in lgpd: Art. 5 (part 0)` and the CLI returned
+      `falha ao processar 1 de 1 leis: lgpd`. This parser/CLI issue belongs to another task and was
+      not corrected. Read-only browser inspection found the two source paragraphs at DOM indexes
+      50 (zero-based; `Art. 5º Para os fins desta Lei, considera-se:`) and 571 (`Art. 5 7. (VETADO).`), neither
+      containing revoked markup, confirming that the duplicate exists before article parsing. The
+      direct production `Decode`/`Blocks` inspection above is the task-covered alternative for
+      LGPD cleaning evidence; no parser count was invented or hidden.
+    - Before/after `sha256sum data/raw/cdc.htm data/raw/lgpd.htm` files compared with
+      `diff -u` → no output, exit 0; both hashes remained unchanged. Two inline capture wrappers
+      failed before a complete paired run (first a no-match `grep` status after the successful CDC
+      run, then shell quoting at parse time); a temporary Bash script produced the observations
+      above. No program code was changed for either wrapper failure.
+  - **Browser comparison:** the `browser` skill was loaded before the first browser call. Only the
+    two official Planalto URLs from PLAN §4 were opened, read-only; no page was downloaded or saved.
+    Browser DOM counts matched the caches (CDC 551 `<p>`, 2 `<s>`; LGPD 677 `<p>`, 74 `<strike>`,
+    98 `line-through`; each with one script/image and the same header table). CDC Art. 6 caput and
+    incisos, CDC Art. 49 caput/Parágrafo único, LGPD Art. 1 and LGPD Art. 7 current text matched the
+    cleaned blocks. Captures of CDC Art. 6, its §1/§2 `<s>` ordinals, CDC Art. 49, LGPD Art. 7 and
+    the LGPD struck `VIII - encarregado...` paragraph were inspected; the marked old text is visible
+    in Planalto and absent from the corresponding cleaned content. Browser tabs were closed and no
+    capture was copied into the repository or approved temporary root.
+  - **Isolation:** cache-hit logs plus `fetch.go:64-69` confirm the dry runs returned before the
+    download branch. No PostgreSQL, embedding, LLM provider, eval or other network call was made;
+    the only network access was the permitted read-only Planalto browser inspection. The agent did
+    not open, inspect or print `.env` or any secret. `make check` retained its existing internal
+    `../.env` include, but its observed output contained only the check commands. No automated test,
+    test-only fixture, golden, fake or replacement assertion was created or run.
+  - **Cleanup:** removed `backend/cmd/decodeinspect/`, the external Bash script, captured
+    stdout/stderr, hash logs and temporary roots. Observed `inspector_removed=true`,
+    `external_script_removed=true`, no `decode-clean-verification-*` temporary root, no output from
+    the `*_test.go`/`testdata`/`*.golden` search under `backend/internal/`, unchanged cache hashes
+    and a clean Git status before documentation edits.
+  - **Static verification after cleanup:** from `backend/`, through
+    `C:\Program Files\Git\bin\bash.exe --noprofile --norc`, with the approved portable Go and GNU
+    make directories prepended only to that process PATH and Go network access disabled with
+    `GOPROXY=off`, `GOSUMDB=off`, `GOTOOLCHAIN=local` and unreachable proxies:
+
+    | Command | Observed output | Exit code |
+    |---|---|---:|
+    | `gofmt -l .` | no output | 0 |
+    | `go vet ./...` | no output | 0 |
+    | `go build ./...` | no output | 0 |
+    | `make check` | `go vet ./...`, `go build ./...` | 0 |
+    | `git diff --check` | no output | 0 |
+
+  - **Result:** PLAN §13 task 2.4 is complete. The checklist is now **13 complete, 28 open (41
+    total)** and the first unchecked task is **2.7 Chunker**. Only `docs/PLAN.md` and
+    `docs/BACKLOG.md` changed; all historical backlog/audit entries were preserved. Task 2.7, 2.8,
+    the LGPD parser duplicate, chunking, retrieval, `docs/EVAL_LOG.md`, dependencies, schema,
+    prompts and infrastructure were untouched.
 
 - **2026-11-29 — PLAN task 2.2 verification complete (Canonical article ids; no commit):**
   - **Baseline and branch:** clean `main` and `origin/main` both pointed at

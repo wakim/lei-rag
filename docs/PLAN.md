@@ -903,7 +903,7 @@ Commands below are written for `backend/` as the working directory unless stated
   Once, by hand: `go run ./cmd/ingest --law cdc --dry-run` creates
   `data/raw/cdc.htm`; a second run with network access blocked logs a cache hit and makes no request.
   Record both outputs and run `make check`.
-- [ ] **2.4 Decode + clean.** `internal/planalto/clean.go`: `Decode([]byte) (string, error)`
+- [x] **2.4 Decode + clean.** `internal/planalto/clean.go`: `Decode([]byte) (string, error)`
   (Windows-1252 → UTF-8) and `Blocks(html string) ([]string, error)` (§6 steps 2–3).
   *Verify:* inspect the decoder/cleaner branches, then use cached CDC and LGPD dry runs to confirm
   correct accents and the absence of text marked by `<strike>`, `<s>`, `<del>`, and `line-through` in
