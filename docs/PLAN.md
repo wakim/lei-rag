@@ -910,7 +910,10 @@ Commands below are written for `backend/` as the working directory unless stated
   stays inside its article; incisos stay inside; notes extracted and removed from content; vetoed and
   revoked articles dropped; quoted article not split out; CF keeps ADCT articles with `-ADCT` suffixes;
   `Art. 1.000` → `Art. 1000`; duplicate ids return an error.
-- [ ] **2.7 Chunker.** `internal/rag/chunk.go`: `Chunk(law Law, arts []Article) []Chunk`, §6 step 5.
+- [x] **2.7 Chunker.** `internal/rag/chunk.go`:
+  `ChunkArticles(articles []Article, law Law, model string, dims int) []Chunk`, §6 step 5.
+  Go types and functions share a package namespace, so the existing `ChunkArticles` name is retained
+  alongside `type Chunk`; model and dimensions are required by the §5 `content_hash`.
   *Verify:* unit tests: short article = 1 chunk with `part = 0`; a 15,000-char synthetic article splits
   on `§` boundaries into parts `1..n`, each starting with the caput, each ≤ ~6,000 chars;
   `embed_text` format exact.

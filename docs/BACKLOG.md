@@ -12,11 +12,11 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 2 fetch + parse reconciliation — PLAN tasks 2.1–2.6 complete
-- **Next task:** 2.7 Chunker (first unchecked); 5.6 is next within Phase 5
+- **Current phase:** Phase 2 fetch + parse reconciliation — PLAN tasks 2.1–2.7 complete
+- **Next task:** 2.8 `cmd/ingest --dry-run` (first unchecked); 5.6 is next within Phase 5
 - **In progress:** None
 - **Blocked:** None
-- **Branch:** `phase-2/parser` (task 2.6)
+- **Branch:** `phase-2/chunker` (task 2.7)
 - **Container runtime:** Podman 6.1.4
 - **Database:** PostgreSQL 19 + pgvector 0.8.7, running in `rag-postgres-1`
 - **Compose file:** `compose.yaml`
@@ -54,6 +54,7 @@ Makefile targets on 2026-11-28 (see Recent progress).
 | P2.4 | Done | Decode + clean | Reconciled `clean.go` with `Decode([]byte) (string, error)` and `Blocks(html string) ([]string, error)`; kept `CleanText` as a thin compatibility wrapper and preserved parser/dry-run behavior. A 728-byte Windows-1252 fixture verifies `ção` (`E7 E3 6F`), accents, all revoked-text forms, header/script/image removal, NBSP/whitespace normalization, empty-block removal and document order. Focused tests, `make check`, `git diff --check` and the cache-only CDC dry run (130 articles/chunks, zero embeddings/tokens, unreachable proxies, unchanged cache hash) passed. This supersedes the historical no-tests `Removed` entry. |
 | P2.5 | Done | Real fixtures | Added seven binary Windows-1252 excerpts copied byte-for-byte from the existing raw cache: CDC arts. 1–7 and 49, LGPD art. 7 with `<strike>` and `line-through`, CLT around art. 59-A, CC around art. 1.000, CF arts. 249–250 plus the ADCT heading and art. 1, and CDC art. 110 with its quoted block. Every fixture is below 20,000 bytes; required markers, exact source slices, unchanged cache hashes and non-UTF-8 accent bytes were checked programmatically. `go test ./internal/planalto/`, `make check` and `git diff --check` passed without external service calls. |
 | P2.6 | Done | Structure parser | Implemented `Parse([]string, Law)` and the approved anchor-preserving `ParseWithAnchors([]Block, Law)` / `ParseWithAnchorsStats` companions. Blocks are normalized before regex matching; hierarchy names and lower-level clearing, canonical/suffixed/ADCT ids, article bodies, notes, veto/revocation drops and counts, quoted blocks, ordinals, duplicate errors and real-anchor/source-label text-fragment URLs are covered by deterministic fixture tests. `BlocksWithAnchors` retains anchor metadata without changing `Blocks`; ingest uses the anchored stats path and reports dropped articles. The CLT enacting-decree preamble is excluded so every emitted id remains canonical. Added byte-exact cached fixtures for wholly vetoed/revoked articles and the CLT preamble. Portable Go 1.27.4 and GNU Make 4.4.1 from Git Bash: `go test ./internal/planalto/`, `make check` and `git diff --check` passed; no external service, ingest, eval or embedding call was made. |
+| P2.7 | Done | Chunker | Retained the existing `ChunkArticles(articles, law, model, dims)` implementation and `Chunk` fields after approved PLAN contract reconciliation: Go cannot share a package-level name between the function and type, and model/dimensions are required for the length-prefixed SHA-256 hash. Added only the three required deterministic tests: short article produces one `part = 0` chunk; a 15,000-character synthetic article splits at `§` boundaries into contiguous parts `1..n`, each with one caput prefix and at most 6,000 bytes; `embed_text` matches the exact context format. Portable Go 1.27.4 and GNU Make 4.4.1 from Git Bash: `go test ./internal/rag/`, `make check` and `git diff --check` passed without external service, ingest, eval or embedding calls. Independent review passed with no findings. |
 
 **Phase exit:** CDC dry run prints about 119 articles with correct paths and clean text; Art. 49 and
 Art. 6 are spot-checked; all eight laws parse without errors. **Verified on 2026-11-28:** the dry run
@@ -157,6 +158,29 @@ link, and the store follow-up shows the rewritten search question.
 
 ## Recent progress
 
+- **2026-11-28 — PLAN task 2.7 complete (Chunker):** The existing chunker already
+  implemented PLAN §6 step 5, so no runtime algorithm or call site changed. After
+  explicit approval, PLAN §13 now names `ChunkArticles(articles []Article, law Law,
+  model string, dims int) []Chunk`: Go types and functions cannot both be named
+  `Chunk`, and the §5 hash requires model and dimensions. `type Chunk`, every field,
+  the caput repetition, ordinal/part semantics, source metadata, exact `embed_text`
+  and length-prefixed SHA-256 behavior remain intact.
+  - **Tests:** added only the three requested deterministic cases: one short article
+    yields one `part = 0` chunk; a 15,000-character synthetic article splits on `§`
+    boundaries into parts `1..n`, each starting with exactly one caput and staying
+    at or below 6,000 bytes; the embedding context string matches the exact format.
+    No parser fixture or invented legal text was added.
+  - **Verification:** Go 1.27.4 and GNU Make 4.4.1 from Git Bash, supplied only
+    through the session PATH: `go test ./internal/rag/` passed;
+    `make check` passed `gofmt`, `go vet ./...`, `go test ./...` and
+    `go build ./...`; `git diff --check` produced no output. No Planalto, PostgreSQL,
+    LLM, embedding, full ingest, dry-run or eval call was made.
+  - **Independent review:** PASS — no findings. The read-only review confirmed the
+    three required cases, preserved chunk fields and hash semantics, production
+    call-site compatibility, scope and historical backlog entries.
+  - **Next task:** 2.8 `cmd/ingest --dry-run`. Parser, lawref, decode/clean, fetch,
+    dependencies, Compose, `.env`, migrations, Makefile and API contracts were not
+    changed.
 - **2026-11-28 — PLAN task 2.6 complete (Parser):** Replaced the legacy
   newline-string parser entry point with `Parse(blocks []string, law Law)
   ([]Article, error)` and added `Ordinal` to `Article`. The parser normalizes
