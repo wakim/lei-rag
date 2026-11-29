@@ -12,11 +12,12 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 2 fetch + parse reconciliation — PLAN tasks 2.1–2.7 complete
-- **Next task:** 2.8 `cmd/ingest --dry-run` (first unchecked); 5.6 is next within Phase 5
+- **Current phase:** Phase 1 setup reconciliation — task 1.3 reopened under the no-automated-tests policy
+- **PLAN checklist:** 10 complete, 31 open (41 total)
+- **Next task:** 1.3 Config loader (first unchecked); 2.2 is next within Phase 2
 - **In progress:** None
 - **Blocked:** None
-- **Branch:** `phase-2/chunker` (task 2.7)
+- **Branch:** `chore/remove-tests` (verification-policy migration; no commit made)
 - **Container runtime:** Podman 6.1.4
 - **Database:** PostgreSQL 19 + pgvector 0.8.7, running in `rag-postgres-1`
 - **Compose file:** `compose.yaml`
@@ -158,6 +159,59 @@ link, and the store follow-up shows the rewritten search question.
 
 ## Recent progress
 
+- **2026-11-28 — Automated-test retirement and full checkbox reassessment (no commit):**
+  - **Policy change:** automated tests and test-only artifacts are no longer allowed. Removed all 12
+    Go `*_test.go` files, all 16 Planalto fixtures/prompt goldens, the test-only
+    `internal/llm/fake.go`, the `test`/`test-integration` Makefile targets, the `go test` step from
+    `check`, the obsolete fixture rule in `.gitattributes`, and the orphan `*.test` rule in `.gitignore`.
+    `check` is now `gofmt`, `go vet`, and `go build` only. `AGENTS.md` and PLAN §14 require static
+    checks, cache-only dry runs, real
+    infrastructure, manual API/browser inspection, and retrieval eval instead.
+  - **Preserved:** `backend/data/raw/`, `backend/data/laws.yaml`, `backend/eval/questions.yaml`,
+    `cmd/eval`, and `docs/EVAL_LOG.md`. No schema, migration, API, Compose, `.env`, dependency, or
+    ingestion/retrieval behavior changed. Every pre-existing historical backlog/audit entry remains
+    unchanged; references there to the former test policy are history, not current instructions.
+  - **Reassessment rule:** a completed checkbox stays complete only when documented non-automated
+    evidence covers the current Verify contract. Code existence or a removed test alone is not proof.
+    All 19 previously completed checkboxes were reviewed; the 22 previously open tasks remain open.
+
+    | Task | Decision | Documented evidence or gap |
+    |---|---|---|
+    | 1.1 | Keep complete | P1.1 records healthy Podman startup and psql confirmation of pgvector 0.8.7. |
+    | 1.2 | Keep complete | P1.2/PLAN §2 record the pinned sqlc and goose version checks. |
+    | 1.3 | **Reopen** | Removed config tests were the only direct evidence for defaults, every override, invalid values, validation boundaries, and `RequireDB`/`RequireLLM` errors. P1.5's `.env` check covers only one variable and is not equivalent. |
+    | 1.4 | Keep complete | P1.4 records goose, psql schema/index checks, sqlc generation, build/vet, HNSW `EXPLAIN`, and FTS smoke output. |
+    | 1.5 | Keep complete | P1.5 records GNU make infrastructure targets, `make check`, and environment loading; only its retired test-target requirement changed. |
+    | 2.1 | Keep complete | All-eight-law dry runs and the full real ingest exercise `LoadLaws` on the repository catalog; P2.1 also records independent review of validation paths. |
+    | 2.2 | **Reopen** | The removed table was the only direct evidence for every §4 normalization shape and `ArticleNumber` suffix/result. Corpus runs are not documented as a shape-by-shape manual check. |
+    | 2.3 | Keep complete | P2.3 records real sequential downloads plus two blocked-network CDC dry runs with cache-hit logs and unchanged cache hashes; retry/UA branches were reviewed. |
+    | 2.4 | **Reopen** | P2.2/P2.4 do not document a complete manual equivalent for both CDC and LGPD, every `<strike>`/`<s>`/`<del>`/`line-through` marker, and the required browser comparison. The removed fixture test cannot substitute for that evidence. |
+    | 2.5 | Keep complete as retired | Historical manual byte/slice verification is recorded in P2.5. The current PLAN item now records completed removal of all test-only fixtures; it does not require replacements. |
+    | 2.6 | Keep complete | P2.3/P2.6/P3.2 record all-eight-law dry runs, full ingest, source/duplicate-guard review, and independent review of parser rules. Fixture execution is no longer required. |
+    | 2.7 | **Reopen** | Real ingest proves general splitting, but the removed tests were the only direct evidence for the 15,000-character boundary case and exact `embed_text` format. No equivalent manual observation is documented. |
+    | 3.3 | Keep complete | P3.2 records two full real ingests, 3,266 then 0 embeddings, matching SQL counts, and unchanged ids/hashes/vectors. |
+    | 4.3 | Keep complete | The real baseline run and metrics are preserved in `docs/EVAL_LOG.md`. |
+    | 5.1 | **Reopen** | Removed `httptest` cases were the only direct evidence for allowed/disallowed CORS preflights, `/health`, `/api/laws`, and injected route dispatch. P5.1's real `/api/ask` smoke does not cover those checks. |
+    | 5.2 | **Reopen** | Completion evidence for `/api/search` was exclusively fake-backed `httptest` coverage. |
+    | 5.3 | **Reopen** | Completion evidence for exact prompt construction was exclusively the removed golden files. |
+    | 5.4 | **Reopen** | Removed recorded-stream/fake cases were the only direct evidence for the full client contract. P5.1's real smoke covers streaming and headers but not `Complete` or the full usage/reasoning cases. |
+    | 5.5 | **Reopen** | P5.1 records real SSE ordering and failure behavior, but not manual evidence of all seven `sources` fields, `meta.standalone_question`, or exact framing with an escaped newline. The removed fake-backed handler test cannot substitute for those observations. |
+
+  - **Result:** 10 checkboxes remain complete and 31 are open. Reopened: 1.3, 2.2, 2.4, 2.7, 5.1,
+    5.2, 5.3, 5.4, and 5.5. The new first unchecked task is **1.3 Config loader**. Previously open
+    tasks 2.8, 2.9, 3.1, 3.2, 4.1, 4.2, 4.4–4.7, 5.6–5.8, 6.1–6.4, 7.1–7.3, 8.1, and 8.2 remain open;
+    their Verify text now uses static/manual/eval/infrastructure checks without automated tests.
+  - **Verification (2026-11-28):** commands ran from `backend/` through the explicit Git Bash executable,
+    with portable Go 1.27.4 and GNU make 4.4.1 supplied only in that process's PATH. No automated test
+    command was run. Exact command output (the `exit_code` lines were printed immediately after each
+    command):
+    - `gofmt -l .` → `exit_code=0` (no formatter output).
+    - `go vet ./...` → `exit_code=0` (no vet output).
+    - `go build ./...` → `exit_code=0` (no build output).
+    - `make check` → `go vet ./...`, `go build ./...`, `exit_code=0`.
+    - `git diff --check` → `exit_code=0` (no whitespace-error output).
+    - Read-only artifact search: `find backend/internal -type f \( -name "*_test.go" -o -path
+      "*/testdata/*" -o -name "*.golden" \) -print` → no path output; `exit_code=0`.
 - **2026-11-28 — PLAN task 2.7 complete (Chunker):** The existing chunker already
   implemented PLAN §6 step 5, so no runtime algorithm or call site changed. After
   explicit approval, PLAN §13 now names `ChunkArticles(articles []Article, law Law,

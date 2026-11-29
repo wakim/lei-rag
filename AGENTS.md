@@ -49,8 +49,8 @@ docs/                           PLAN.md, BACKLOG.md, EVAL_LOG.md
 ## Commands
 
 A backend implementation from `phase-2/fetch-parse` has been integrated, but it predates this
-workflow and must be reconciled with the task contracts and tests below before further work.
-Makefile targets, run from `backend/`:
+workflow and must be reconciled with the current task contracts and verification policy before
+further work. Makefile targets, run from `backend/`:
 
 | Target | Raw command (run from `backend/`) |
 |---|---|
@@ -61,9 +61,7 @@ Makefile targets, run from `backend/`:
 | `make ingest` | `go run ./cmd/ingest` (flags: `--law cdc --dry-run --refetch`; pass with `ARGS="..."`) |
 | `make api` | `go run ./cmd/api` |
 | `make eval` | `go run ./cmd/eval` (flags: see PLAN §10; `ARGS="..."`) |
-| `make test` | `go test ./...` |
-| `make test-integration` | `go test -tags integration ./...` (needs `make db-up migrate`) |
-| `make check` | `gofmt -l .` (must print nothing) + `go vet ./...` + `go test ./...` + `go build ./...` |
+| `make check` | `gofmt -l .` (must print nothing) + `go vet ./...` + `go build ./...` |
 
 Frontend (from `frontend/`): `npm install`, `npm run dev`, `npm run build`.
 
@@ -72,10 +70,28 @@ The dev machine is Windows 11 (PowerShell + Git Bash, Podman Desktop).
 - `make` needs GNU make (`winget install ezwinports.make`) and runs recipes with `sh` from Git Bash.
   If `make` is missing, run the raw command from the table instead.
 - In PowerShell, `$DATABASE_URL` is `$env:DATABASE_URL`, or paste the URL from `.env.example`.
-- Line endings are LF (`.gitattributes`). Fixtures in `internal/planalto/testdata/` are binary on
-  purpose: never open and re-save them in an editor.
+- Line endings are LF (`.gitattributes`).
 
 Update this section when commands change.
+
+## Verification policy
+
+Automated tests are not used in this project. Do not add or run `*_test.go` files, test-only
+`testdata/`, golden files, fake implementations, `httptest` cases, Vitest/Jest/Playwright suites,
+`go test`, `make test`, or `make test-integration`. Do not create replacement tests or fixtures.
+
+Verification combines:
+
+- **Static checks:** `gofmt -l .` (no output), `go vet ./...`, and `go build ./...`, normally via
+  `make check`.
+- **Dry runs and real infrastructure:** cache-only `ingest --dry-run`, manual database/migration
+  inspection, and deliberate real ingestion when the task requires it.
+- **Manual inspection:** source review plus `curl`/browser checks of API, SSE, CORS, and UI behavior.
+- **Retrieval evaluation:** `make eval` and `docs/EVAL_LOG.md` remain required for retrieval quality;
+  evaluation is not an automated test suite.
+
+Record the commands, observed output, and exit codes in `docs/BACKLOG.md`. Historical entries that
+mention the former test policy remain unchanged as history.
 
 ## Workflow (follow for every task)
 
@@ -87,12 +103,13 @@ Weaker models may do this work, so the process is strict. When in doubt, stop an
    on. Use the exact names, signatures, file paths and texts given in the plan.
 3. **Branch.** Work on `phase-N/<short-name>` created from `main` (one branch per phase is fine). Never
    commit directly to `main`.
-4. **Implement + test.** Write the tests the task's *Verify* asks for in the same change.
+4. **Implement + inspect.** Keep the change within the task contract and inspect it manually. Do not
+   add automated tests or test-only fixtures.
 5. **Check.** Run `make check` (or its raw commands) and the task's *Verify* steps. All must pass.
    Paste the relevant output in your report. Do not claim a check passed if you did not run it.
-6. **Record.** Tick the task's checkbox in PLAN §13. If anything in the plan turned out wrong or you had
-   to decide something it doesn't cover, update the plan in the same commit. Eval runs go to
-   `docs/EVAL_LOG.md`.
+6. **Record.** Tick the task's checkbox in PLAN §13 only when the current verification evidence is
+   documented. If anything in the plan turned out wrong or you had to decide something it doesn't
+   cover, update the plan in the same commit. Eval runs go to `docs/EVAL_LOG.md`.
 7. **Commit** with a Conventional Commit message (`feat(planalto): parse article headings`), one commit
    per task. Commit generated sqlc code with the change that caused it.
 8. **Report** to the user: what was done, the Verify output, any surprises, and the next task.
@@ -107,9 +124,10 @@ Weaker models may do this work, so the process is strict. When in doubt, stop an
 - you are not sure which article answers an eval question.
 
 ### Never
-- change a test's expected value just to make it pass without understanding why it failed;
-- invent article numbers or law text (eval set, fixtures, prompts) — check the parsed text;
-- call Planalto or the LLM from unit tests, or in loops; delete `backend/data/raw/`;
+- weaken or bypass a verification step just to make a task appear complete;
+- invent article numbers or law text (eval set, prompts) — check the parsed text;
+- add or run automated tests, test-only fixtures, goldens, or fakes;
+- call Planalto or the LLM in loops; delete `backend/data/raw/`;
 - edit an applied migration, commit `.env`, log the API key;
 - leave `TODO`s for things the current task was supposed to do.
 
@@ -129,14 +147,14 @@ Weaker models may do this work, so the process is strict. When in doubt, stop an
 - Planalto resets connections for non-browser User-Agents: send a browser-like UA.
 - Pages are **Windows-1252** with no declared charset. Decode explicitly; never assume UTF-8.
 - Revoked text must be removed: `<strike>`, `<s>`, `<del>`, and `style` containing `line-through`.
-- Use the disk cache in `backend/data/raw/`. Do not re-download in tests or loops. Keep ≥ 2 s between
-  requests.
-- Parser changes need fixture-based tests in `internal/planalto/testdata/`.
+- Use the disk cache in `backend/data/raw/`. Do not re-download in loops. Keep ≥ 2 s between requests.
+- Verify parser changes with cache-only dry runs and manual inspection against Planalto in the browser;
+  do not create fixture-based tests.
 - Article ids always go through `lawref.NormalizeArticle` (PLAN §4). Never compare raw strings.
 
 ### LLM calls
-- Go through the `Embedder` / `ChatStreamer` interfaces in `internal/llm`. Unit tests use fakes and make
-  no network calls.
+- Go through the `Embedder` / `ChatStreamer` interfaces in `internal/llm`; verify them with deliberate
+  real-provider calls and source inspection, not fakes.
 - Chat requests send `x-opencode-session` and a project `User-Agent`.
 - Stream only `delta.content` to clients; ignore `reasoning` fields.
 - Conversation memory is client-side in v1: the server is stateless, receives `history[]`, truncates it
@@ -148,7 +166,8 @@ Weaker models may do this work, so the process is strict. When in doubt, stop an
 - Origins come from `CORS_ALLOWED_ORIGINS` (exact matches). Never use `*` and never enable credentials.
 - The CORS middleware is registered before all routes so `OPTIONS` preflights are answered.
 - Only allow the methods and headers the frontend actually sends (`GET, POST, OPTIONS`; `Content-Type`).
-  If the frontend starts sending a new header, add it to `AllowHeaders` and to the CORS tests.
+  If the frontend starts sending a new header, add it to `AllowHeaders` and repeat the manual CORS
+  preflight checks in PLAN §8.
 
 ### Retrieval quality
 - After changing chunking, embed text, or retrieval, run `make eval` and append the results to

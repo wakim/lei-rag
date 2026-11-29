@@ -10,7 +10,7 @@ Work is done task by task from §13, following the workflow in `AGENTS.md`.
 
 > **Integration note (2026-11-28):** `phase-2/fetch-parse` was merged into `main` with its
 > ingestion, retrieval, evaluation and first-turn streaming API implementation. That code predates
-> the current task contracts, `lawref` requirement and test strategy. The current runtime is Podman
+> the current task contracts, `lawref` requirement and verification policy. The current runtime is Podman
 > with `compose.yaml`; `/api/ask` and `/api/search` keep the legacy seven-field `sources` shape until
 > retrieval reconciliation; and the CF corpus includes ADCT articles with `-ADCT` suffixes. The §13
 > checkboxes therefore remain open until each current Verify step is satisfied. Historical results
@@ -224,7 +224,8 @@ the eval all call it. Never compare raw article strings.
 - `chunks.article`, `expect.article` in `eval/questions.yaml` and the `GetChunksByArticle` parameter
   are always canonical. The UI shows the canonical form too (`[CC, art. 1000]` is fine).
 - `lawref` also has `ArticleNumber(canonical) (int, suffix string)` for sorting and range checks.
-- Covered by a table-driven unit test with every shape listed above.
+- Verify every shape above through source inspection and representative cached-law dry runs; record the
+  observed canonical ids manually. Do not create automated tests or fixtures.
 
 ---
 
@@ -444,7 +445,8 @@ piece's effect is visible:
    `short_name` or `aliases` (case- and accent-insensitive). Each match →
    `GetChunksByArticle`; these chunks go **first**, ahead of the RRF list, deduplicated, and the total
    is still capped at `TOP_K`. References without a recognizable law are ignored (no guessing).
-   Pure function, unit-tested on a table of phrasings.
+   Pure function; exercise the phrasings below manually through `cmd/eval --query` and inspect direct
+   hits before the merged results.
 
 Article lookup matching (run on the question after lowercasing and removing accents):
 1. Find `art`, `art.`, `arts.`, `artigo` or `artigos` followed by one or more article numbers
@@ -454,7 +456,7 @@ Article lookup matching (run on the question after lowercasing and removing acce
    short_name and aliases (also lowercased and unaccented); take the **longest** match.
 3. No law found → ignore the reference. Normalize each number with `lawref.NormalizeArticle`.
 
-Example table for the tests:
+Example table for manual verification:
 
 | Input | Result |
 |---|---|
@@ -610,7 +612,8 @@ SSE responses also set `Cache-Control: no-cache` and `X-Accel-Buffering: no`, an
 SSE implementation details:
 - Write events by hand with one helper, `writeEvent(w, name string, v any)`: it writes
   `event: {name}\ndata: {json.Marshal(v)}\n\n` and flushes. Do not use `c.SSEvent` (it formats strings
-  and structs differently). Unit-test the helper's exact output.
+  and structs differently). Inspect the helper and confirm its exact framing in a manual `curl -N`
+  stream, including a token with an escaped newline.
 - `data` is always a single line of JSON, so tokens containing newlines are safe.
 - The `http.Server` must have `WriteTimeout: 0` (streams can be long); use `ReadHeaderTimeout: 10s`.
 
@@ -656,7 +659,8 @@ curl -i -X OPTIONS http://localhost:8080/api/ask \
   -H "Origin: http://evil.example" \
   -H "Access-Control-Request-Method: POST"
 ```
-Unit test both cases with `httptest`.
+Run both checks manually against the local API and inspect the status and headers; do not create
+`httptest` cases.
 
 ---
 
@@ -805,7 +809,7 @@ rag/
 │   └── EVAL_LOG.md           # retrieval metrics over time
 ├── backend/
 │   ├── go.mod
-│   ├── Makefile              # db-up, migrate, sqlc, ingest, api, eval, test
+│   ├── Makefile              # db-up, migrate, sqlc, ingest, api, eval, check
 │   ├── sqlc.yaml
 │   ├── cmd/
 │   │   ├── ingest/main.go
@@ -815,7 +819,7 @@ rag/
 │   ├── internal/
 │   │   ├── config/           # env loading + validation
 │   │   ├── lawref/           # canonical article ids (NormalizeArticle), shared by all packages
-│   │   ├── planalto/         # laws.yaml loader, fetch, decode, clean, parse (+ testdata/ fixtures)
+│   │   ├── planalto/         # laws.yaml loader, fetch, decode, clean, parse
 │   │   ├── llm/              # embeddings + streaming chat client
 │   │   ├── store/            # sqlc generated code + queries/
 │   │   ├── rag/              # chunk, retrieve, memory (condense), prompt, answer
@@ -834,8 +838,9 @@ rag/
 
 Each phase is split into small **tasks**. Do them in order, one at a time, following the workflow in
 `AGENTS.md`. Each task lists the files it touches, what to build, and a **Verify** step that must pass
-before ticking its checkbox. A phase is done when its **Done when** passes. Don't start the next phase
-before that.
+before ticking its checkbox. Verification uses static checks, cache-only dry runs, real infrastructure,
+and manual API/browser inspection as specified below; automated tests and test-only fixtures are
+prohibited. A phase is done when its **Done when** passes. Don't start the next phase before that.
 
 Commands below are written for `backend/` as the working directory unless stated otherwise.
 
@@ -854,13 +859,15 @@ Commands below are written for `backend/` as the working directory unless stated
   `go get -tool github.com/pressly/goose/v3/cmd/goose@v3.30.2`. Add other dependencies only in the task
   that first imports them (`go mod tidy` drops unused ones).
   *Verify:* `go tool sqlc version` and `go tool goose --version` print the pinned versions.
-- [x] **1.3 Config loader.** `internal/config/config.go`: `Load() (Config, error)` reads every variable
+- [ ] **1.3 Config loader.** `internal/config/config.go`: `Load() (Config, error)` reads every variable
   in §11 with its default and type (`int`, `float64`, `[]string` for `CORS_ALLOWED_ORIGINS`,
   `CONDENSE_MODEL` falling back to `CHAT_MODEL`), plus `RequireDB()` / `RequireLLM()` methods that return
   an error naming the missing variable. `.env` lookup rules in §11. Validate: `EMBED_DIMS > 0`,
   `TOP_K > 0`, `0 ≤ MIN_SCORE ≤ 1`, no `*` in CORS origins.
-  *Verify:* table-driven tests using `t.Setenv` (defaults, overrides, invalid number, `*` rejected,
-  missing key reported by `RequireLLM`). `go test ./internal/config/` passes.
+  *Verify:* inspect the loader against every §11 variable and validation branch. Manually run a real
+  command with defaults and selected overrides, then with an invalid number, a wildcard CORS origin,
+  and a missing required key; confirm the observed values or named errors and record them in
+  `BACKLOG.md`. Run `make check`.
 - [x] **1.4 Migration + sqlc.** Reconcile the schema with §5; `sqlc.yaml` as §5;
   `internal/store/queries/laws.sql` and `chunks.sql` with the queries in §5 (all of them now, even ones
   used later, so the schema is checked once). The applied `00001_init.sql` lacks `laws.aliases`: add it
@@ -872,7 +879,8 @@ Commands below are written for `backend/` as the working directory unless stated
 - [x] **1.5 Makefile.** `backend/Makefile` with the targets listed in `AGENTS.md` → Commands. It loads
   `../.env` if present (`-include ../.env` + `export`). Recipes must work in Git Bash on Windows (no
   bash-only syntax beyond POSIX sh).
-  *Verify:* `make db-up migrate sqlc test` runs cleanly from `backend/`.
+  *Verify:* `make db-up migrate sqlc check` runs cleanly from `backend/`; inspect `make -n` to confirm
+  the exported environment and that no automated-test target is invoked.
 - **Done when:** `make db-up migrate` creates the tables; `go build ./...` and `go vet ./...` pass.
 
 ### Phase 2 — Fetch + parse (no embeddings)
@@ -880,47 +888,59 @@ Commands below are written for `backend/` as the working directory unless stated
 - [x] **2.1 `laws.yaml` + loader.** `data/laws.yaml` with all 8 laws from §4: `slug`, `title`,
   `short_name`, `url`, `aliases` (lowercase). Loader `internal/planalto/laws.go`:
   `LoadLaws(path) ([]Law, error)`; error on duplicate slug or empty field.
-  *Verify:* unit test loading a small YAML from `testdata/`.
-- [x] **2.2 Canonical article ids.** `internal/lawref/lawref.go`: `NormalizeArticle`, `ArticleNumber`
+  *Verify:* run a cache-only ingest dry run for all eight laws so `LoadLaws` reads the repository
+  catalog, inspect every required field/alias, and review the duplicate-slug and empty-field error
+  paths in source. Record the observed law count and slugs; run `make check`.
+- [ ] **2.2 Canonical article ids.** `internal/lawref/lawref.go`: `NormalizeArticle`, `ArticleNumber`
   (§4).
-  *Verify:* table test with every example in §4 passes.
+  *Verify:* inspect `NormalizeArticle` and `ArticleNumber`, then manually confirm every §4 example
+  through representative cached-law dry runs or a documented read-only inspection of parsed output.
+  Record the canonical ids and numeric/suffix results; run `make check`.
 - [x] **2.3 Fetcher with cache.** `internal/planalto/fetch.go`: `Fetcher{Client *http.Client, CacheDir,
   UserAgent string, Delay time.Duration}` and `Get(ctx, slug, url string, refetch bool) ([]byte, error)`.
   Cache hit → read the file, no request. Rules in §6 step 1. Use a current desktop Chrome UA string.
-  *Verify:* unit tests against `httptest.Server` (cache hit makes no request; retry after a 500;
-  User-Agent header sent). Then once, by hand: `go run ./cmd/ingest --law cdc --dry-run` creates
-  `data/raw/cdc.htm`; a second run logs a cache hit and makes no request.
-- [x] **2.4 Decode + clean.** `internal/planalto/clean.go`: `Decode([]byte) (string, error)`
+  *Verify:* review the cache, retry/backoff, timeout, delay, and browser User-Agent branches in source.
+  Once, by hand: `go run ./cmd/ingest --law cdc --dry-run` creates
+  `data/raw/cdc.htm`; a second run with network access blocked logs a cache hit and makes no request.
+  Record both outputs and run `make check`.
+- [ ] **2.4 Decode + clean.** `internal/planalto/clean.go`: `Decode([]byte) (string, error)`
   (Windows-1252 → UTF-8) and `Blocks(html string) ([]string, error)` (§6 steps 2–3).
-  *Verify:* fixture test: a hand-written Windows-1252 file containing `ção` (bytes `E7 E3 6F`), a
-  `<strike>`, an `<s>`, a `<del>` and a `style="text-decoration: line-through"` span. Output has correct
-  accents and none of the revoked text.
-- [x] **2.5 Real fixtures.** Cut small excerpts (< 20 KB each) from the cached raw files into
-  `internal/planalto/testdata/`: CDC arts. 1–7 and 49, LGPD art. 7 (has revoked text and `line-through`),
-  CLT around art. 59-A, CC around art. 1.000, CF arts. 249–250 plus the ADCT heading and its first
-  article, one quoted-article block (CDC art. 110). **Copy bytes, don't re-save through an editor** (that converts to UTF-8): use a
-  small Go test helper or `head -c`/`tail -c`/`dd` on the raw file. `.gitattributes` keeps `testdata/`
-  binary.
-  *Verify:* `file`/a hex dump shows Windows-1252 bytes (e.g. `E7` for `ç`), not UTF-8 (`C3 A7`).
+  *Verify:* inspect the decoder/cleaner branches, then use cached CDC and LGPD dry runs to confirm
+  correct accents and the absence of text marked by `<strike>`, `<s>`, `<del>`, and `line-through` in
+  the source HTML. Spot-check representative output against Planalto in the browser; record the
+  observations and run `make check`. Do not create fixtures.
+- [x] **2.5 Test-only fixture retirement.** The former real-fixture task is complete as a policy
+  change: all test-only fixtures/goldens and their binary `.gitattributes` rule have been removed.
+  Historical creation and byte-level verification remain recorded in `BACKLOG.md`; no replacement
+  fixtures may be created.
+  *Verify:* a filesystem search under `backend/internal/` for `*_test.go`, `testdata/`, and `*.golden`
+  prints nothing, and `make check` passes.
 - [x] **2.6 Parser.** `internal/planalto/parse.go`: `Parse(blocks []string, law Law) ([]Article, error)`
   with `Article{Article, Ordinal, Path, Content, Notes, SourceURL}`, following every rule in §6 step 4
   (source link included). `ParseWithAnchors` preserves real source anchors alongside the text-only
   contract, and `ParseWithAnchorsStats` supplies the dropped-article report count.
-  *Verify:* fixture tests assert: CDC Art. 49 content and path; `Art. 7-A`-style ids; `Parágrafo único`
-  stays inside its article; incisos stay inside; notes extracted and removed from content; vetoed and
-  revoked articles dropped; quoted article not split out; CF keeps ADCT articles with `-ADCT` suffixes;
-  `Art. 1.000` → `Art. 1000`; duplicate ids return an error.
-- [x] **2.7 Chunker.** `internal/rag/chunk.go`:
+  *Verify:* run cache-only dry runs and manually inspect: CDC Art. 49 content and path;
+  `Art. 7-A`-style ids; `Parágrafo único` stays inside its article; incisos stay inside; notes extracted
+  and removed from content; vetoed and revoked articles dropped; quoted article not split out; CF keeps
+  ADCT articles with `-ADCT` suffixes;
+  `Art. 1.000` → `Art. 1000`. Review the duplicate-id error path in source and confirm the ingest
+  duplicate guard is reached before provider/database work. Record the dry-run observations and run
+  `make check`; do not create fixtures.
+- [ ] **2.7 Chunker.** `internal/rag/chunk.go`:
   `ChunkArticles(articles []Article, law Law, model string, dims int) []Chunk`, §6 step 5.
   Go types and functions share a package namespace, so the existing `ChunkArticles` name is retained
   alongside `type Chunk`; model and dimensions are required by the §5 `content_hash`.
-  *Verify:* unit tests: short article = 1 chunk with `part = 0`; a 15,000-char synthetic article splits
-  on `§` boundaries into parts `1..n`, each starting with the caput, each ≤ ~6,000 chars;
-  `embed_text` format exact.
+  *Verify:* inspect short-article and split paths in source. In a real ingest, confirm short articles
+  use `part = 0`, long articles split on `§`/inciso boundaries into contiguous parts `1..n`, every part
+  repeats the caput, and stored `embed_text` exactly matches §6 step 5. When a safe boundary exists,
+  confirm parts stay within the ~6,000-character target; indivisible units or articles without a safe
+  boundary may exceed it and must be recorded rather than cut mid-unit. Record the report/database
+  observations and run `make check`; do not create synthetic fixtures.
 - [ ] **2.8 `cmd/ingest --dry-run`.** Flags `--law`, `--dry-run`, `--refetch`; output format in §6.
   *Verify:* `go run ./cmd/ingest --law cdc --dry-run` runs without `.env`.
-- [ ] **2.9 All 8 laws.** Run the dry run for every law and fix the parser (with a new fixture + test for
-  each fix) until the checks below pass. Expected last article in each law's main body: CF 250,
+- [ ] **2.9 All 8 laws.** Run the dry run for every law and fix the parser, verifying each fix with
+  cache-only dry runs and manual browser inspection rather than new fixtures or automated tests, until
+  the checks below pass. Expected last article in each law's main body: CF 250,
   CDC 119, CLT 922, CC 2046, CP 361, LGPD 65, ECA 267, Inquilinato 90. CF ADCT articles are additional
   and must use the `-ADCT` suffix.
   *Verify per law:* no error; the highest main-body article number equals the expected last article; no line
@@ -936,15 +956,17 @@ Commands below are written for `backend/` as the working directory unless stated
 - [ ] **3.1 Embeddings client.** `internal/llm/llm.go` defines
   `type Embedder interface { Embed(ctx context.Context, inputs []string) ([][]float32, Usage, error) }`.
   `internal/llm/embed.go` implements it with `openai-go/v3` (base URL, key, model, dims from config),
-  batching and retries from §6 step 6. `internal/llm/fake.go` has a deterministic fake (e.g. vector from
-  a hash of the input) for tests.
-  *Verify:* unit tests against `httptest.Server` (batching splits 130 inputs into 64+64+2; retry on 429;
-  wrong dimension count is an error). One manual call embeds `"teste"` and prints `len = 1024`.
+  batching and retries from §6 step 6. No fake implementation is kept.
+  *Verify:* inspect batching, retry, cancellation, and vector-validation branches in source. Make one
+  deliberate real-provider call that embeds `"teste"` and prints `len = 1024`; for a larger manual
+  batch, record the observed request grouping. Run `make check` and document the provider output.
 - [ ] **3.2 Store sync.** `internal/rag/ingest.go` (or `cmd/ingest`): the per-law algorithm in §6 step 7,
   using `Embedder` and the sqlc queries; pgx pool with `AfterConnect` registering pgvector (§5).
-  *Verify:* integration test (`//go:build integration`, run with `go test -tags integration ./...`
-  against Podman Postgres, fake embedder): first sync inserts N chunks; second sync embeds 0; changing
-  one chunk's content re-embeds exactly 1; removing one article deletes exactly 1.
+  *Verify:* against Podman Postgres with the real provider, run a first sync and record N inserted chunks;
+  run a second sync and confirm 0 embeddings and unchanged ids/hashes. In a disposable manual scenario,
+  change one cached article and confirm exactly 1 re-embed, then remove it and confirm exactly 1 stale
+  deletion; restore the cached source/corpus afterward. Record SQL counts, ingest reports, and provider
+  usage, then run `make check`. Do not create integration-test files or fake embedders.
 - [x] **3.3 Full ingest.** `make ingest` for all laws.
   *Verify:* report lines printed; second `make ingest` reports `0 embedded` for every law;
   `SELECT l.slug, count(*) FROM chunks c JOIN laws l ON l.id = c.law_id GROUP BY 1;` matches the dry-run
@@ -956,22 +978,27 @@ Commands below are written for `backend/` as the working directory unless stated
 - [ ] **4.1 Eval set.** `eval/questions.yaml` with 25–30 entries as described in §10: ≥ 2 per law,
   ~5 with explicit article references, 3–4 with `expect: []`. Every `expect` checked against the dry-run
   output (§10). **Stop and ask the user to review the file** before 4.3.
-  *Verify:* a unit test loads the file and checks every `expect.law` exists in `laws.yaml` and every
-  `expect.article` equals `lawref.NormalizeArticle(expect.article)`.
+  *Verify:* manually inspect every `expect.law` against `laws.yaml`, confirm every `expect.article` is
+  already canonical, and confirm each expected article answers its question using dry-run output or the
+  DB. Record the review and obtain the user's review before 4.3; run `make check`.
 - [ ] **4.2 Retriever + `cmd/eval`.** `internal/rag/retrieve.go`:
   `Retriever.Retrieve(ctx, question string, opts Options) ([]Result, error)` where `Options` has
   `Instruction`, `FTS`, `ArticleLookup` booleans (all off for now). `cmd/eval` loads the questions, runs
   retrieval, prints the metrics table (§10) and misses; `--query` mode; flags `--no-instruction`,
   `--no-fts`, `--no-article-lookup` (unimplemented steps are simply off).
-  *Verify:* unit test of the metric math on a hand-made result list (known Hit@k/MRR).
+  *Verify:* run `make eval` and `go run ./cmd/eval --query "..."`; manually recompute Hit@k/MRR from
+  the printed ranks for a small documented subset, inspect misses/no-answer output, and confirm the
+  disabled-step flags are accepted. Record the results and run `make check`.
 - [x] **4.3 Baseline (vector only).** Run `make eval`, append the entry to `docs/EVAL_LOG.md`.
 - [ ] **4.4 Query instruction.** Implement §7 step 2. Run eval with and without `--no-instruction`;
   log both.
 - [ ] **4.5 Hybrid (FTS + RRF).** `internal/rag/rrf.go`: pure function
   `MergeRRF(vector, fts []Result, k int, topK int) []Result` setting `match` (`vector`/`fts`/`both`) and
-  keeping the vector score. Unit test with a hand-computed example. Run eval, log.
-- [ ] **4.6 Article lookup.** `internal/rag/articleref.go` (§7 step 4) with the example table as a
-  unit test; direct hits first, dedupe, cap at `TOP_K`. Run eval, log.
+  keeping the vector score. Inspect a hand-computed merge example in source review, then compare manual
+  `--no-fts`/hybrid eval output for ordering, deduplication, and `match`. Run eval and log it.
+- [ ] **4.6 Article lookup.** `internal/rag/articleref.go` (§7 step 4); manually run every example in
+  §7 through `cmd/eval --query`, confirming direct hits first, deduplication, and the `TOP_K` cap.
+  Run eval and log it.
 - [ ] **4.7 Calibrate `MIN_SCORE` (first pass).** From the eval output, print the best vector score of
   each answerable and each no-answer question; pick a value that keeps all answerable questions above
   it (loose filter, §7). Write the value in `.env.example` and the reasoning in `EVAL_LOG.md`.
@@ -981,38 +1008,56 @@ Commands below are written for `backend/` as the working directory unless stated
 
 ### Phase 5 — API with streaming + conversation memory
 
-- [x] **5.1 Server skeleton.** `internal/httpapi/server.go` (`NewRouter(deps) *gin.Engine`),
+- [ ] **5.1 Server skeleton.** `internal/httpapi/server.go` (`NewRouter(deps) *gin.Engine`),
   `cors.go` (§8), `cmd/api/main.go` (`http.Server` settings from §8, graceful shutdown on Ctrl+C).
   Routes `GET /health`, `GET /api/laws` and the legacy `POST /api/ask`.
-  *Verify:* `httptest` tests: allowed preflight → 204 + `Access-Control-Allow-Origin`; disallowed →
-  no header; `/health` → 200 with a fake DB pinger; `/api/laws` returns JSON; `/api/ask` uses the
-  injected handler. Manual: the two `curl` checks in §8.
-- [x] **5.2 `POST /api/search`.** Body `{"question": "...", "laws": []}`; returns
+  *Verify:* start the real API and run both manual `curl` preflight checks in §8 (allowed → 204 plus
+  `Access-Control-Allow-Origin`; disallowed → no allow-origin header). Request `/health` and
+  `/api/laws`, inspect their status/JSON, and confirm `/api/ask` reaches the wired handler with a real
+  request. Record headers/bodies and run `make check`; no fakes or `httptest`.
+- [ ] **5.2 `POST /api/search`.** Body `{"question": "...", "laws": []}`; returns
   `{"results": [...same fields as the sources event...]}`. No LLM except the embedding. `laws` is
   accepted but ignored until phase 8.
-  *Verify:* `httptest` tests with a fake searcher cover success, empty results, invalid question and
-  retrieval failure; assert the seven-field JSON shape and that no ask/chat handler is called.
-- [x] **5.3 Prompt builder.** `internal/rag/prompt.go`:
+  *Verify:* with the real API, use `curl` to check success, empty results, an invalid/overlong question,
+  malformed JSON, and a controlled retrieval failure. Assert the seven-field JSON shape by inspection
+  and confirm from source/logs that search never dispatches the ask/chat handler. Record status/bodies
+  and run `make check`; no fake searcher.
+- [ ] **5.3 Prompt builder.** `internal/rag/prompt.go`:
   `BuildMessages(question string, history []Turn, results []Result) []Message` (system, history, user
   with `<contexto>`), exactly the texts in §7.
-  *Verify:* golden-file test (`testdata/prompt_*.golden`), regenerate with `go test -update`.
-- [x] **5.4 Chat streaming client.** `ChatStreamer` interface in `internal/llm/llm.go`:
+  *Verify:* inspect `BuildMessages` against the exact §7 system text, history/context ordering, and
+  empty-context construction; `/api/ask` cannot reach an empty context because its not-found pre-check
+  returns first. Use real `/api/ask` requests only for no-history and multiple-context construction,
+  with provider-request observation or debug logging that never exposes secrets. Confirm history
+  ordering in source now and in a real follow-up when 5.6 lands. Record the comparison and run
+  `make check`; no golden files.
+- [ ] **5.4 Chat streaming client.** `ChatStreamer` interface in `internal/llm/llm.go`:
   `Stream(ctx, req ChatRequest, onToken func(string) error) (Usage, error)` and
   `Complete(ctx, req ChatRequest) (string, Usage, error)` (for condense). Headers from §7 "Chat call".
-  Only `delta.content` is forwarded. Fake implementation for tests.
-  *Verify:* `httptest.Server` replaying a recorded SSE stream with `reasoning` and `content` deltas:
-  only content reaches `onToken`; usage parsed from the last chunk.
-- [x] **5.5 `POST /api/ask` (single turn).** Request validation (§3 step 1), retrieval, not-found
+  Only `delta.content` is forwarded. No fake implementation is kept.
+  *Verify:* inspect the streaming/completion branches, then make deliberate real-provider calls for
+  both `Stream` and `Complete`. Confirm content-only token forwarding, final usage, configured models,
+  `x-opencode-session`, and project User-Agent through client output and a metadata-only local proxy or
+  provider logs. Record observations and run `make check`; no recorded-stream server or fake.
+- [ ] **5.5 `POST /api/ask` (single turn).** Request validation (§3 step 1), retrieval, not-found
   pre-check, events `meta → sources → token… → done`, `error` event, disconnect cancels upstream.
   `meta.standalone_question` equals the question when there is no history.
-  *Verify:* handler test with fake retriever + fake streamer asserting the exact event sequence; a
-  not-found case makes zero streamer calls. Manual `curl -N` from the Done criteria.
+  *Verify:* use real `curl -N` requests to confirm the exact `meta → sources → token… → done` sequence,
+  `meta.standalone_question`, the seven-field sources shape, exact `event:`/`data:` framing including an
+  escaped newline, JSON error/SSE error behavior, and disconnect cancellation. Force the not-found
+  pre-check in a local smoke process and confirm through a metadata-only proxy/logs that no chat request
+  occurs. Record the raw stream and run `make check`; no fake retriever/streamer.
 - [ ] **5.6 Conversation memory.** `internal/rag/memory.go`: `TruncateHistory`, `Condense` (§7) with
   5 s timeout and fallback.
-  *Verify:* unit tests: history longer than `HISTORY_TURNS` is cut to the last pairs; condense error and
-  timeout both use the fallback; empty history skips the condensing chat call.
+  *Verify:* inspect truncation/condense control flow, then use real `/api/ask` requests to confirm that
+  history is cut to the last `HISTORY_TURNS`, empty history skips condensing, and controlled condense
+  error/timeout cases use the fallback standalone question. Observe request counts/metadata without
+  logging secrets or full history; record the streams and run `make check`.
 - [ ] **5.7 Logging.** One `slog` record per request with the fields in §3 step 10. Never log the API key
   or full history.
+  *Verify:* inspect the log call and manually exercise success, validation failure, retrieval failure,
+  and not-found requests. Confirm one structured record per request, the planned fields, and absence of
+  secrets/full history; record redacted samples and run `make check`.
 - [ ] **5.8 Follow-up eval.** Add the 4–5 follow-up cases (§10); `make eval` reports them with and
   without condensing (`--no-condense`). Log in `EVAL_LOG.md`.
 - **Done when:** `curl -N -X POST localhost:8080/api/ask -H "Content-Type: application/json"
@@ -1028,13 +1073,20 @@ Commands below are written for `backend/` as the working directory unless stated
   *Verify:* `npm run build` and `npx tsc --noEmit` pass; `npm run dev` shows the page.
 - [ ] **6.2 SSE client.** `frontend/src/lib/ask.ts`: `ask(req, handlers, signal)` using `fetch` +
   `ReadableStream` (§9), parsing `event:`/`data:` frames that may be split across chunks.
-  *Verify:* a small test (Vitest, the only test dependency) feeding a stream split at awkward byte
-  positions, including inside a multi-byte UTF-8 character.
+  *Verify:* inspect the frame buffer and UTF-8 decoder, then verify in the browser with DevTools network
+  throttling: `event:`/`data:` frames split across chunks, multi-byte Portuguese text, stop/cancel, and
+  malformed/error events. Record the observed console/network behavior; do not add Vitest or other
+  automated tests.
 - [ ] **6.3 Chat UI.** Route `/` with everything in §9 (messages, streaming Markdown, Parar, Nova
   conversa, history, `conversation_id`, disclaimer, "Busca:" line).
+  *Verify:* run `npm run build`, then exercise every interaction manually in the browser, including
+  stop/new conversation and a follow-up; record the observed UI behavior and console output.
 - [ ] **6.4 Sources and citations.** Per-message sources panel; `[CDC, art. 49]` in the answer links to
   the matching source (match with the same normalization as `lawref`, ported to TS in
   `frontend/src/lib/lawref.ts`).
+  *Verify:* manually ask questions that produce multiple sources and citations, expand source text,
+  and open every Planalto link. Confirm citation links select the matching normalized article and
+  record the browser/console observations.
 - **Done when:** asking "Posso devolver um produto comprado pela internet?" streams an answer citing
   `[CDC, art. 49]` with a working source link; the follow-up "E se eu comprei na loja física?" answers
   in context (showing the rewritten search question); the browser console has no CORS errors and
@@ -1046,7 +1098,9 @@ Commands below are written for `backend/` as the working directory unless stated
   `\[([A-Za-z]+),\s*arts?\.\s*([^\]]+)\]`, normalize law (short_name, case-insensitive) and article
   (`lawref`), compare with the retrieved set. Invalid citations are logged and listed in
   `done.invalid_citations` (new optional field; update §8).
-  *Verify:* unit tests (valid, wrong article, unknown law, `arts. 5º e 6º`).
+  *Verify:* inspect extraction/normalization and manually exercise valid, wrong-article, unknown-law,
+  and `arts. 5º e 6º` citations through real API/eval answer output. Confirm invalid citations are logged
+  and listed in `done.invalid_citations`; record redacted examples and run `make check`.
 - [ ] **7.2 Eval answer mode** (`--answers`): citation validity, citation recall, not-found accuracy
   (§10). Log a "before tuning" entry.
 - [ ] **7.3 Tuning.** Try `MIN_SCORE`, `TOP_K`, `RETRIEVE_CANDIDATES`, embed-text prefix, query
@@ -1061,7 +1115,12 @@ Commands below are written for `backend/` as the working directory unless stated
   parameter). With HNSW, a filter can return fewer than `k` rows: set `hnsw.ef_search` to at least
   `RETRIEVE_CANDIDATES * 4` in that query's transaction (`SET LOCAL`), or enable iterative scans
   (`SET LOCAL hnsw.iterative_scan = relaxed_order`, pgvector ≥ 0.8).
+  *Verify:* use real API/eval requests for one law, several laws, and an unknown slug; confirm 400 for
+  unknown slugs, only selected-law sources, and the expected result count. Inspect the filtered SQL
+  and HNSW transaction settings, record outputs, and run `make check`.
 - [ ] **8.2 UI.** Checkboxes for laws (from `GET /api/laws`), sent with every request.
+  *Verify:* manually select/deselect laws in the browser, inspect request payloads in DevTools, and
+  confirm displayed sources obey the selection; record console/network observations.
 - **Done when:** filtering by `cdc` only ever returns CDC sources, and still returns `TOP_K` results.
 
 ### Later / optional
@@ -1077,16 +1136,24 @@ Commands below are written for `backend/` as the working directory unless stated
 
 ---
 
-## 14. Testing strategy
+## 14. Verification strategy (no automated tests)
 
-- **Unit:** parser/cleaner on fixtures (most bugs live here); chunk splitting; source-link building;
-  article-reference parsing (table of phrasings, accents, unknown laws); prompt builder;
-  history truncation and condense fallback; RRF merge with pinned article hits; not-found sentence
-  detection; SSE event encoding.
-- **Integration:** store queries against the Podman Postgres (build tag `integration`).
-- **LLM calls:** behind a small interface (`Embedder`, `ChatStreamer`) with fakes for tests; no network
-  in unit tests.
-- **Retrieval quality:** the eval set (phase 4+), not unit tests.
+Automated tests are prohibited. Do not add `*_test.go`, test-only `testdata/`, golden files, fake
+implementations, `httptest` cases, frontend test runners, `go test`, or Makefile test targets.
+
+- **Static:** `gofmt -l .` must print nothing; `go vet ./...` and `go build ./...` must exit 0.
+  `make check` runs exactly those checks.
+- **Parser/ingestion:** use the existing disk cache and `ingest --dry-run`; inspect article text,
+  hierarchy, canonical ids, revocation removal, accents, source links, chunking, and counts manually.
+  Compare representative articles with Planalto in the browser. Do not create fixtures.
+- **Database/infrastructure:** run deliberate migrations, real ingests, SQL inspections, and API
+  smoke requests against Podman Postgres. Record commands, output, and exit codes in `BACKLOG.md`.
+- **API/UI:** inspect source and use `curl` plus browser DevTools for validation, SSE ordering, CORS,
+  cancellation, logging, citation links, and conversation behavior. Do not create fakes or test servers.
+- **LLM:** keep the `Embedder` / `ChatStreamer` interfaces, but verify with deliberate real-provider
+  calls and metadata-only observation; never log secrets.
+- **Retrieval quality:** the eval set and `docs/EVAL_LOG.md` remain mandatory for retrieval/prompt work.
+  Evaluation is a measurement workflow, not an automated test suite, and is preserved.
 
 ---
 
@@ -1098,7 +1165,7 @@ Commands below are written for `backend/` as the working directory unless stated
 | Free models may use data for training | Acceptable for public-law questions; don't send personal data |
 | Embedding model change | Requires full re-embed; `content_hash` includes model + dims so this happens automatically |
 | 4096-dim default vectors | Use `dimensions: 1024` (verified working) to stay under HNSW's 2000-dim limit |
-| Planalto blocks/changes HTML | Disk cache; parser tests on fixtures; browser UA; polite rate |
+| Planalto blocks/changes HTML | Disk cache; cache-only dry runs plus manual browser comparison; browser UA; polite rate |
 | Go plan usage limits (5 h / weekly / monthly) | Ingest is tiny (≈1–2 M tokens); check `GET /inference/go/v1/usage` if requests start failing |
 | Hallucinated citations | Prompt rules + Go post-check that cited articles are in the retrieved set |
 | Condense step adds latency (extra LLM call) | Only runs when history exists; 5 s timeout with fallback; can use a faster `CONDENSE_MODEL` |

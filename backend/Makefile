@@ -22,7 +22,7 @@ export $(ENV_VARS)
 # Extra flags for ingest and eval, e.g. make ingest ARGS="--law cdc --dry-run".
 ARGS ?=
 
-.PHONY: db-up db-down migrate sqlc ingest api eval test test-integration check
+.PHONY: db-up db-down migrate sqlc ingest api eval check
 
 db-up:
 	podman compose -f ../compose.yaml up -d --wait
@@ -46,17 +46,10 @@ api:
 eval:
 	go run ./cmd/eval $(ARGS)
 
-test:
-	go test ./...
-
-test-integration:
-	go test -tags integration ./...
-
 check:
 	@unformatted="$$(gofmt -l .)"; \
 	if [ -n "$$unformatted" ]; then \
 		printf 'gofmt needed on:\n%s\n' "$$unformatted" >&2; exit 1; \
 	fi
 	go vet ./...
-	go test ./...
 	go build ./...
