@@ -1,23 +1,32 @@
 package planalto
 
 import (
+	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 	"unicode"
 
 	"golang.org/x/text/unicode/norm"
+	"leirag/internal/lawref"
 )
 
 // Article is one canonical article extracted from a consolidated law text.
 // Content holds the caput followed by every §, inciso and alínea block that
-// belongs to the article; Notes holds the annotations stripped from Content;
-// SourceURL is the official URL of the law the article came from.
+// belongs to the article; Notes holds the annotations stripped from Content.
+// Ordinal is the zero-based position among the articles kept from the law.
 type Article struct {
 	Article   string
+	Ordinal   int
 	Path      string
 	Content   string
 	Notes     string
 	SourceURL string
+}
+
+// ParseStats reports parser-level ingestion counts that do not fit in Article.
+type ParseStats struct {
+	Dropped int
 }
 
 // Hierarchy levels, in the order they are printed in a path. Opening a level
@@ -38,25 +47,17 @@ var (
 )
 
 var (
-	// The ordinal marker varies across Planalto pages ("Art. 1º", "Art. 1°",
-	// "Art. 1o"), so all of them are accepted and normalized to "º". A block
-	// may end right after the marker ("Art. 1º.").
-	articleStartRE = regexp.MustCompile(`^Art\.\s*(\d+)([º°ªoO])?(?:-([A-Za-z]))?\.?(?:\s|$)`)
-	// Some headings have no ordinal at all ("PARTE GERAL"); the label check is
-	// also used to avoid consuming such a block as the previous heading's name.
+	// PLAN §6 step 4 defines the article and heading patterns. Blocks are
+	// normalized before either expression is applied.
+	articleStartRE = regexp.MustCompile(`^Art\.?\s*(\d{1,3}(?:\.\d{3})*)\s*(?:º|o|°)?\s*(?:-\s*([A-Za-z]{1,2}))?\s*[.:]?\s+`)
+	headingRE      = regexp.MustCompile(`(?i)^(PARTE|LIVRO|T[IÍ]TULO|CAP[ÍI]TULO|SE[CÇ][AÃ]O|SUBSE[CÇ][AÃ]O)\s+([IVXLCDM]+|[ÚU]NIC[OA]|\w+)\b`)
 	headingLabelRE = regexp.MustCompile(`(?i)^(PARTE|LIVRO|T[ÍI]TULO|CAP[ÍI]TULO|SUBSE[ÇC][ÃA]O|SE[ÇC][ÃA]O)\b`)
-	// Headings keep the label on one line and the name on the next <p> block.
-	// CleanText joins a <br> inside the heading block with a space, so both
-	// "CAPÍTULO VI-A" + "DA PREVENÇÃO..." and "TÍTULO I Dos Direitos..." occur.
-	// The identifier is optional: "SEÇÃO ÚNICA" and "PARTE GERAL" are valid.
-	headingRE = regexp.MustCompile(`(?i)^(PARTE|LIVRO|T[ÍI]TULO|CAP[ÍI]TULO|SUBSE[ÇC][ÃA]O|SE[ÇC][ÃA]O)(?:\s+([IVXLCDM0-9]+(?:-[A-Za-z]+)?|ÚNIC[OA]))?\s*(.*)$`)
-	noteRE    = regexp.MustCompile(`(?i)\((Reda[cç][aã]o dada|Inclu[ií]do|Revogado|Vide|Vig[eê]ncia)[^)]*\)`)
-	// A whole article can be revoked without an annotation, e.g. "Revogado.".
-	// "Revogam-se..." is not a standalone label and must be kept.
-	revokedRE = regexp.MustCompile(`(?i)^revogad[oa]s?\.?$`)
+
+	noteRE = regexp.MustCompile(`(?i)\((Redação\s+dada|Incluíd[oa]|Acrescid[oa]|Renumerad[oa]|Revogad[oa]|Vide|Vigência|Regulamento|Produção\s+de\s+efeitos?)[^)]*\)`)
 	// Planalto sometimes leaves a bare "Vigência" link label at the end of a
 	// block; it belongs in notes, not in the article text.
 	bareVigenciaRE = regexp.MustCompile(`(?i)(?:^|\s+)Vig[eê]ncia\s*$`)
+
 	// A single Planalto page can contain two documents that both restart
 	// article numbering. The table of contents uses title case for the ADCT,
 	// so requiring the uppercase heading avoids matching that TOC entry.
@@ -65,54 +66,86 @@ var (
 	cltCodeRE     = regexp.MustCompile(`^CONSOLIDAÇÃO DAS LEIS DO TRABALHO\s*$`)
 )
 
-// Parse extracts the articles of one law from the text returned by CleanText.
-// Blocks are read in order: headings build the hierarchy path, an article
-// starts at an "Art. N" block and absorbs all following blocks until the next
-// article or heading. Fully revoked articles (no text left after annotations
-// are removed) are dropped. The order of the returned slice is the order in
-// the law.
-func Parse(text, sourceURL string) []Article {
-	blocks := strings.Split(text, "\n")
+// Parse extracts the articles of one law from normalized text blocks. Because
+// []string carries no HTML metadata, its source links use text fragments.
+// ParseWithAnchors preserves real anchors when BlocksWithAnchors is used.
+func Parse(blocks []string, law Law) ([]Article, error) {
+	anchored := make([]Block, len(blocks))
+	for i, block := range blocks {
+		anchored[i].Text = block
+	}
+	return ParseWithAnchors(anchored, law)
+}
+
+// ParseWithAnchors extracts articles while retaining any real HTML anchors
+// attached to their opening blocks. Articles absorb following blocks until the
+// next article or heading. Duplicate canonical article ids are an error.
+func ParseWithAnchors(blocks []Block, law Law) ([]Article, error) {
+	articles, _, err := parseBlocks(blocks, law)
+	return articles, err
+}
+
+// ParseWithAnchorsStats is ParseWithAnchors with the dropped-article count
+// required by ingestion reports. The required Parse signature remains unchanged.
+func ParseWithAnchorsStats(blocks []Block, law Law) ([]Article, ParseStats, error) {
+	articles, dropped, err := parseBlocks(blocks, law)
+	if err != nil {
+		return nil, ParseStats{}, err
+	}
+	return articles, ParseStats{Dropped: dropped}, nil
+}
+
+func parseBlocks(blocks []Block, law Law) ([]Article, int, error) {
+	normalized := make([]Block, len(blocks))
+	for i, block := range blocks {
+		normalized[i] = Block{
+			Text:    normalizeSpace(block.Text),
+			Anchors: append([]string(nil), block.Anchors...),
+		}
+	}
+	if strings.EqualFold(law.Slug, "clt") {
+		normalized = excludeCLTPreamble(normalized)
+	}
+
 	articles := make([]Article, 0, 128)
 	var path [levelCount]string
-	// labelSuffix disambiguates article labels of a second document inside the
-	// same law (ADCT in the CF, the enacting decree in the CLT).
+	// The CF ADCT is a separate article namespace inside the same law.
 	var labelSuffix string
+	seenArticleStart := false
+	dropped := 0
 
 	var current *Article
 	var lines []string
 	var notes []string
-	var revoked bool
 
 	flush := func() {
 		if current == nil {
 			return
 		}
 		content := strings.TrimSpace(strings.Join(lines, "\n"))
-		allNotes := joinNotes(notes)
-		if blank(content) && (revoked || strings.Contains(strings.ToLower(allNotes), "revogado")) {
+		if fullyVetoedOrRevoked(content, notes) {
+			dropped++
 			current = nil
 			lines = nil
 			notes = nil
-			revoked = false
 			return
 		}
+		current.Ordinal = len(articles)
 		current.Content = content
-		current.Notes = allNotes
+		current.Notes = joinNotes(notes)
 		articles = append(articles, *current)
 		current = nil
 		lines = nil
 		notes = nil
-		revoked = false
 	}
 
-	for i := 0; i < len(blocks); i++ {
-		block := strings.TrimSpace(blocks[i])
-		if block == "" {
+	for i := 0; i < len(normalized); i++ {
+		block := normalized[i]
+		if block.Text == "" {
 			continue
 		}
 
-		if suffix, component, ok := documentHeading(block, len(articles) > 0); ok {
+		if suffix, component, ok := documentHeading(block.Text, seenArticleStart, law.Slug); ok {
 			flush()
 			labelSuffix = suffix
 			path = [levelCount]string{}
@@ -122,25 +155,21 @@ func Parse(text, sourceURL string) []Article {
 			continue
 		}
 
-		if heading := headingRE.FindStringSubmatch(block); heading != nil {
+		if heading := headingRE.FindStringSubmatchIndex(block.Text); heading != nil {
 			flush()
-			level := levelFor(heading[1])
-			name, _ := stripNotes(heading[3])
-			if name == "" && i+1 < len(blocks) {
-				// Some headings have the name in a separate block. Do not
-				// consume an article, heading or annotation-only block.
-				next := strings.TrimSpace(blocks[i+1])
-				if next != "" && !headingLabelRE.MatchString(next) && !articleStartRE.MatchString(next) && !noteRE.MatchString(next) {
+			level := levelFor(block.Text[heading[2]:heading[3]])
+			ordinal := block.Text[heading[4]:heading[5]]
+			name, _ := stripNotes(block.Text[heading[1]:])
+			if name == "" && i+1 < len(normalized) {
+				next := normalized[i+1].Text
+				if isHeadingName(next) {
 					name, _ = stripNotes(next)
 					i++
 				}
 			}
-			component := levelTitles[level]
-			if heading[2] != "" {
-				component += " " + heading[2]
-			}
+			component := levelTitles[level] + " " + ordinal
 			if name != "" {
-				component += " " + name
+				component += " — " + name
 			}
 			path[level] = component
 			for j := level + 1; j < levelCount; j++ {
@@ -149,26 +178,29 @@ func Parse(text, sourceURL string) []Article {
 			continue
 		}
 
-		if start := articleStartRE.FindStringSubmatch(block); start != nil {
+		if start := articleStartRE.FindStringSubmatch(block.Text); start != nil {
 			flush()
-			canonical := "Art. " + start[1]
+			seenArticleStart = true
+			rawLabel := "Art. " + start[1]
 			if start[2] != "" {
-				// Source pages mix "º", "°" and "o"; citations use "º".
-				canonical += "º"
+				rawLabel += "-" + start[2]
 			}
-			if start[3] != "" {
-				canonical += "-" + strings.ToUpper(start[3])
+			if labelSuffix == "-ADCT" {
+				rawLabel += "-ADCT"
 			}
-			canonical += labelSuffix
+			canonical := lawref.NormalizeArticle(rawLabel)
+			if canonical == "" {
+				return nil, 0, fmt.Errorf("normalize article label %q in %s", rawLabel, law.Slug)
+			}
+			anchor := articleAnchor(block.Anchors, start[1], start[2], labelSuffix == "-ADCT")
+			sourceLabel := sourceArticleLabel(block.Text, len(start[0]))
 			current = &Article{
 				Article:   canonical,
 				Path:      joinPath(path),
-				SourceURL: sourceURL,
+				SourceURL: articleSourceURL(law.URL, sourceLabel, anchor),
 			}
-			content, found := stripNotes(block[len(start[0]):])
-			if revokedRE.MatchString(content) {
-				revoked = true
-			} else if content != "" {
+			content, found := stripNotes(block.Text[len(start[0]):])
+			if content != "" {
 				lines = append(lines, content)
 			}
 			notes = appendNotes(notes, found)
@@ -178,33 +210,72 @@ func Parse(text, sourceURL string) []Article {
 		if current == nil {
 			continue
 		}
-		content, found := stripNotes(block)
-		if revokedRE.MatchString(content) {
-			revoked = true
-		} else if content != "" {
+		content, found := stripNotes(block.Text)
+		if content != "" {
 			lines = append(lines, content)
 		}
 		notes = appendNotes(notes, found)
 	}
 	flush()
-	return articles
+
+	if err := duplicateArticles(articles, law.Slug); err != nil {
+		return nil, 0, err
+	}
+	return articles, dropped, nil
 }
 
 // documentHeading recognizes document-level divisions inside one Planalto page
 // that restart article numbering. The suffix keeps the stored and cited labels
 // unique; the component replaces the path inherited from the previous document.
-// seenArticle distinguishes the real heading from a table-of-contents entry.
-func documentHeading(block string, seenArticle bool) (suffix, component string, ok bool) {
-	switch {
-	case adctHeadingRE.MatchString(block) && seenArticle:
+func documentHeading(block string, seenArticle bool, slug string) (suffix, component string, ok bool) {
+	if strings.EqualFold(slug, "cf") && adctHeadingRE.MatchString(block) && seenArticle {
 		return "-ADCT", "Ato das Disposições Constitucionais Transitórias", true
-	case cltDecreeRE.MatchString(block) && !seenArticle:
-		return " (Decreto-Lei)", "Decreto-Lei nº 5.452/1943", true
-	case cltCodeRE.MatchString(block) && seenArticle:
-		// The CLT proper starts here; clear the decree suffix and path.
-		return "", "", true
 	}
 	return "", "", false
+}
+
+// excludeCLTPreamble removes the enacting decree that precedes the consolidated
+// CLT on the same Planalto page. Its Art. 1/2 restart numbering and are not part
+// of the CLT corpus; excerpts without both document headings are left intact.
+func excludeCLTPreamble(blocks []Block) []Block {
+	decree := -1
+	for i, block := range blocks {
+		if cltDecreeRE.MatchString(block.Text) {
+			decree = i
+			break
+		}
+	}
+	if decree < 0 {
+		return blocks
+	}
+	for i := decree + 1; i < len(blocks); i++ {
+		if cltCodeRE.MatchString(blocks[i].Text) {
+			return blocks[i+1:]
+		}
+	}
+	return blocks
+}
+
+// isHeadingName accepts the optional next-block heading name from PLAN §6: it
+// must be all uppercase and cannot itself be an article or another heading.
+func isHeadingName(block string) bool {
+	if block == "" || headingLabelRE.MatchString(block) || articleStartRE.MatchString(block) {
+		return false
+	}
+	hasLetter := false
+	for _, r := range block {
+		if unicode.IsLetter(r) {
+			hasLetter = true
+			if !unicode.IsUpper(r) {
+				return false
+			}
+		}
+	}
+	if !hasLetter {
+		return false
+	}
+	content, _ := stripNotes(block)
+	return content != ""
 }
 
 // levelFor maps the (possibly unaccented) heading label to its level.
@@ -243,7 +314,7 @@ func joinPath(path [levelCount]string) string {
 func stripNotes(fragment string) (string, []string) {
 	var found []string
 	cleaned := noteRE.ReplaceAllStringFunc(fragment, func(match string) string {
-		found = append(found, match)
+		found = append(found, normalizeSpace(match))
 		return ""
 	})
 	cleaned = bareVigenciaRE.ReplaceAllStringFunc(cleaned, func(_ string) string {
@@ -258,15 +329,27 @@ func cleanFragment(fragment string) string {
 	return strings.Join(strings.Fields(fragment), " ")
 }
 
-// blank reports whether a fragment has no text left, ignoring whitespace and
-// leftover punctuation such as the period after "(Revogado)".
-func blank(fragment string) bool {
-	for _, r := range fragment {
-		if !unicode.IsSpace(r) && !unicode.IsPunct(r) {
-			return false
+// fullyVetoedOrRevoked reports whether the complete article body consists only
+// of a veto/revocation marker and punctuation after annotations were removed.
+// A bare (Revogado) is itself an annotation, so punctuation-only content plus a
+// revocation note also means the whole article was revoked.
+func fullyVetoedOrRevoked(content string, notes []string) bool {
+	marker := strings.TrimFunc(content, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsPunct(r)
+	})
+	switch strings.ToLower(marker) {
+	case "vetado", "revogado", "revogados":
+		return true
+	}
+	if marker != "" {
+		return false
+	}
+	for _, note := range notes {
+		if strings.HasPrefix(strings.ToLower(note), "(revogad") {
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 func appendNotes(dst, src []string) []string {
@@ -286,5 +369,74 @@ func appendNotes(dst, src []string) []string {
 }
 
 func joinNotes(notes []string) string {
-	return strings.Join(notes, "; ")
+	return strings.Join(notes, "\n")
+}
+
+func duplicateArticles(articles []Article, slug string) error {
+	seen := make(map[string]struct{}, len(articles))
+	duplicates := make([]string, 0)
+	listed := make(map[string]struct{})
+	for _, article := range articles {
+		if _, ok := seen[article.Article]; ok {
+			if _, ok := listed[article.Article]; !ok {
+				duplicates = append(duplicates, article.Article)
+				listed[article.Article] = struct{}{}
+			}
+			continue
+		}
+		seen[article.Article] = struct{}{}
+	}
+	if len(duplicates) == 0 {
+		return nil
+	}
+	return fmt.Errorf("duplicate (article, part) keys in %s: %s (part 0)", slug, strings.Join(duplicates, ", "))
+}
+
+func articleSourceURL(lawURL, sourceLabel, anchor string) string {
+	base := strings.SplitN(lawURL, "#", 2)[0]
+	if anchor != "" {
+		return base + "#" + url.PathEscape(anchor)
+	}
+	return base + "#~:text=" + url.PathEscape(sourceLabel)
+}
+
+// sourceArticleLabel keeps the rendered spelling (for example Art. 1.000 or
+// Art. 7º) for browser text matching, while Article.Article stays canonical.
+func sourceArticleLabel(block string, prefixLen int) string {
+	label := strings.TrimSpace(block[:prefixLen])
+	return strings.TrimRight(label, ".:")
+}
+
+// articleAnchor prefers the source's article-specific name when a block has
+// several aliases, then falls back to the first real anchor in that block.
+func articleAnchor(anchors []string, number, suffix string, adct bool) string {
+	available := make([]string, 0, len(anchors))
+	for _, anchor := range anchors {
+		if anchor = strings.TrimSpace(anchor); anchor != "" {
+			available = append(available, anchor)
+		}
+	}
+	n := strings.ReplaceAll(number, ".", "")
+	letter := strings.ToLower(suffix)
+	candidates := []string{"art" + n + letter}
+	if adct {
+		candidates = []string{
+			"art" + n + letter + "adct",
+			"art" + n + "adct",
+			"adctart" + n + letter,
+			"sadctart" + n + letter,
+			n + letter + "adct",
+		}
+	}
+	for _, candidate := range candidates {
+		for _, anchor := range available {
+			if strings.EqualFold(anchor, candidate) {
+				return anchor
+			}
+		}
+	}
+	if len(available) > 0 {
+		return available[0]
+	}
+	return ""
 }

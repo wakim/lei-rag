@@ -35,6 +35,7 @@ type lawReport struct {
 	Slug      string
 	ShortName string
 	Articles  int
+	Dropped   int
 	Chunks    int
 	Embedded  int
 	Unchanged int
@@ -194,15 +195,17 @@ func ingestLaw(ctx context.Context, d *deps, law planalto.Law) (lawReport, error
 	if err != nil {
 		return report, err
 	}
-	blocks, err := planalto.Blocks(decoded)
+	blocks, err := planalto.BlocksWithAnchors(decoded)
 	if err != nil {
 		return report, err
 	}
-	// Parse still accepts the legacy newline-joined representation.
-	cleaned := strings.Join(blocks, "\n")
-	articles := planalto.Parse(cleaned, law.URL)
+	articles, stats, err := planalto.ParseWithAnchorsStats(blocks, law)
+	if err != nil {
+		return report, err
+	}
 	chunks := rag.ChunkArticles(articles, law, d.cfg.EmbedModel, d.cfg.EmbedDims)
 	report.Articles = len(articles)
+	report.Dropped = stats.Dropped
 	report.Chunks = len(chunks)
 	// The schema keys chunks by (law_id, article, part). Refuse to embed or
 	// write anything if the current parse would collide with itself.
@@ -379,6 +382,7 @@ func printReport(r lawReport) {
 	}
 	fmt.Printf("\nRelatório — %s:\n", r.ShortName)
 	fmt.Printf("  Artigos processados: %d\n", r.Articles)
+	fmt.Printf("  Artigos descartados (vetados/revogados): %d\n", r.Dropped)
 	fmt.Printf("  Chunks gerados: %d\n", r.Chunks)
 	fmt.Printf("  Embeddings criados: %d\n", r.Embedded)
 	fmt.Printf("  Chunks inalterados (sem re-embedding): %d\n", r.Unchanged)

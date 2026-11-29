@@ -12,11 +12,11 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 2 fetch + parse reconciliation — PLAN tasks 2.1–2.5 complete
-- **Next task:** 2.6 Parser (first unchecked); 5.6 is next within Phase 5
+- **Current phase:** Phase 2 fetch + parse reconciliation — PLAN tasks 2.1–2.6 complete
+- **Next task:** 2.7 Chunker (first unchecked); 5.6 is next within Phase 5
 - **In progress:** None
 - **Blocked:** None
-- **Branch:** `phase-2/real-fixtures` (task 2.5)
+- **Branch:** `phase-2/parser` (task 2.6)
 - **Container runtime:** Podman 6.1.4
 - **Database:** PostgreSQL 19 + pgvector 0.8.7, running in `rag-postgres-1`
 - **Compose file:** `compose.yaml`
@@ -53,6 +53,7 @@ Makefile targets on 2026-11-28 (see Recent progress).
 | P2.3 | Done | Structure parser | Hierarchy parser for PARTE / LIVRO / TÍTULO / CAPÍTULO / SEÇÃO / SUBSEÇÃO paths; canonical and suffixed articles; caput, `§`, `§ único`, incisos and alíneas in one article; annotations in separate `notes`; fully revoked articles discarded; official `SourceURL`. Minimal CLI `--law --dry-run`. CDC parsed from cache with no network. Verified 2026-11-28: CDC dry run exit 0 with 130 articles, all with paths and source links, no empty previews; all eight laws parse. See Recent progress for details. |
 | P2.4 | Done | Decode + clean | Reconciled `clean.go` with `Decode([]byte) (string, error)` and `Blocks(html string) ([]string, error)`; kept `CleanText` as a thin compatibility wrapper and preserved parser/dry-run behavior. A 728-byte Windows-1252 fixture verifies `ção` (`E7 E3 6F`), accents, all revoked-text forms, header/script/image removal, NBSP/whitespace normalization, empty-block removal and document order. Focused tests, `make check`, `git diff --check` and the cache-only CDC dry run (130 articles/chunks, zero embeddings/tokens, unreachable proxies, unchanged cache hash) passed. This supersedes the historical no-tests `Removed` entry. |
 | P2.5 | Done | Real fixtures | Added seven binary Windows-1252 excerpts copied byte-for-byte from the existing raw cache: CDC arts. 1–7 and 49, LGPD art. 7 with `<strike>` and `line-through`, CLT around art. 59-A, CC around art. 1.000, CF arts. 249–250 plus the ADCT heading and art. 1, and CDC art. 110 with its quoted block. Every fixture is below 20,000 bytes; required markers, exact source slices, unchanged cache hashes and non-UTF-8 accent bytes were checked programmatically. `go test ./internal/planalto/`, `make check` and `git diff --check` passed without external service calls. |
+| P2.6 | Done | Structure parser | Implemented `Parse([]string, Law)` and the approved anchor-preserving `ParseWithAnchors([]Block, Law)` / `ParseWithAnchorsStats` companions. Blocks are normalized before regex matching; hierarchy names and lower-level clearing, canonical/suffixed/ADCT ids, article bodies, notes, veto/revocation drops and counts, quoted blocks, ordinals, duplicate errors and real-anchor/source-label text-fragment URLs are covered by deterministic fixture tests. `BlocksWithAnchors` retains anchor metadata without changing `Blocks`; ingest uses the anchored stats path and reports dropped articles. The CLT enacting-decree preamble is excluded so every emitted id remains canonical. Added byte-exact cached fixtures for wholly vetoed/revoked articles and the CLT preamble. Portable Go 1.27.4 and GNU Make 4.4.1 from Git Bash: `go test ./internal/planalto/`, `make check` and `git diff --check` passed; no external service, ingest, eval or embedding call was made. |
 
 **Phase exit:** CDC dry run prints about 119 articles with correct paths and clean text; Art. 49 and
 Art. 6 are spot-checked; all eight laws parse without errors. **Verified on 2026-11-28:** the dry run
@@ -156,6 +157,43 @@ link, and the store follow-up shows the rewritten search question.
 
 ## Recent progress
 
+- **2026-11-28 — PLAN task 2.6 complete (Parser):** Replaced the legacy
+  newline-string parser entry point with `Parse(blocks []string, law Law)
+  ([]Article, error)` and added `Ordinal` to `Article`. The parser normalizes
+  blocks before matching, tracks and clears the six hierarchy levels, accepts
+  an uppercase heading name in the next block, normalizes article labels through
+  `lawref.NormalizeArticle`, keeps article bodies together, extracts notes with
+  newline separators, drops wholly vetoed/revoked articles, preserves quoted
+  blocks and CF `-ADCT` articles, and rejects duplicate article keys.
+  - **Source anchors:** the text-only `[]string` contract cannot retain HTML
+    anchors. After explicit approval, `BlocksWithAnchors` now returns
+    `Block{Text, Anchors}` and `ParseWithAnchors` consumes it; `Blocks` and
+    `Parse` remain available with textual-fragment fallback. Fragments retain
+    the source-facing label (`Art. 1.000`) while stored ids stay canonical
+    (`Art. 1000`). Ingest uses the anchored path. PLAN §6 was updated with this
+    decision.
+  - **Dropped articles and CLT preamble:** `ParseWithAnchorsStats` preserves the
+    required public signatures while returning the dropped count used by the
+    ingest report. After explicit approval, the CLT enacting-decree preamble is
+    excluded before parsing, eliminating noncanonical `(Decreto-Lei)` labels;
+    excerpts without both CLT document headings are unchanged.
+  - **Fixtures and coverage:** existing real CDC, LGPD, CLT, CC and CF fixtures
+    cover Art. 49 content/path, Art. 59-A, Art. 1000, Parágrafo único, incisos,
+    alíneas, notes, quoted text, ADCT, duplicates and both source-link forms.
+    User-approved byte-exact cache excerpts add `cdc_art_54_e.htm` (440 bytes,
+    wholly vetoed), `clt_art_235_h.htm` (459 bytes, wholly revoked) and
+    `clt_preamble.htm` (4,813 bytes, enacting decree through the CLT heading).
+  - **Verification:** Go 1.27.4 and GNU Make 4.4.1 from Git Bash, supplied only
+    through the session PATH: `go test ./internal/planalto/` passed;
+    `make check` passed `gofmt`, `go vet ./...`, `go test ./...` and
+    `go build ./...`; `git diff --check` produced no output. Tests make no
+    network, database, LLM or embedding calls; no ingest or eval was run.
+  - **Independent review:** PASS — the first review's source-label fragment,
+    dropped-count reporting, canonical CLT id, direct text-only fallback test and
+    stale-comment findings were resolved; re-review found no remaining issues.
+  - **Next task:** 2.7 Chunker. No chunking, retrieval, evaluation, dependency,
+    schema, prompt, embedding, Compose, `.env`, migration or Makefile change
+    was made.
 - **2026-11-28 — PLAN task 2.5 complete (Real fixtures):** Added seven
   raw Windows-1252 fixtures while preserving `decode_clean.htm`:
   `cdc_arts_1_7.htm` (15,421 bytes), `cdc_art_49.htm` (1,913),

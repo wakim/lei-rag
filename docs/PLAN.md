@@ -201,6 +201,9 @@ The list lives in `backend/data/laws.yaml` (slug, title, short name for citation
   Transitórias* (ADCT), which restarts numbering at Art. 1. **Decision for v1:** keep the ADCT in the
   CF corpus and disambiguate it with `-ADCT` suffixes (for example, `Art. 125-ADCT`). The main CF body
   still ends at Art. 250; ADCT articles form a separate namespace within the same law.
+- **CLT preamble:** the Planalto page starts with the enacting decree's Art. 1/2 before the
+  `CONSOLIDAÇÃO DAS LEIS DO TRABALHO` heading. **Decision for v1:** exclude that preamble from the CLT
+  corpus instead of inventing a noncanonical namespace; excerpts without both headings are unchanged.
 - **Vetoed / revoked articles** look like `Art. 3º (VETADO).` or `Art. 12. (Revogado pela Lei nº …)`.
   They are dropped (see §6 step 4).
 
@@ -352,7 +355,13 @@ ingest [--law cdc] [--refetch] [--dry-run]
    - Remove `<strike>`, `<s>`, `<del>` and any element whose `style` contains `line-through`.
    - Drop header table (brasão / "Presidência da República"), scripts, images.
    - Extract text per `<p>` block, normalize whitespace and NBSP, keep line breaks between blocks.
+     `Blocks` returns the text as `[]string`; `BlocksWithAnchors` additionally retains each block's
+     real `<a name>`/`<a id>` anchors in `Block{Text, Anchors}`.
 4. **Parse structure** (`internal/planalto/parse.go`)
+   - `Parse(blocks []string, law Law) ([]Article, error)` is the text-only contract and uses textual
+     source fragments. `ParseWithAnchors(blocks []Block, law Law)` is the metadata-preserving variant
+     used by ingest so real article anchors can be retained; `ParseWithAnchorsStats` additionally
+     returns the dropped-article count for ingestion reports.
    - Normalize each block first: NBSP → space, collapse runs of whitespace, trim. Run the regexes below
      only on normalized text.
    - Walk blocks in order, tracking the current hierarchy from headings. Levels, highest first:
@@ -373,8 +382,8 @@ ingest [--law cdc] [--refetch] [--dry-run]
      `\((Redação dada|Incluíd[oa]|Acrescid[oa]|Renumerad[oa]|Revogad[oa]|Vide|Vigência|Regulamento|Produção de efeitos?)[^)]*\)`.
      Several notes are joined with `\n`. Then normalize whitespace again.
    - Drop an article if, after removing notes, its text is only the article label plus `(VETADO)`,
-     `VETADO`, `(Revogado)` or `Revogado` (any case, any trailing punctuation). Count dropped articles in
-     the report.
+     `VETADO`, `(Revogado)` or `Revogado` (any case, any trailing punctuation). Count dropped articles
+     through `ParseWithAnchorsStats` and include the count in the ingestion report.
    - Do not treat quoted blocks as new articles (§4). For the CF, keep ADCT articles and append the
      `-ADCT` suffix to their canonical ids (§4).
    - Two chunks with the same `(article, part)` in one law → **return an error** listing them. Never
@@ -382,7 +391,10 @@ ingest [--law cdc] [--refetch] [--dry-run]
    - **Source link:** if the article's block has a real anchor (`<a name="art49">` or similar), set
      `source_url = law.url + "#" + anchor`. Otherwise use a text fragment:
      `law.url + "#:~:text=" + urlencode("Art. 49")` (works in Chromium and Safari; other browsers just
-     open the page). Check a few links by hand per law in phase 2.
+     open the page). The fragment uses the source-facing label (for example `Art. 1.000`), while the
+     stored id remains canonical (`Art. 1000`). `Parse([]string, law)` has no anchor metadata and
+     therefore always uses the fragment fallback; ingest uses `BlocksWithAnchors` +
+     `ParseWithAnchorsStats`. Check a few links by hand per law in phase 2.
 5. **Chunk** (`internal/rag/chunk.go`)
    - Unit = one article. If `content` > ~1,500 tokens (approx. 6,000 chars), split on `§`/inciso
      boundaries into parts (`part = 1..n`), each repeating the caput as a prefix.
@@ -890,9 +902,10 @@ Commands below are written for `backend/` as the working directory unless stated
   small Go test helper or `head -c`/`tail -c`/`dd` on the raw file. `.gitattributes` keeps `testdata/`
   binary.
   *Verify:* `file`/a hex dump shows Windows-1252 bytes (e.g. `E7` for `ç`), not UTF-8 (`C3 A7`).
-- [ ] **2.6 Parser.** `internal/planalto/parse.go`: `Parse(blocks []string, law Law) ([]Article, error)`
+- [x] **2.6 Parser.** `internal/planalto/parse.go`: `Parse(blocks []string, law Law) ([]Article, error)`
   with `Article{Article, Ordinal, Path, Content, Notes, SourceURL}`, following every rule in §6 step 4
-  (source link included).
+  (source link included). `ParseWithAnchors` preserves real source anchors alongside the text-only
+  contract, and `ParseWithAnchorsStats` supplies the dropped-article report count.
   *Verify:* fixture tests assert: CDC Art. 49 content and path; `Art. 7-A`-style ids; `Parágrafo único`
   stays inside its article; incisos stay inside; notes extracted and removed from content; vetoed and
   revoked articles dropped; quoted article not split out; CF keeps ADCT articles with `-ADCT` suffixes;

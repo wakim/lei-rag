@@ -19,15 +19,43 @@ func Decode(data []byte) (string, error) {
 	return string(decoded), nil
 }
 
+// Block is one normalized <p> element. Anchors contains the real name/id
+// anchors found in that block, in document order, so the parser can build
+// article-specific source links without exposing HTML to legal-text consumers.
+type Block struct {
+	Text    string
+	Anchors []string
+}
+
 // Blocks strips Planalto-specific markup from decoded HTML and returns one
 // normalized block per <p> element, in document order. Revoked text
 // (strike/s/del/line-through), the header table, scripts and images are removed.
 // Empty blocks are discarded.
 func Blocks(html string) ([]string, error) {
+	blocks, err := BlocksWithAnchors(html)
+	if err != nil {
+		return nil, err
+	}
+	texts := make([]string, len(blocks))
+	for i, block := range blocks {
+		texts[i] = block.Text
+	}
+	return texts, nil
+}
+
+// BlocksWithAnchors is Blocks with the source anchors retained. Anchor metadata
+// is collected before revoked markup is removed because some Planalto pages put
+// an otherwise empty article anchor inside a line-through span.
+func BlocksWithAnchors(html string) ([]Block, error) {
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
 	if err != nil {
 		return nil, fmt.Errorf("parse Planalto HTML: %w", err)
 	}
+
+	anchorsByNode := make(map[any][]string)
+	doc.Find("p").Each(func(_ int, p *goquery.Selection) {
+		anchorsByNode[p.Get(0)] = blockAnchors(p)
+	})
 
 	removeRevoked(doc)
 	removeHeader(doc)
@@ -39,17 +67,41 @@ func Blocks(html string) ([]string, error) {
 		br.ReplaceWithHtml(" ")
 	})
 
-	blocks := make([]string, 0)
+	blocks := make([]Block, 0)
 	doc.Find("p").Each(func(_ int, p *goquery.Selection) {
 		if block := normalizeSpace(p.Text()); block != "" {
-			blocks = append(blocks, block)
+			blocks = append(blocks, Block{Text: block, Anchors: anchorsByNode[p.Get(0)]})
 		}
 	})
 	return blocks, nil
 }
 
-// CleanText preserves the legacy newline-joined representation used by Parse.
-// New callers should use Blocks to keep block boundaries explicit.
+func blockAnchors(p *goquery.Selection) []string {
+	var anchors []string
+	p.Find("a[name], a[id]").Each(func(_ int, anchor *goquery.Selection) {
+		name, ok := anchor.Attr("name")
+		if !ok {
+			name, _ = anchor.Attr("id")
+		}
+		if name = strings.TrimSpace(name); name != "" {
+			duplicate := false
+			for _, existing := range anchors {
+				if existing == name {
+					duplicate = true
+					break
+				}
+			}
+			if !duplicate {
+				anchors = append(anchors, name)
+			}
+		}
+	})
+	return anchors
+}
+
+// CleanText preserves the legacy newline-joined representation as a
+// compatibility view. New callers should use Blocks to keep block boundaries
+// explicit, or BlocksWithAnchors when source-link metadata is needed.
 func CleanText(html string) (string, error) {
 	blocks, err := Blocks(html)
 	if err != nil {
