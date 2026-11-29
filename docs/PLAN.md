@@ -59,6 +59,7 @@ Use these as minimums when scaffolding; run `go get -u` / `npm outdated` before 
 | CORS | `github.com/gin-contrib/cors` | v1.7.11 | Explicit origin allowlist from config |
 | DB driver | `github.com/jackc/pgx/v5` | v5.13.0 | Connection pool `pgxpool` |
 | Vector types | `github.com/pgvector/pgvector-go` | v0.4.1 | |
+| pgx vector codec | `github.com/pgvector/pgvector-go/pgx` | v0.4.1 | Separate module since pgvector-go v0.4.0; required by the pool's `AfterConnect` registration |
 | Query layer | `github.com/sqlc-dev/sqlc` (CLI) | v1.31.1 | SQL in `.sql` files → typed Go code. No ORM. |
 | Migrations | `github.com/pressly/goose/v3` | v3.30.2 | Same SQL files are sqlc's schema source |
 | HTML parsing | `github.com/PuerkitoBio/goquery` | v1.14.0 | |
@@ -1014,7 +1015,7 @@ Commands below are written for `backend/` as the working directory unless stated
   *Verify:* inspect batching, retry, cancellation, and vector-validation branches in source. Make one
   deliberate real-provider call that embeds `"teste"` and prints `len = 1024`; for a larger manual
   batch, record the observed request grouping. Run `make check` and document the provider output.
-- [ ] **3.2 Store sync.** `internal/rag/ingest.go` (or `cmd/ingest`): the per-law algorithm in §6 step 7,
+- [x] **3.2 Store sync.** `internal/rag/ingest.go` (or `cmd/ingest`): the per-law algorithm in §6 step 7,
   using `Embedder` and the sqlc queries; pgx pool with `AfterConnect` registering pgvector (§5).
   *Verify:* against Podman Postgres with the real provider, run a first sync and record N inserted chunks;
   run a second sync and confirm 0 embeddings and unchanged ids/hashes. In a disposable manual scenario,

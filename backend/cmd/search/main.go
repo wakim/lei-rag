@@ -13,8 +13,6 @@ import (
 	"leirag/internal/llm"
 	"leirag/internal/rag"
 	"leirag/internal/store"
-
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const previewRunes = 300
@@ -55,7 +53,7 @@ func run(ctx context.Context, question string) error {
 		return err
 	}
 
-	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
+	pool, err := store.OpenPool(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return fmt.Errorf("conectar ao banco: %w", err)
 	}

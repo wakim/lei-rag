@@ -5,14 +5,12 @@ package main
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
 	"os"
 	"strings"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	pgvector "github.com/pgvector/pgvector-go"
@@ -44,8 +42,8 @@ type lawReport struct {
 	DryRun    bool
 }
 
-// deps groups the process-wide dependencies passed to each law. It is built
-// once per run and never mutated concurrently.
+// deps groups the process-wide dependencies passed to each law. Sync
+// dependencies are initialized lazily once, after the first duplicate-key guard.
 type deps struct {
 	cfg      config.Config
 	fetcher  planalto.Fetcher
@@ -104,6 +102,11 @@ func run(ctx context.Context, slug string, dryRun, refetch bool) error {
 		dryRun:  dryRun,
 		refetch: refetch,
 	}
+	defer func() {
+		if d.pool != nil {
+			d.pool.Close()
+		}
+	}()
 	// Dry-run is parser/cache-only: no config, database or provider is needed.
 	if !dryRun {
 		cfg, err := config.Load()
@@ -116,22 +119,7 @@ func run(ctx context.Context, slug string, dryRun, refetch bool) error {
 		if err := cfg.RequireLLM(); err != nil {
 			return err
 		}
-		pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
-		if err != nil {
-			return fmt.Errorf("conectar ao banco: %w", err)
-		}
-		defer pool.Close()
-		if err := pool.Ping(ctx); err != nil {
-			return fmt.Errorf("verificar conexão com o banco: %w", err)
-		}
-		embedder, err := llm.NewOpenCodeEmbedder(cfg)
-		if err != nil {
-			return err
-		}
 		d.cfg = cfg
-		d.pool = pool
-		d.queries = store.New(pool)
-		d.embedder = embedder
 	}
 
 	var failed []string
@@ -166,7 +154,7 @@ func selectLaws(laws []planalto.Law, slug string) ([]planalto.Law, error) {
 }
 
 // validateUniqueKeys rejects duplicate (article, part) keys before any
-// provider call or database write. A parser regression that repeats an
+// database or provider work for the law. A parser regression that repeats an
 // article label must fail loudly instead of silently overwriting rows.
 func validateUniqueKeys(chunks []rag.Chunk, slug string) error {
 	seen := make(map[chunkKey]struct{}, len(chunks))
@@ -177,6 +165,28 @@ func validateUniqueKeys(chunks []rag.Chunk, slug string) error {
 		}
 		seen[key] = struct{}{}
 	}
+	return nil
+}
+
+// openSyncDeps opens the database and constructs the provider client once,
+// after the current law has passed the duplicate-key guard.
+func openSyncDeps(ctx context.Context, d *deps) error {
+	pool, err := store.OpenPool(ctx, d.cfg.DatabaseURL)
+	if err != nil {
+		return fmt.Errorf("conectar ao banco: %w", err)
+	}
+	if err := pool.Ping(ctx); err != nil {
+		pool.Close()
+		return fmt.Errorf("verificar conexão com o banco: %w", err)
+	}
+	embedder, err := llm.NewOpenCodeEmbedder(d.cfg)
+	if err != nil {
+		pool.Close()
+		return err
+	}
+	d.pool = pool
+	d.queries = store.New(pool)
+	d.embedder = embedder
 	return nil
 }
 
@@ -217,8 +227,22 @@ func ingestLaw(ctx context.Context, d *deps, law planalto.Law) (lawReport, error
 		printDryRun(law, articles, chunks)
 		return report, nil
 	}
+	if d.pool == nil {
+		if err := openSyncDeps(ctx, d); err != nil {
+			return report, err
+		}
+	}
 
-	existing, err := existingChunks(ctx, d.queries, law.Slug)
+	lawID, err := d.queries.UpsertLaw(ctx, store.UpsertLawParams{
+		Slug:      law.Slug,
+		Title:     law.Title,
+		ShortName: law.ShortName,
+		Url:       law.URL,
+	})
+	if err != nil {
+		return report, fmt.Errorf("salvar lei %s: %w", law.Slug, err)
+	}
+	existing, err := existingChunks(ctx, d.queries, lawID)
 	if err != nil {
 		return report, err
 	}
@@ -235,25 +259,18 @@ func ingestLaw(ctx context.Context, d *deps, law planalto.Law) (lawReport, error
 		return report, fmt.Errorf("provedor retornou %d vetores para %d textos", len(vectors), len(inputs))
 	}
 
-	if err := persistLaw(ctx, d, law, planned, inputIndex, vectors, &report); err != nil {
+	if err := persistLaw(ctx, d, lawID, planned, inputIndex, vectors, &report); err != nil {
 		return report, err
 	}
 	return report, nil
 }
 
-// existingChunks reads the current hashes (and row ids) of a law. A law that
-// has never been indexed simply has no existing chunks.
-func existingChunks(ctx context.Context, q *store.Queries, slug string) (map[chunkKey]existingChunk, error) {
-	lawID, err := q.GetLawIDBySlug(ctx, slug)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return map[chunkKey]existingChunk{}, nil
-		}
-		return nil, fmt.Errorf("buscar lei %s: %w", slug, err)
-	}
+// existingChunks reads the current hashes (and row ids) of an upserted law.
+// A law that has never been indexed simply has no existing chunks.
+func existingChunks(ctx context.Context, q *store.Queries, lawID int32) (map[chunkKey]existingChunk, error) {
 	rows, err := q.GetChunkHashes(ctx, lawID)
 	if err != nil {
-		return nil, fmt.Errorf("buscar hashes de %s: %w", slug, err)
+		return nil, fmt.Errorf("buscar hashes da lei %d: %w", lawID, err)
 	}
 	existing := make(map[chunkKey]existingChunk, len(rows))
 	for _, row := range rows {
@@ -286,47 +303,25 @@ func planChunks(chunks []rag.Chunk, existing map[chunkKey]existingChunk) ([]plan
 	return planned, inputs, inputIndex
 }
 
-// persistLaw writes the law and all of its chunks in one transaction. Any
-// failure rolls back both the law row and every chunk write for that law.
-func persistLaw(ctx context.Context, d *deps, law planalto.Law, planned []plannedChunk,
+// persistLaw writes all chunk changes and fetched_at for one law in one
+// transaction. UpsertLaw and embedding have already happened; any failure
+// rolls back every chunk write and the fetched_at update for that law.
+func persistLaw(ctx context.Context, d *deps, lawID int32, planned []plannedChunk,
 	inputIndex map[int]int, vectors [][]float32, report *lawReport) error {
 	tx, err := d.pool.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("iniciar transação de %s: %w", law.Slug, err)
+		return fmt.Errorf("iniciar transação de %s: %w", report.Slug, err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }() // no-op after a successful commit
 	q := store.New(tx)
 
-	lawID, err := q.UpsertLaw(ctx, store.UpsertLawParams{
-		Slug:      law.Slug,
-		Title:     law.Title,
-		ShortName: law.ShortName,
-		Url:       law.URL,
-	})
-	if err != nil {
-		return fmt.Errorf("salvar lei %s: %w", law.Slug, err)
-	}
-
 	keepIDs := make([]int64, 0, len(planned))
+	// Changed/new chunks are upserted first, in parsed corpus order.
 	for i, p := range planned {
-		chunk := p.chunk
 		if p.id != 0 {
-			// Unchanged hash: keep the stored vector, refresh metadata only.
-			if err := q.UpdateChunkMetadata(ctx, store.UpdateChunkMetadataParams{
-				ID:          p.id,
-				Ordinal:     chunk.Ordinal,
-				Path:        chunk.Path,
-				Content:     chunk.Content,
-				Notes:       nullable(chunk.Notes),
-				EmbedText:   chunk.EmbedText,
-				ContentHash: chunk.ContentHash,
-			}); err != nil {
-				return fmt.Errorf("atualizar metadados de %s: %w", chunk.Article, err)
-			}
-			keepIDs = append(keepIDs, p.id)
-			report.Unchanged++
 			continue
 		}
+		chunk := p.chunk
 		pos, ok := inputIndex[i]
 		if !ok || pos < 0 || pos >= len(vectors) {
 			return fmt.Errorf("vetor ausente para %s (parte %d)", chunk.Article, chunk.Part)
@@ -351,19 +346,43 @@ func persistLaw(ctx context.Context, d *deps, law planalto.Law, planned []planne
 		report.Embedded++
 	}
 
+	// Unchanged chunks keep their stored vectors and only refresh metadata.
+	for _, p := range planned {
+		if p.id == 0 {
+			continue
+		}
+		chunk := p.chunk
+		if err := q.UpdateChunkMetadata(ctx, store.UpdateChunkMetadataParams{
+			ID:          p.id,
+			Ordinal:     chunk.Ordinal,
+			Path:        chunk.Path,
+			Content:     chunk.Content,
+			Notes:       nullable(chunk.Notes),
+			EmbedText:   chunk.EmbedText,
+			ContentHash: chunk.ContentHash,
+		}); err != nil {
+			return fmt.Errorf("atualizar metadados de %s: %w", chunk.Article, err)
+		}
+		keepIDs = append(keepIDs, p.id)
+		report.Unchanged++
+	}
+
 	deleted, err := q.DeleteStaleChunks(ctx, store.DeleteStaleChunksParams{
 		LawID:   lawID,
 		Column2: keepIDs,
 	})
 	if err != nil {
-		return fmt.Errorf("remover chunks obsoletos de %s: %w", law.Slug, err)
+		return fmt.Errorf("remover chunks obsoletos de %s: %w", report.Slug, err)
 	}
 	report.Deleted = deleted
 
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("confirmar transação de %s: %w", law.Slug, err)
+	if err := q.UpdateLawFetchedAt(ctx, lawID); err != nil {
+		return fmt.Errorf("atualizar fetched_at de %s: %w", report.Slug, err)
 	}
-	slog.Info("law persisted", "slug", law.Slug, "embedded", report.Embedded,
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("confirmar transação de %s: %w", report.Slug, err)
+	}
+	slog.Info("law persisted", "slug", report.Slug, "embedded", report.Embedded,
 		"unchanged", report.Unchanged, "deleted", deleted)
 	return nil
 }

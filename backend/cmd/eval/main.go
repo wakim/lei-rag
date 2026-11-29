@@ -14,7 +14,6 @@ import (
 	"leirag/internal/rag"
 	"leirag/internal/store"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"go.yaml.in/yaml/v4"
 )
 
@@ -79,7 +78,7 @@ func run(ctx context.Context, path string) error {
 		return err
 	}
 
-	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
+	pool, err := store.OpenPool(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return fmt.Errorf("conectar ao banco: %w", err)
 	}

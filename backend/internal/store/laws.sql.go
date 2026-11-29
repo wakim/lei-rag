@@ -106,14 +106,25 @@ func (q *Queries) ListLaws(ctx context.Context) ([]ListLawsRow, error) {
 	return items, nil
 }
 
+const updateLawFetchedAt = `-- name: UpdateLawFetchedAt :exec
+UPDATE laws
+SET fetched_at = now()
+WHERE id = $1
+`
+
+// Mark a successful law sync inside the same transaction as its chunk writes.
+func (q *Queries) UpdateLawFetchedAt(ctx context.Context, id int32) error {
+	_, err := q.db.Exec(ctx, updateLawFetchedAt, id)
+	return err
+}
+
 const upsertLaw = `-- name: UpsertLaw :one
-INSERT INTO laws (slug, title, short_name, url, fetched_at)
-VALUES ($1, $2, $3, $4, now())
+INSERT INTO laws (slug, title, short_name, url)
+VALUES ($1, $2, $3, $4)
 ON CONFLICT (slug) DO UPDATE SET
   title      = EXCLUDED.title,
   short_name = EXCLUDED.short_name,
-  url        = EXCLUDED.url,
-  fetched_at = EXCLUDED.fetched_at
+  url        = EXCLUDED.url
 RETURNING id
 `
 
@@ -124,8 +135,8 @@ type UpsertLawParams struct {
 	Url       string
 }
 
-// Insert or update a law by its stable Planalto slug. fetched_at is set to the
-// time of the upsert so the ingest report can show when the law was fetched.
+// Insert or update a law by its stable Planalto slug before reading its chunk
+// hashes. fetched_at is written in the same transaction as the chunk changes.
 func (q *Queries) UpsertLaw(ctx context.Context, arg UpsertLawParams) (int32, error) {
 	row := q.db.QueryRow(ctx, upsertLaw,
 		arg.Slug,

@@ -12,14 +12,14 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 2 fetch + parse reconciliation complete — task 3.1 embeddings client verified under the no-automated-tests policy
-- **PLAN checklist:** 17 complete, 24 open (41 total)
-- **Next task:** 3.2 Store sync (Wave 2 revalidation)
+- **Current phase:** Phase 3 embed + store reconciliation complete — task 3.2 store sync verified and task 3.3 confirmed with current evidence
+- **PLAN checklist:** 18 complete, 23 open (41 total)
+- **Next task:** 4.1 Eval set (Wave 3 revalidation)
 - **In progress:** None
 - **Blocked:** None
-- **Branch:** `main` (task 3.1 integrated; only `main` remains locally and remotely)
+- **Branch:** `main` (task 3.2 integrated; only `main` remains locally and remotely)
 - **Container runtime:** Podman 6.1.4
-- **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (left stopped after read-only inspection)
+- **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (left stopped after real sync and SQL inspection; `rag_pgdata` preserved)
 - **Compose file:** `compose.yaml`
 - **Persistent volume:** `rag_pgdata`
 - **Local tooling:** No system-wide Go install; checks use the portable Go 1.27.4 toolchain at
@@ -158,6 +158,227 @@ link, and the store follow-up shows the rewritten search question.
 ---
 
 ## Recent progress
+
+- **2026-11-29 — PLAN task 3.2 verification complete (Store sync):**
+  - **Baseline:** clean `main` and `origin/main` both pointed at
+    `999217282796e68a8eeaee721430f24ec7726a43`. Work stayed directly on `main` as
+    requested; no branch or merge was created. The checklist started at 17 complete,
+    24 open (41 total), with 3.2 as the first unchecked task.
+  - **Source reconciliation:** `cmd/ingest/main.go` now follows PLAN §6 step 7 in
+    order: validate duplicate `(article, part)` keys; lazily open/ping the pool;
+    `UpsertLaw`; `GetChunkHashes`; split unchanged from changed/new by hash; embed
+    only changed/new before opening a transaction; in one transaction per law,
+    upsert changed/new chunks, refresh unchanged metadata, delete stale chunks with
+    every kept id, update `laws.fetched_at`, and commit. Errors return through the
+    deferred rollback. `report.Tokens` is assigned from the real
+    `Usage.PromptTokens`. The dry-run return remains before config, pool, provider,
+    and all database work.
+  - **Divergences corrected:** the old pool used `pgxpool.New` without vector type
+    registration, and `UpsertLaw` ran inside the post-embedding transaction. A shared
+    `internal/store/pool.go` now uses `pgxpool.ParseConfig` +
+    `pgxpool.NewWithConfig` and sets `AfterConnect` to
+    `pgxvec.RegisterTypes(ctx, conn)` for every connection. `cmd/ingest`, `cmd/api`,
+    `cmd/search`, and `cmd/eval` all use this pool helper. `UpsertLaw` no longer writes
+    `fetched_at`; the new sqlc query `UpdateLawFetchedAt` writes it in the chunk
+    transaction. The duplicate guard now also precedes the initial pool ping, not
+    just provider calls and writes.
+  - **Dependency decision:** pgvector-go v0.4.1 moved its pgx adapter into the
+    separate `github.com/pgvector/pgvector-go/pgx` module. The first pre-provider
+    `make check` therefore exited 2 with `no required module provides package
+    github.com/pgvector/pgvector-go/pgx`. After explicit user approval, the exact
+    command `go get github.com/pgvector/pgvector-go/pgx@v0.4.1` exited 0; the module
+    and its `github.com/x448/float16 v0.8.4` transitive dependency were recorded in
+    `go.mod`/`go.sum`, and PLAN §2 now lists the adapter. `go mod tidy` exited 0.
+    No substitute codec or fake was introduced.
+  - **Review:** an independent read-only review first found the startup ping before
+    the duplicate guard. Lazy pool initialization fixed it; the follow-up review
+    reported no findings. A second pre-provider compile attempt exposed a missing
+    `pgxpool` type import, which was corrected before the successful check.
+  - **Scope preserved:** no migration or schema change; no change to article
+    parsing, chunking, `embed_text`, hash construction, retrieval, HTTP API, model,
+    dimensions, base URL, or the `Embedder` contract. `UpdateChunkMetadata` still
+    intentionally omits `source_url` under PLAN §5. sqlc-generated
+    `internal/store/laws.sql.go` was refreshed with `make sqlc` (exit 0).
+  - **Execution environment:** unless noted otherwise, commands ran from
+    `C:\Users\wakim\Projects\rag\backend` through
+    `C:\Program Files\Git\bin\bash.exe --noprofile --norc` with:
+
+    ```bash
+    export PATH="/c/Users/wakim/AppData/Local/Temp/opencode/gotoolchain/go/bin:/c/Users/wakim/AppData/Local/Microsoft/WinGet/Packages/ezwinports.make_Microsoft.Winget.Source_8wekyb3d8bbwe/bin:$PATH"
+    export GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local
+    ```
+
+    `go version` printed `go version go1.27.4 windows/amd64`; GNU Make printed
+    `4.4.1`. The approved dependency download temporarily used
+    `GOPROXY=https://proxy.golang.org,direct GOSUMDB=sum.golang.org`; all later Go
+    commands were offline with the environment above.
+  - **Infrastructure:** `make db-up` and `make migrate` both exited 0. PostgreSQL
+    reported `19.0`, pgvector `0.8.7`, and goose versions 0/1/2 applied. The initial
+    database held 8 laws and 3,266 historical chunks: CC 956, CDC 130, CF 427,
+    CLT 836, CP 416, ECA 330, Inquilinato 91, LGPD 80. There were zero duplicate
+    `(law_id, article, part)` keys, null embeddings, wrong dimensions, malformed
+    hashes, null required fields, or bad part sequences. The historical corpus
+    fingerprint was `ff9957d66635fabeab4be598396e19a5`.
+  - **Cache-only dry run:** `go run ./cmd/ingest --dry-run` exited 0 with invalid
+    proxies, config variables unset, no `--refetch`, eight `cache hit` log lines,
+    and 4,304 chunk lines. Its report was:
+
+    ```text
+    cf: 411 artigos, 0 descartados, 427 chunks, 0 embeddings, 0 inalterados, 0 removidos, 0 tokens (dry-run: nenhum embedding)
+    cdc: 118 artigos, 12 descartados, 118 chunks, 0 embeddings, 0 inalterados, 0 removidos, 0 tokens (dry-run: nenhum embedding)
+    clt: 837 artigos, 175 descartados, 837 chunks, 0 embeddings, 0 inalterados, 0 removidos, 0 tokens (dry-run: nenhum embedding)
+    cc: 2018 artigos, 63 descartados, 2018 chunks, 0 embeddings, 0 inalterados, 0 removidos, 0 tokens (dry-run: nenhum embedding)
+    cp: 412 artigos, 10 descartados, 412 chunks, 0 embeddings, 0 inalterados, 0 removidos, 0 tokens (dry-run: nenhum embedding)
+    lgpd: 73 artigos, 6 descartados, 74 chunks, 0 embeddings, 0 inalterados, 0 removidos, 0 tokens (dry-run: nenhum embedding)
+    eca: 327 artigos, 2 descartados, 329 chunks, 0 embeddings, 0 inalterados, 0 removidos, 0 tokens (dry-run: nenhum embedding)
+    inquilinato: 89 artigos, 2 descartados, 89 chunks, 0 embeddings, 0 inalterados, 0 removidos, 0 tokens (dry-run: nenhum embedding)
+    ```
+
+  - **Read-only hash preflight:** a temporary observation-only `cmd/storepreflight`
+    command used the production fetcher/parser/chunker and sqlc hash queries. It
+    constructed no embedder, made no provider call, and performed no write. It
+    exited 0 and compared `qwen3-embedding-8b` / 1024-dimensional planned hashes
+    with persisted hashes:
+
+    | Law | Planned | Existing | Unchanged | Changed existing | New | To embed | To delete |
+    |---|---:|---:|---:|---:|---:|---:|---:|
+    | CF | 427 | 427 | 129 | 278 | 20 | 298 | 20 |
+    | CDC | 118 | 130 | 0 | 109 | 9 | 118 | 21 |
+    | CLT | 837 | 836 | 8 | 815 | 14 | 829 | 13 |
+    | CC | 2,018 | 956 | 0 | 954 | 1,064 | 2,018 | 2 |
+    | CP | 412 | 416 | 0 | 403 | 9 | 412 | 13 |
+    | LGPD | 74 | 80 | 0 | 66 | 8 | 74 | 14 |
+    | ECA | 329 | 330 | 0 | 319 | 10 | 329 | 11 |
+    | Inquilinato | 89 | 91 | 0 | 80 | 9 | 89 | 11 |
+    | **Total** | **4,304** | **3,266** | **137** | **3,024** | **1,143** | **4,167** | **105** |
+
+    This was 96.8% of the planned corpus and effectively a full re-embed. The run
+    stopped before the provider and requested approval, including a clearly
+    labelled reference estimate of about one million tokens. The user explicitly
+    approved **4.167 reembeddings**. No provider call or database write had occurred
+    before that approval.
+  - **First real sync:** `make ingest` (no `--refetch`) exited 0 and printed:
+
+    ```text
+    cf: 411 artigos, 0 descartados, 427 chunks, 298 embeddings, 129 inalterados, 20 removidos, 135269 tokens
+    cdc: 118 artigos, 12 descartados, 118 chunks, 118 embeddings, 0 inalterados, 21 removidos, 28132 tokens
+    clt: 837 artigos, 175 descartados, 837 chunks, 829 embeddings, 8 inalterados, 13 removidos, 199393 tokens
+    cc: 2018 artigos, 63 descartados, 2018 chunks, 2018 embeddings, 0 inalterados, 2 removidos, 315784 tokens
+    cp: 412 artigos, 10 descartados, 412 chunks, 412 embeddings, 0 inalterados, 13 removidos, 91336 tokens
+    lgpd: 73 artigos, 6 descartados, 74 chunks, 74 embeddings, 0 inalterados, 14 removidos, 22855 tokens
+    eca: 327 artigos, 2 descartados, 329 chunks, 329 embeddings, 0 inalterados, 11 removidos, 71165 tokens
+    inquilinato: 89 artigos, 2 descartados, 89 chunks, 89 embeddings, 0 inalterados, 11 removidos, 19155 tokens
+    TOTAL laws=8 embedded=4167 unchanged=137 deleted=105 tokens=883089
+    ```
+
+    These are real provider `prompt_tokens`, not estimates. A repeat read-only
+    preflight then showed all 4,304 persisted hashes unchanged and zero planned
+    embeddings/deletions. Manual SQL confirmed per-law counts exactly matching the
+    dry run, zero duplicates/nulls/wrong dimensions/malformed hashes, all vectors
+    1024-dimensional, valid part sequences, and non-null `fetched_at` for all laws.
+  - **Second sync:** a second `make ingest` exited 0 and printed:
+
+    ```text
+    cf: 411 artigos, 0 descartados, 427 chunks, 0 embeddings, 427 inalterados, 0 removidos, 0 tokens
+    cdc: 118 artigos, 12 descartados, 118 chunks, 0 embeddings, 118 inalterados, 0 removidos, 0 tokens
+    clt: 837 artigos, 175 descartados, 837 chunks, 0 embeddings, 837 inalterados, 0 removidos, 0 tokens
+    cc: 2018 artigos, 63 descartados, 2018 chunks, 0 embeddings, 2018 inalterados, 0 removidos, 0 tokens
+    cp: 412 artigos, 10 descartados, 412 chunks, 0 embeddings, 412 inalterados, 0 removidos, 0 tokens
+    lgpd: 73 artigos, 6 descartados, 74 chunks, 0 embeddings, 74 inalterados, 0 removidos, 0 tokens
+    eca: 327 artigos, 2 descartados, 329 chunks, 0 embeddings, 329 inalterados, 0 removidos, 0 tokens
+    inquilinato: 89 artigos, 2 descartados, 89 chunks, 0 embeddings, 89 inalterados, 0 removidos, 0 tokens
+    TOTAL laws=8 embedded=0 unchanged=4304 deleted=0 tokens=0
+    ```
+
+    Fingerprints over ordered `id:content_hash:embedding::text` were identical
+    before/after (`diff -u` exit 0): CC `b885028f038359d77154d7a0a7aa5352`,
+    CDC `4f8c39d1692f297f0e8a23e03a854bb1`, CF
+    `e711e16388bdd485ef3cd71005c28f9c`, CLT
+    `7f4cadb71d02e26e6f83772f987ab437`, CP
+    `ace85c5a8d0e40b0bf1a3013abe92193`, ECA
+    `281ae1913e4fda49d800b8ffbbaa933f`, Inquilinato
+    `2ef6eacfd3a0390ff8d900cb88b34752`, LGPD
+    `e1b0bacfd36e613b6a263907260a988c`; corpus
+    `1d57e011eadd900075cc1eca020f4cc5`.
+  - **Disposable one-chunk scenario (Inquilinato Art. 1):**
+    - The external backup was 97,424 bytes with SHA-256
+      `3a5d4ffd818321995b99baf599bf78f4bf727427d8f1f2254d6ae5d8f5638ce4`.
+      Replacing only `pelo disposto nesta lei` with `pelo estabelecido nesta lei`
+      produced 97,428 bytes / SHA-256
+      `0892ad0556beaed1f7546b94685b8f440c8b86a0335f4e0ca8c0c907b91fdde2`.
+      The cache-only dry run still reported 89 articles/chunks and showed the
+      changed Art. 1 preview. Read-only preflight found exactly one changed hash.
+    - `make ingest ARGS="--law inquilinato"` exited 0:
+      `inquilinato: 89 artigos, 2 descartados, 89 chunks, 1 embeddings, 88 inalterados, 0 removidos, 229 tokens`.
+      SQL kept id 7348, changed the Art. 1 hash to
+      `c7f161c4f59438a3d8d697be38eb03d402ab1dc21d3f699d2641f6a6a3267bfd`, and
+      changed its embedding MD5 to `e0657590582a2bda2c44ebf7ee9cd50a`.
+    - Removing the complete Art. 1 HTML block produced 96,057 bytes / SHA-256
+      `f9b178c703dfe9468993ce0ddccc41d710e46cf208e7da06a5f0a5927af3ea94`.
+      The dry run reported 88 articles/chunks and no Art. 1 line; preflight found
+      exactly one stale id. A first inspection wrapper exited 1 only because
+      `grep -c` correctly found zero Art. 1 lines; the dry-run command itself
+      exited 0, and the wrapper was rerun safely with exit 0.
+    - `make ingest ARGS="--law inquilinato"` exited 0:
+      `inquilinato: 88 artigos, 2 descartados, 88 chunks, 0 embeddings, 88 inalterados, 1 removidos, 0 tokens`.
+      SQL confirmed 88 rows, zero Art. 1 rows, zero duplicates, and contiguous
+      ordinals 0–87.
+    - The external backup was copied back. `cmp` exited 0; size and SHA-256 again
+      were 97,424 bytes and the original hash. The restored dry run reported 89
+      articles/chunks. `make ingest ARGS="--law inquilinato"` exited 0:
+      `inquilinato: 89 artigos, 2 descartados, 89 chunks, 1 embeddings, 88 inalterados, 0 removidos, 228 tokens`.
+      Art. 1 was reinserted with new id 7438 and the original content hash
+      `4878032b6043d267b501ed7c21f204f432051f28f2a43be576381d80ce143de3`.
+      The id change is expected after a real stale deletion; all other 88 rows
+      retained their ids and hashes.
+    - A final full `make ingest` exited 0 with 0 embeddings, 4,304 unchanged,
+      0 deletions, and 0 tokens. Read-only preflight again found every cached hash
+      unchanged. Compared with the pre-scenario fingerprint, only Inquilinato and
+      the corpus aggregate changed (expected because Art. 1 was deleted and
+      reinserted); the other seven law fingerprints remained identical. The final
+      Inquilinato fingerprint was `14b62578598f6600bb47b31873df646d`, and the final
+      corpus fingerprint was `6fe8b51c3343bc631720f7b8c92c13f9`.
+    - Total real provider usage for the entire task was **883,546 prompt tokens**:
+      883,089 in the first full sync, 229 for the modification, 228 for restoration,
+      and zero in all skip-only runs.
+  - **Final SQL/cache integrity:** 8 laws / 4,304 chunks; per-law counts CC 2,018,
+    CDC 118, CF 427, CLT 837, CP 412, LGPD 74, ECA 329, Inquilinato 89. There were
+    zero duplicate keys, null embeddings, wrong dimensions, malformed hashes, null
+    required fields, bad part sequences, bad article-ordinal ranges, shared
+    ordinals across different articles, inconsistent ordinals within an article,
+    orphan chunks, or laws with null `fetched_at`. `vector_dims(embedding)` returned
+    only `1024` for all 4,304 rows. All eight cache SHA-256 and byte-count manifests
+    matched the pre-task manifests (`diff -u` exits 0), and no cache temporary file
+    remained. The final full-sync fingerprint diff also exited 0.
+  - **Static verification after cleanup:** from `backend/` through the explicit Git
+    Bash executable and offline environment above:
+
+    | Command | Observed output | Exit code |
+    |---|---|---:|
+    | `gofmt -l .` | no output | 0 |
+    | `go vet ./...` | no output | 0 |
+    | `go build ./...` | no output | 0 |
+    | `make check` | `go vet ./...`, `go build ./...` | 0 |
+    | `git diff --check` | no output | 0 |
+
+  - **Isolation and cleanup:** no automated test, `go test`, `make test`,
+    `make test-integration`, Vitest/Jest/Playwright suite, test-only fixture,
+    golden, fake, or replacement assertion was created or run. No eval was run and
+    `docs/EVAL_LOG.md` was unchanged. No Planalto request or `--refetch` occurred;
+    every ingest logged a cache hit. The only external content calls were the
+    approved OpenCode embeddings and the approved Go module download; Git push is
+    the requested delivery step. The temporary `backend/cmd/storepreflight/`
+    observer and all disposable scripts/logs under
+    `C:\Users\wakim\AppData\Local\Temp\opencode\store-sync-20261129-9992172`
+    were removed after evidence transcription. No `.env` or `OPENCODE_API_KEY`
+    value was opened directly, printed, committed, or logged.
+  - **Shutdown:** `make db-down` exited 0; `podman ps` showed no running
+    `rag-postgres-1`, and `podman volume exists rag_pgdata` exited 0. The persistent
+    volume was not removed or reset.
+  - **Result:** PLAN §13 task 3.2 is complete. Task 3.3 remains checked and now has
+    current full-sync evidence. The checklist is **18 complete, 23 open (41 total)**;
+    the first unchecked task is **4.1 Eval set**. All historical backlog entries
+    remain unchanged.
 
 - **2026-11-29 — PLAN task 3.1 verification complete (Embeddings client):**
   - **Baseline:** clean `main` and `origin/main` both pointed at

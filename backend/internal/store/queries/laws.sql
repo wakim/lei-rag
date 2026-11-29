@@ -1,19 +1,24 @@
--- Insert or update a law by its stable Planalto slug. fetched_at is set to the
--- time of the upsert so the ingest report can show when the law was fetched.
+-- Insert or update a law by its stable Planalto slug before reading its chunk
+-- hashes. fetched_at is written in the same transaction as the chunk changes.
 -- name: UpsertLaw :one
-INSERT INTO laws (slug, title, short_name, url, fetched_at)
-VALUES ($1, $2, $3, $4, now())
+INSERT INTO laws (slug, title, short_name, url)
+VALUES ($1, $2, $3, $4)
 ON CONFLICT (slug) DO UPDATE SET
   title      = EXCLUDED.title,
   short_name = EXCLUDED.short_name,
-  url        = EXCLUDED.url,
-  fetched_at = EXCLUDED.fetched_at
+  url        = EXCLUDED.url
 RETURNING id;
 
 -- Find an already indexed law before embedding, so the read of existing chunk
 -- hashes does not have to wait for (or share) the write transaction.
 -- name: GetLawIDBySlug :one
 SELECT id FROM laws WHERE slug = $1;
+
+-- Mark a successful law sync inside the same transaction as its chunk writes.
+-- name: UpdateLawFetchedAt :exec
+UPDATE laws
+SET fetched_at = now()
+WHERE id = $1;
 
 -- Laws and aliases loaded at API startup for article lookup.
 -- name: ListLaws :many
