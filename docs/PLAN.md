@@ -926,7 +926,7 @@ Commands below are written for `backend/` as the working directory unless stated
   `Art. 1.000` → `Art. 1000`. Review the duplicate-id error path in source and confirm the ingest
   duplicate guard is reached before provider/database work. Record the dry-run observations and run
   `make check`; do not create fixtures.
-- [ ] **2.7 Chunker.** `internal/rag/chunk.go`:
+- [x] **2.7 Chunker.** `internal/rag/chunk.go`:
   `ChunkArticles(articles []Article, law Law, model string, dims int) []Chunk`, §6 step 5.
   Go types and functions share a package namespace, so the existing `ChunkArticles` name is retained
   alongside `type Chunk`; model and dimensions are required by the §5 `content_hash`.

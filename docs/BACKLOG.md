@@ -12,14 +12,14 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 2 fetch + parse reconciliation — task 2.4 verified under the no-automated-tests policy
-- **PLAN checklist:** 13 complete, 28 open (41 total)
-- **Next task:** 2.7 Chunker (first unchecked)
+- **Current phase:** Phase 2 fetch + parse reconciliation — task 2.7 verified under the no-automated-tests policy
+- **PLAN checklist:** 14 complete, 27 open (41 total)
+- **Next task:** 2.8 `cmd/ingest --dry-run` (first unchecked)
 - **In progress:** None
 - **Blocked:** None
-- **Branch:** `phase-2/decode-clean-verification` (created from `main` at `54b36d4` after task 2.2 integration)
+- **Branch:** `phase-2/chunker-verification` (created from `main` at `2918e90`)
 - **Container runtime:** Podman 6.1.4
-- **Database:** PostgreSQL 19 + pgvector 0.8.7, running in `rag-postgres-1`
+- **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (left stopped after read-only inspection)
 - **Compose file:** `compose.yaml`
 - **Persistent volume:** `rag_pgdata`
 - **Local tooling:** No system-wide Go install; checks use the portable Go 1.27.4 toolchain at
@@ -158,6 +158,221 @@ link, and the store follow-up shows the rewritten search question.
 ---
 
 ## Recent progress
+
+- **2026-11-29 — PLAN task 2.7 verification complete (Chunker):**
+  - **Baseline and branch:** clean `main` and `origin/main` both pointed at
+    `2918e9021cfa3bd1427193105b102eefbd6fae67`. From the repository root,
+    `git switch -c phase-2/chunker-verification main` created the requested branch
+    from that base. No merge or push to `main` was made.
+  - **Source inspection:** `backend/internal/rag/chunk.go` already satisfies the
+    PLAN §6 step 5 contract, so no production code or chunking decision changed.
+    `ChunkArticles` iterates articles and parts in source order, uses the
+    zero-based article position as `Ordinal`, emits `Part = 0` for one-piece
+    articles and contiguous `1..n` parts for split articles, and copies
+    `Article`, `Path`, `Notes` and `SourceURL` to every part. `EmbedText` is built
+    with the exact `fmt.Sprintf("%s (%s) > %s — %s: %s", ...)` format.
+    `ContentHash` is SHA-256 over length-prefixed `embed_text`, `model` and
+    `dims`, with unsigned 8-byte big-endian lengths. `splitArticle` keeps
+    articles at or below 6,000 bytes whole, finds the caput before the first
+    safe boundary, packs whole `§`/`Parágrafo único`/inciso/alínea units, prefixes
+    every piece with exactly one caput, and leaves an oversized unit or an
+    article with no safe boundary whole rather than cutting mid-unit.
+    `cmd/ingest/main.go:206` supplies the configured model/dimensions in a real
+    ingest. Its dry-run branch bypasses config, PostgreSQL and provider setup;
+    dry-run hashes are neither printed nor persisted. The temporary inspector
+    below supplied the planned model/dimensions through environment variables
+    solely to print the production hash inputs and outputs.
+  - **Blocked-network environment and cache:** all Go commands ran from
+    `C:\Users\wakim\Projects\rag\backend` through
+    `C:\Program Files\Git\bin\bash.exe --noprofile --norc`. The process PATH
+    contained `C:\Users\wakim\AppData\Local\Temp\opencode\gotoolchain\go\bin`
+    and the GNU Make 4.4.1 WinGet package `bin` directory. The exact environment
+    block was:
+
+    ```bash
+    export PATH="/c/Users/wakim/AppData/Local/Temp/opencode/gotoolchain/go/bin:/c/Users/wakim/AppData/Local/Microsoft/WinGet/Packages/ezwinports.make_Microsoft.Winget.Source_8wekyb3d8bbwe/bin:$PATH"
+    export GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local
+    export HTTP_PROXY=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 ALL_PROXY=http://127.0.0.1:9
+    export http_proxy=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9 all_proxy=http://127.0.0.1:9
+    export NO_PROXY= no_proxy=
+    ```
+
+    Dry runs additionally used `unset DATABASE_URL OPENCODE_API_KEY
+    OPENCODE_BASE_URL`. Before and after verification, CDC, CF and ECA cache
+    sizes/hashes were unchanged: CDC 170,672 bytes /
+    `850e5d6d5051cc43c25eb6f47a91cccf0f14ce0fbc2d65a6e96656241cf229e7`;
+    CF 1,847,715 bytes /
+    `3500db74f05147ae21c15428c2c38fd3c6272871fe1d94c905910d563bee6170`;
+    ECA 534,570 bytes /
+    `ca55fe4f92ca9c0c24e8e6ad8c2afb3e4c751dfb02da74fef855f6d4c47302c1`.
+    `sha256sum data/raw/cdc.htm data/raw/cf.htm data/raw/eca.htm` and
+    `wc -c data/raw/cdc.htm data/raw/cf.htm data/raw/eca.htm` printed the same
+    values before and after, exit 0. No `--refetch` was used and no cache was
+    deleted.
+  - **Required dry runs:** each command below used the environment above and
+    printed its explicit exit code:
+
+    | Command | Observed relevant output | Exit code |
+    |---|---|---:|
+    | `go run ./cmd/ingest --law cdc --dry-run` | `INFO cache hit slug=cdc path=data\raw\cdc.htm`; report: 118 processed articles, 12 dropped, 118 chunks, 0 embeddings, 0 unchanged, 0 deleted, 0 dry-run tokens. | 0 |
+    | `go run ./cmd/ingest --law cf --dry-run` | `INFO cache hit slug=cf path=data\raw\cf.htm`; then `normalize article label "Art. 18-A-ADCT" in cf` and `falha ao processar 1 de 1 leis: cf`. The failure is in the parser/normalizer before chunking and belongs to another task; it was not corrected. | 1 |
+    | `go run ./cmd/ingest --law eca --dry-run` | `INFO cache hit slug=eca path=data\raw\eca.htm`; report: 328 processed articles, 1 dropped, 330 chunks, 0 embeddings, 0 unchanged, 0 deleted, 0 dry-run tokens. | 0 |
+
+    Cache-hit logs plus `fetch.go:64-69` confirm the download branch was not
+    reached. ECA supplied the successful real long-article path after the CF
+    parser limitation. The current dry-run article listing format is a 2.8
+    concern and was not changed here.
+  - **Temporary read-only inspector:** created `backend/cmd/chunkinspect/main.go`,
+    which only read `data/laws.yaml` and existing raw caches, called the
+    production decoder/parser/chunker, and printed observations. It contained
+    no assertions, fixtures, fakes, test harness, network, database or provider
+    I/O. `gofmt -w cmd/chunkinspect/main.go` exited 0. The exact summary command
+    was `EMBED_MODEL=qwen3-embedding-8b EMBED_DIMS=1024 go run ./cmd/chunkinspect
+    -mode summary`, exit 0. Selected output:
+
+    ```text
+    CONFIG model="qwen3-embedding-8b" dims=1024 target_bytes=6000
+    SUMMARY law=cf parse_error="normalize article label \"Art. 18-A-ADCT\" in cf"
+    SUMMARY law=cdc articles=118 chunks=118 split_articles=0 part_zero=118 oversized_unsplit=0 oversized_parts=0
+    SUMMARY law=clt parse_error="duplicate (article, part) keys in clt: Art. 58-A, Art. 373-A, Art. 448-A, Art. 627-A, Art. 642-A (part 0)"
+    SUMMARY law=cc articles=2018 chunks=2018 split_articles=0 part_zero=2018 oversized_unsplit=0 oversized_parts=0
+    SUMMARY law=cp articles=414 chunks=414 split_articles=0 part_zero=414 oversized_unsplit=0 oversized_parts=0
+    SUMMARY law=lgpd parse_error="duplicate (article, part) keys in lgpd: Art. 5 (part 0)"
+    SPLIT law=eca article=Art. 52 ordinal=58 parts=2 part_numbers=[1 2] ordinals=[58 58] bytes=[5897 1930] runes=[5687 1860] over_target=[- -]
+    SPLIT law=eca article=Art. 101 ordinal=117 parts=2 part_numbers=[1 2] ordinals=[117 117] bytes=[5744 581] runes=[5508 561] over_target=[- -]
+    SUMMARY law=eca articles=328 chunks=330 split_articles=2 part_zero=326 oversized_unsplit=0 oversized_parts=0
+    SUMMARY law=inquilinato articles=89 chunks=89 split_articles=0 part_zero=89 oversized_unsplit=0 oversized_parts=0
+    ```
+
+    The CLT/LGPD duplicate errors and the CF normalizer error are pre-existing
+    parser issues outside 2.7. No historical count was substituted for a
+    current failing parse.
+  - **Real short and long examples:** the exact detail commands were
+    `EMBED_MODEL=qwen3-embedding-8b EMBED_DIMS=1024 go run ./cmd/chunkinspect -mode detail -law cdc -article "Art. 6"`,
+    `EMBED_MODEL=qwen3-embedding-8b EMBED_DIMS=1024 go run ./cmd/chunkinspect -mode detail -law eca -article "Art. 52"`, and
+    `EMBED_MODEL=qwen3-embedding-8b EMBED_DIMS=1024 go run ./cmd/chunkinspect -mode detail -law eca -article "Art. 101"`; each exited 0. Selected fields:
+
+    | Law / article | Ordinal | Part | Content bytes | Content runes | Caput count | First line after caput |
+    |---|---:|---:|---:|---:|---|
+    | CDC Art. 6 | 5 | 0 | 2,433 | 2,329 | 1 | `I - a proteção da vida...` |
+    | ECA Art. 52 | 58 | 1 | 5,897 | 5,687 | 1 | `I - a pessoa ou casal estrangeiro...` |
+    | ECA Art. 52 | 58 | 2 | 1,930 | 1,860 | 1 | `§ 8 o Antes de transitada em julgado...` |
+    | ECA Art. 101 | 117 | 1 | 5,744 | 5,508 | 1 | `I - encaminhamento aos pais...` |
+    | ECA Art. 101 | 117 | 2 | 581 | 561 | 1 | `§ 12. Terão acesso ao cadastro...` |
+
+    Every ECA part has `caput_exact_prefix=true`, `caput_count=1`, the same
+    article ordinal, and a contiguous part number. Reconstructing the ordered
+    units after removing the repeated caput produced the same byte/rune counts
+    and SHA-256 as the source after its caput: ECA Art. 52
+    `e7c102ab2ec7d1bb38c0d2053ec939e4b004c0d4dd569dcd6f2be1c3117f9f96`
+    (7,584 bytes / 7,314 runes) and ECA Art. 101
+    `195a26aabc5e6d87630450df4cea38db1d3125494b6626a0c5ead073d8e866e3`
+    (6,050 bytes / 5,798 runes). No unit was cut. All split parts were below
+    6,000 bytes.
+  - **Exact `embed_text` and hash examples:** the inspector printed the complete
+    strings. A compact persisted short example was CDC Art. 61, ordinal 68,
+    `part = 0`, 182 content bytes / 177 characters:
+
+    ```text
+    Código de Defesa do Consumidor (Lei 8.078/1990) (CDC) > Título II Das Infrações Penais — Art. 61: Constituem crimes contra as relações de consumo previstas neste código, sem prejuízo do disposto no Código Penal e leis especiais, as condutas tipificadas nos artigos seguintes.
+    ```
+
+    Its persisted `content_hash` was
+    `bef20a222293e71876af5ac7ed0bc918a94e94101e22137e62674f18f9d5863f`.
+    The complete current ECA Art. 101 part 2 string was:
+
+    ```text
+    ECA (Lei 8.069/1990) (ECA) > Parte Especial > Título II > Capítulo II — Art. 101: Verificada qualquer das hipóteses previstas no art. 98, a autoridade competente poderá determinar, dentre outras, as seguintes medidas:
+    § 12. Terão acesso ao cadastro o Ministério Público, o Conselho Tutelar, o órgão gestor da Assistência Social e os Conselhos Municipais dos Direitos da Criança e do Adolescente e da Assistência Social, aos quais incumbe deliberar sobre a implementação de políticas públicas que permitam reduzir o número de crianças e adolescentes afastados do convívio familiar e abreviar o período de permanência em programa de acolhimento familiar ou institucional.
+    ```
+
+    Current hashes printed by the inspector were CDC Art. 6 part 0
+    `07526979955e73f306dddda512b4043187242c5c7ba3d4d61c3305fe1a0a5c0a`,
+    ECA Art. 52 parts 1/2
+    `a4892273f8441d6937d65617e5931117f13955439000e2c0c8cf3ec16590da65` /
+    `205b13ce46c8cc73d7fde540c145bdd47d8452466a683ecdbf549a9f4406dc64`,
+    and ECA Art. 101 parts 1/2
+    `3e01673959a65099470f8f7fccc2ce5dcf2ca16a77c3336c6769b4aa346cc93a` /
+    `47cf2fea6b5a561127e8504c9d514a0d937a0ea06da1839575317553cdf49e8b`.
+    For ECA Art. 101 part 2 the printed hash input lengths were `[667 18 4]`
+    (`embed_text`, model, decimal dimensions), matching the length-prefixed
+    hash contract.
+  - **Read-only PostgreSQL evidence:** `rag-postgres-1` was initially stopped.
+    It was started only to run `psql` `SELECT` inspections and stopped again;
+    no ingest, DDL, DML, embedding or provider call was made. Persisted counts
+    were CF 427, CDC 130, CLT 836, CC 956, CP 416, LGPD 80, ECA 330 and
+    Inquilinato 91 chunks. These are historical rows from the earlier real
+    ingest and were not forced to match the current parser/dry-run counts.
+    Selected stored observations:
+    - CDC Art. 61: `ordinal = 68`, `part = 0`, 182 bytes / 177 characters,
+      `embedding_dims = 1024`, and the exact short `embed_text` above.
+    - ECA Art. 101: `ordinal = 117`, parts `[1,2]`, 5,744/581 bytes and
+      5,508/561 characters, one caput per part, `embedding_dims = 1024`. The
+      stored path is the older, more verbose parser path; the stored
+      `embed_text` exactly follows that stored path/article/content. Current
+      inspector hashes therefore differ where current parser metadata differs.
+    - CF Art. 5º: `ordinal = 4`, parts `[1,2,3]`, 5,905/5,953/2,683 bytes,
+      one caput per part. The first unit after the repeated caput was inciso
+      `I -`, alínea `a)`, and inciso `LXXI -`, respectively. Historical ECA
+      Art. 52 also split before inciso `VI -`. These real rows cover the
+      inciso/alínea boundary branches in addition to the current ECA `§`
+      splits.
+    - The only persisted contents above 6,000 bytes were CF Art. 250
+      (`ordinal = 272`, `part = 0`, 11,182 bytes / 10,916 characters, 7 lines)
+      and CLT Art. 922 (`ordinal = 835`, `part = 0`, 20,145 bytes / 19,356
+      characters, 445 lines). A line scan found zero starts matching `§`,
+      `Parágrafo único`, inciso or alínea in either. Both were correctly kept
+      whole rather than cut mid-unit. Their hashes were
+      `fe38701e7aa7692a68ec2de240b01299f5c793a087eba50e6f8963da0a0500c7` and
+      `391894fa585c0cdf18a0ac2001188373b19b810bab82a0df5175e2cbb24c1a0d`.
+
+    Exact database commands included:
+
+    ```bash
+    podman start rag-postgres-1
+    podman inspect --format '{{.State.Status}} {{.State.Health.Status}}' rag-postgres-1
+    podman exec rag-postgres-1 psql -U rag -d rag -v ON_ERROR_STOP=1 -P pager=off -c "SELECT l.slug, count(*) AS chunks FROM laws l JOIN chunks c ON c.law_id = l.id GROUP BY l.slug ORDER BY l.slug;"
+    podman exec rag-postgres-1 psql -U rag -d rag -v ON_ERROR_STOP=1 -P pager=off -c "SELECT l.slug, c.article, c.ordinal, c.part, octet_length(c.content) AS content_bytes, length(c.content) AS content_chars, octet_length(c.embed_text) AS embed_bytes, c.content_hash FROM chunks c JOIN laws l ON l.id = c.law_id WHERE octet_length(c.content) > 6000 ORDER BY l.slug, c.ordinal, c.part;"
+    podman exec rag-postgres-1 psql -U rag -d rag -v ON_ERROR_STOP=1 -P pager=off -c "WITH selected AS (SELECT l.slug, c.article, c.part, c.ordinal, c.content, split_part(c.content, chr(10), 1) AS caput FROM chunks c JOIN laws l ON l.id=c.law_id WHERE (l.slug='cf' AND c.article='Art. 5º') OR (l.slug='eca' AND c.article='Art. 52')) SELECT slug, article, ordinal, part, octet_length(content) AS content_bytes, length(content) AS content_chars, (length(content)-length(replace(content, caput, '')))/length(caput) AS caput_count, left(substring(content FROM strpos(content, chr(10))+1), 120) AS first_line_after_caput FROM selected ORDER BY slug, ordinal, part;"
+    podman exec rag-postgres-1 psql -U rag -d rag -v ON_ERROR_STOP=1 -P pager=off -c "WITH selected AS (SELECT l.slug, c.article, c.part, c.ordinal, c.content FROM chunks c JOIN laws l ON l.id=c.law_id WHERE octet_length(c.content)>6000), lines AS (SELECT s.*, row_number() OVER (PARTITION BY s.slug ORDER BY n) AS line_no, left(line, 140) AS preview FROM selected s CROSS JOIN LATERAL regexp_split_to_table(s.content, E'\\n') WITH ORDINALITY AS t(line,n)) SELECT slug, article, part, ordinal, count(*) AS lines, count(*) FILTER (WHERE preview ~ '^§') AS paragraph_starts, count(*) FILTER (WHERE preview ~* '^parágrafo único') AS unique_paragraph_starts, count(*) FILTER (WHERE preview ~ '^[IVXLCDM]{1,6}[[:space:]]*[-–—]') AS inciso_starts, count(*) FILTER (WHERE preview ~ '^[a-z][)][[:space:]]') AS alinea_starts FROM lines GROUP BY slug, article, part, ordinal ORDER BY slug;"
+    podman exec rag-postgres-1 psql -U rag -d rag -v ON_ERROR_STOP=1 -P pager=off -x -c "SELECT l.title, l.short_name, c.article, c.ordinal, c.part, c.path, octet_length(c.content) AS content_bytes, length(c.content) AS content_chars, c.content, c.embed_text, c.content_hash, vector_dims(c.embedding) AS embedding_dims FROM chunks c JOIN laws l ON l.id=c.law_id WHERE l.slug='cdc' AND c.article='Art. 61' AND c.part=0;"
+    podman exec rag-postgres-1 psql -U rag -d rag -v ON_ERROR_STOP=1 -P pager=off -x -c "SELECT l.slug, c.article, c.ordinal, c.part, c.path, c.notes, c.source_url, octet_length(c.content) AS content_bytes, length(c.content) AS content_chars, octet_length(c.embed_text) AS embed_bytes, c.content, c.embed_text, c.content_hash, vector_dims(c.embedding) AS embedding_dims FROM chunks c JOIN laws l ON l.id=c.law_id WHERE l.slug='eca' AND c.article='Art. 101' AND c.part IN (1,2) ORDER BY c.part;"
+    podman stop rag-postgres-1
+    ```
+
+    Focused `SELECT` queries also printed complete `content`, `embed_text`,
+    `content_hash`, notes/source URL and `vector_dims(embedding)` for CDC
+    Art. 6º/Art. 61 and ECA Art. 52/Art. 101; all exited 0. The container was
+    observed `exited` after the final stop.
+  - **Isolation and cleanup:** no Planalto/browser request, LLM/provider call,
+    embedding, full re-embed, eval, real ingest, database write or automated
+    test was performed. `docs/EVAL_LOG.md` was not changed. The agent did not
+    open, inspect or print `.env` or any secret. After inspection,
+    `backend/cmd/chunkinspect/` was removed; `test ! -e cmd/chunkinspect`
+    printed `inspector_removed=0`, exit 0. The read-only search
+    `find internal -type f \( -name "*_test.go" -o -path "*/testdata/*" -o
+    -name "*.golden" \) -print` printed no paths, exit 0. Git status was clean
+    before documentation edits, and cache hashes remained unchanged.
+  - **Static verification after cleanup:** from `backend/`, through the explicit
+    Git Bash executable and environment above, Go resolved to
+    `go1.27.4 windows/amd64` and GNU Make to 4.4.1.
+
+    | Command | Observed output | Exit code |
+    |---|---|---:|
+    | `gofmt -l .` | no output | 0 |
+    | `go vet ./...` | no output | 0 |
+    | `go build ./...` | no output | 0 |
+    | `make check` | `go vet ./...`, `go build ./...` | 0 |
+    | `git diff --check` | no output | 0 |
+
+    No `go test`, `make test`, `make test-integration`, Vitest/Jest/Playwright,
+    fixture, golden, fake or replacement assertion was created or run.
+  - **Result:** PLAN §13 task 2.7 is complete. The checklist is now **14
+    complete, 27 open (41 total)** and the first unchecked task is **2.8
+    `cmd/ingest --dry-run`**. Only `docs/PLAN.md` and `docs/BACKLOG.md` changed;
+    all historical backlog/audit entries were preserved. Chunking, embed text,
+    hash semantics, parser behavior, retrieval, `docs/EVAL_LOG.md`, dependencies,
+    schema, prompts and infrastructure were untouched.
 
 - **2026-11-29 — PLAN task 2.4 verification complete (Decode + clean):**
   - **Baseline and branch:** the orchestrator had already integrated task 2.2, so clean `main` and
