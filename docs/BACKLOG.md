@@ -12,12 +12,12 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 1 setup reconciliation — task 1.3 reopened under the no-automated-tests policy
-- **PLAN checklist:** 10 complete, 31 open (41 total)
-- **Next task:** 1.3 Config loader (first unchecked); 2.2 is next within Phase 2
+- **Current phase:** Phase 1 setup reconciliation — task 1.3 verified under the no-automated-tests policy
+- **PLAN checklist:** 11 complete, 30 open (41 total)
+- **Next task:** 2.2 Canonical article ids (first unchecked)
 - **In progress:** None
 - **Blocked:** None
-- **Branch:** `chore/remove-tests` (verification-policy migration; no commit made)
+- **Branch:** `phase-1/config-verification` (config verification; no commit made)
 - **Container runtime:** Podman 6.1.4
 - **Database:** PostgreSQL 19 + pgvector 0.8.7, running in `rag-postgres-1`
 - **Compose file:** `compose.yaml`
@@ -672,6 +672,157 @@ link, and the store follow-up shows the rewritten search question.
   corrected the SSE and not-found wording, added an explicit 5.2 Verify step, refreshed the backlog
   status and made `make check` run `go test ./...`. Code, schema and retrieval behavior were not
   changed; their remaining gaps stay open under the existing §13 reconciliation tasks.
+- **2026-11-28 — PLAN task 1.3 verification complete (Config loader; no commit):**
+  Reopened task 1.3 was verified without automated tests or production-code changes. The existing
+  `backend/internal/config/config.go` satisfies PLAN §§11 and 13. Work stayed on
+  `phase-1/config-verification`, created from clean `main` at
+  `6d5dde95587c222e3d0fcc4e05234995def79471`; no commit, merge or push was made.
+  - **Temporary inspector and isolation:** created uncommitted
+    `backend/cmd/configinspect/main.go`, which called `config.Load()`, printed every Config field
+    individually with its type, printed only `OpenCodeAPIKey present (bool)`, and printed
+    `RequireDB()` / `RequireLLM()` for the loaded Config, `Config{}` and
+    `Config{DatabaseURL:" "}`. It contained no assertions, network/database I/O or test harness.
+    Through `C:\Program Files\Git\bin\bash.exe`, with Go 1.27.4 and GNU Make 4.4.1 supplied only in
+    the session PATH, `gofmt -w cmd/configinspect/main.go`, `go build -o
+    <temp>/bin/configinspect.exe ./cmd/configinspect` and `go build -o <temp>/bin/api.exe ./cmd/api`
+    each exited 0. `go version` printed `go1.27.4 windows/amd64`; `make --version` printed
+    `GNU Make 4.4.1`.
+  - **Clean execution directory:** `<temp>` was
+    `C:\Users\wakim\AppData\Local\Temp\opencode\config-verification-20261128-6d5dde9`, with an
+    initially empty `clean/` directory outside the repository. `.env` existence checks (never file
+    contents) reported absence in `clean/`, `<temp>/`, `Temp\opencode`, `Temp`, `Local`, `AppData`,
+    the user home, `Users` and `C:\`. Every inspector/API execution used `env -i` from `clean/`; no
+    synthetic `.env` was created. The real `.env` was not opened or printed by the agent, and no
+    real secret was supplied to an execution.
+  - **Defaults, no environment (`env -i ../bin/configinspect.exe`):** exit 0; stderr empty.
+    Stdout was:
+
+    ```text
+    Load error: <nil>
+    DatabaseURL (string) = "postgres://rag:rag@localhost:5432/rag?sslmode=disable"
+    OpenCodeAPIKey present (bool) = false
+    OpenCodeBaseURL (string) = "https://opencode.ai/inference/go/openai/v1/"
+    EmbedModel (string) = "qwen3-embedding-8b"
+    EmbedDims (int) = 1024
+    EmbedQueryInstruction (string) = "Dada uma pergunta sobre legislação brasileira, encontre os artigos de lei que a respondam"
+    ChatModel (string) = "hy4-flash-free"
+    CondenseModel (string) = "hy4-flash-free"
+    HistoryTurns (int) = 4
+    TopK (int) = 6
+    MinScore (float64) = 0.35
+    RetrieveCandidates (int) = 20
+    RRFK (int) = 60
+    APIAddr (string) = ":8080"
+    CORSAllowedOrigins ([]string) = ["http://localhost:3000"]
+    LogLevel (string) = "info"
+    LawsFile (string) = "data/laws.yaml"
+    RequireDB error: <nil>
+    RequireLLM error: missing required LLM configuration: OPENCODE_API_KEY
+    Config{}.RequireDB error: missing required database configuration: DATABASE_URL
+    Config{}.RequireLLM error: missing required LLM configuration: OPENCODE_API_KEY, OPENCODE_BASE_URL
+    Config{DatabaseURL:" "}.RequireDB error: missing required database configuration: DATABASE_URL
+    Config{DatabaseURL:" "}.RequireLLM error: missing required LLM configuration: OPENCODE_API_KEY, OPENCODE_BASE_URL
+    ```
+
+  - **All 17 fictitious backend overrides (`env -i`):** exit 0; stderr empty. The input used
+    `DATABASE_URL=postgres://fictitious:fictitious@127.0.0.1:1/fictitious?sslmode=disable`,
+    `OPENCODE_API_KEY=<valor fictício omitido>` (non-empty fictitious value supplied),
+    `OPENCODE_BASE_URL=https://example.invalid/opencode/v1/`,
+    `EMBED_MODEL=fictitious-embed-model`, `EMBED_DIMS=768`,
+    `EMBED_QUERY_INSTRUCTION=Fictitious query instruction`,
+    `CHAT_MODEL=fictitious-chat-model`, `CONDENSE_MODEL=fictitious-condense-model`,
+    `HISTORY_TURNS=7`, `TOP_K=9`, `MIN_SCORE=0.625`, `RETRIEVE_CANDIDATES=33`, `RRF_K=17`,
+    `API_ADDR=:18080`, `CORS_ALLOWED_ORIGINS=  https://one.example  ,  https://two.example  `,
+    `LOG_LEVEL=debug` and `LAWS_FILE=data/fictitious-laws.yaml`. Stdout confirmed each string,
+    `int`, `float64` and `[]string` value/type exactly; key presence was `true` without printing
+    the key; CORS became `["https://one.example" "https://two.example"]`; both loaded
+    `RequireDB error` and `RequireLLM error` were `<nil>`. The direct empty/space Config errors
+    were the same as in the defaults block above.
+  - **Empty-value semantics:** `env -i CHAT_MODEL=fictitious-chat-model CONDENSE_MODEL=
+    EMBED_QUERY_INSTRUCTION= ../bin/configinspect.exe` exited 0 with empty stderr and printed
+    `ChatModel (string) = "fictitious-chat-model"`, `CondenseModel (string) =
+    "fictitious-chat-model"` and `EmbedQueryInstruction (string) = ""`. Other fields retained
+    their defaults; `RequireDB` was nil and `RequireLLM` named `OPENCODE_API_KEY`.
+  - **Invalid numeric conversions:** each command ran individually under `env -i`, exited 1 and
+    had empty stderr. Stdout began with the exact `Load error` below and then repeated the direct
+    `Config{}` / `Config{DatabaseURL:" "}` errors shown above:
+
+    | Assignment | Observed Load error |
+    |---|---|
+    | `EMBED_DIMS=abc` | `invalid EMBED_DIMS="abc": strconv.Atoi: parsing "abc": invalid syntax` |
+    | `HISTORY_TURNS=abc` | `invalid HISTORY_TURNS="abc": strconv.Atoi: parsing "abc": invalid syntax` |
+    | `TOP_K=abc` | `invalid TOP_K="abc": strconv.Atoi: parsing "abc": invalid syntax` |
+    | `MIN_SCORE=abc` | `invalid MIN_SCORE="abc": strconv.ParseFloat: parsing "abc": invalid syntax` |
+    | `RETRIEVE_CANDIDATES=abc` | `invalid RETRIEVE_CANDIDATES="abc": strconv.Atoi: parsing "abc": invalid syntax` |
+    | `RRF_K=abc` | `invalid RRF_K="abc": strconv.Atoi: parsing "abc": invalid syntax` |
+
+  - **Validation boundaries:** each assignment ran individually under `env -i`; stderr was empty
+    in every case. Rejected cases exited 1 with the exact Load error below; accepted cases exited
+    0 with `Load error: <nil>`, the observed field value and otherwise default output.
+
+    | Assignment | Exit | Observed result |
+    |---|---:|---|
+    | `EMBED_DIMS=0` | 1 | `EMBED_DIMS must be greater than 0, got 0` |
+    | `EMBED_DIMS=-1` | 1 | `EMBED_DIMS must be greater than 0, got -1` |
+    | `TOP_K=0` | 1 | `TOP_K must be greater than 0, got 0` |
+    | `TOP_K=-1` | 1 | `TOP_K must be greater than 0, got -1` |
+    | `MIN_SCORE=-0.01` | 1 | `MIN_SCORE must be between 0 and 1, got -0.01` |
+    | `MIN_SCORE=1.01` | 1 | `MIN_SCORE must be between 0 and 1, got 1.01` |
+    | `MIN_SCORE=NaN` | 1 | `MIN_SCORE must be between 0 and 1, got NaN` |
+    | `MIN_SCORE=0` | 0 | `MinScore (float64) = 0` |
+    | `MIN_SCORE=1` | 0 | `MinScore (float64) = 1` |
+
+  - **CORS validation:** each assignment ran individually under `env -i`; stderr was empty in
+    every case. Rejected cases exited 1 with the exact Load error below; the valid case exited 0
+    with `Load error: <nil>` and the trimmed slice shown.
+
+    | Assignment | Exit | Observed result |
+    |---|---:|---|
+    | `CORS_ALLOWED_ORIGINS=*` | 1 | `CORS_ALLOWED_ORIGINS must not contain wildcards: "*"` |
+    | `CORS_ALLOWED_ORIGINS=https://one.example,*` | 1 | `CORS_ALLOWED_ORIGINS must not contain wildcards: "*"` |
+    | `CORS_ALLOWED_ORIGINS=` | 1 | `CORS_ALLOWED_ORIGINS must contain at least one origin` |
+    | `CORS_ALLOWED_ORIGINS=   ` | 1 | `CORS_ALLOWED_ORIGINS must contain at least one origin` |
+    | `CORS_ALLOWED_ORIGINS=, ,` | 1 | `CORS_ALLOWED_ORIGINS must contain at least one origin` |
+    | `CORS_ALLOWED_ORIGINS=  https://one.example  ,  https://two.example  ` | 0 | `CORSAllowedOrigins ([]string) = ["https://one.example" "https://two.example"]` |
+
+  - **Real `cmd/api` startup failures:** the compiled production binary ran from the same clean
+    directory under `env -i`. All three scenarios had empty stdout, exit 1 and the exact stderr
+    below. No valid API scenario was run, so startup never reached PostgreSQL or the provider.
+
+    | Scenario | Observed stderr |
+    |---|---|
+    | no variables | `Erro: missing required LLM configuration: OPENCODE_API_KEY` |
+    | `TOP_K=abc` | `Erro: invalid TOP_K="abc": strconv.Atoi: parsing "abc": invalid syntax` |
+    | `CORS_ALLOWED_ORIGINS=*` | `Erro: CORS_ALLOWED_ORIGINS must not contain wildcards: "*"` |
+
+  - **Source inspection — `.env` discovery and precedence:** `readDotEnv` uses `godotenv.Read`
+    without mutating the process environment. `findDotEnv` checks the current directory and then
+    each parent, returns the first non-directory `.env`, treats absence as success and reports
+    stat/read errors. `env.lookup` checks `os.LookupEnv` first, so an explicitly present environment
+    value wins over the file even when empty. `stringWithEmptyOverride` preserves an explicitly
+    empty query instruction; integer/float parsers name invalid keys; CSV parsing trims entries,
+    drops empty entries and validates empty lists/wildcards. These branches were inspected
+    manually; no synthetic `.env` or automated precedence assertion was created.
+  - **Out-of-scope Makefile observation:** `backend/Makefile` protects only non-empty values whose
+    origin is `environment` before `-include ../.env`. An explicitly empty process variable can
+    therefore be replaced by a non-empty `.env` value under make, unlike direct `config.Load`,
+    where presence alone wins. This was recorded only; the Makefile was not changed.
+  - **No external I/O or secrets:** all override credentials/URLs were fictitious; the inspector
+    printed key presence only. No database, provider, Planalto or other network call was made. The
+    API failures occurred during Load/required-setting checks, before pool creation. No secret,
+    `.env` content or full Config dump was logged.
+  - **Cleanup:** removed `backend/cmd/configinspect/` and the entire temporary root, including
+    both binaries and all stdout/stderr logs. Existence checks printed
+    `inspector_removed=true` and `temporary_artifacts_removed=true`; `git status --short --branch`
+    then showed only `## phase-1/config-verification` with no artifacts.
+  - **Static verification after cleanup:** commands ran from `backend/` through the explicit Git
+    Bash executable with the portable Go/GNU make PATH above. `gofmt -l .` → no output, exit 0;
+    `go vet ./...` → no output, exit 0; `go build ./...` → no output, exit 0; `make check` →
+    printed `go vet ./...` and `go build ./...`, exit 0; `git diff --check` → no output, exit 0.
+    No automated test command was run.
+  - **Result:** PLAN checklist is now **11 complete, 30 open (41 total)**. Task 1.3 is complete;
+    the next checkbox is **2.2 Canonical article ids**. No production code, dependency, schema,
+    prompt, retrieval setting, Makefile or historical P1.3/P1.5 entry changed.
 
 ---
 
