@@ -964,7 +964,7 @@ Commands below are written for `backend/` as the working directory unless stated
   confirm parts stay within the ~6,000-character target; indivisible units or articles without a safe
   boundary may exceed it and must be recorded rather than cut mid-unit. Record the report/database
   observations and run `make check`; do not create synthetic fixtures.
-- [ ] **2.8 `cmd/ingest --dry-run`.** Flags `--law`, `--dry-run`, `--refetch`; output format in §6.
+- [x] **2.8 `cmd/ingest --dry-run`.** Flags `--law`, `--dry-run`, `--refetch`; output format in §6.
   *Verify:* `go run ./cmd/ingest --law cdc --dry-run` runs without `.env`.
 - [ ] **2.9 All 8 laws.** Run the dry run for every law and fix the parser, verifying each fix with
   cache-only dry runs and manual browser inspection rather than new fixtures or automated tests, until

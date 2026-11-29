@@ -12,12 +12,12 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 2 fetch + parse reconciliation — task 2.7 verified under the no-automated-tests policy
-- **PLAN checklist:** 14 complete, 27 open (41 total)
-- **Next task:** 2.8 `cmd/ingest --dry-run` (first unchecked)
+- **Current phase:** Phase 2 fetch + parse reconciliation — task 2.8 verified under the no-automated-tests policy
+- **PLAN checklist:** 15 complete, 26 open (41 total)
+- **Next task:** 2.9 All 8 laws (first unchecked)
 - **In progress:** None
 - **Blocked:** None
-- **Branch:** `phase-2/chunker-verification` (created from `main` at `2918e90`)
+- **Branch:** `main` (task 2.8 integrated from `phase-2/dry-run-verification`)
 - **Container runtime:** Podman 6.1.4
 - **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (left stopped after read-only inspection)
 - **Compose file:** `compose.yaml`
@@ -158,6 +158,156 @@ link, and the store follow-up shows the rewritten search question.
 ---
 
 ## Recent progress
+
+- **2026-11-29 — PLAN task 2.8 verification complete (`cmd/ingest --dry-run`):**
+  - **Baseline and branch:** clean `main` and `origin/main` both pointed at
+    `299b8a6bf9b1da8ed47625fbb9cb8ddd411db3eb`. From the repository root,
+    `git switch -c phase-2/dry-run-verification main` created the requested branch
+    from that base and exited 0. No merge or push to `main` was made during the
+    task-branch verification.
+  - **Source inspection and minimal CLI/report fix:** `backend/cmd/ingest/main.go`
+    accepts `--law`, `--dry-run` and `--refetch`. The dry-run branch at
+    `main.go:107-135` bypasses `config.Load`, `RequireDB`, `RequireLLM`, pgx pool
+    setup and provider construction. `ingestLaw` reads through the fetcher,
+    decodes, parses and chunks before the dry-run return at `main.go:216-219`;
+    `existingChunks`, `EmbedWithUsage` and `persistLaw` are all after that return.
+    `ChunkArticles` still computes its unused hash with the zero-valued dry-run
+    model/dimensions, but the hash is neither printed nor persisted and no LLM
+    configuration is required.
+  - **Output contract corrected:** the former article-grouped listing printed
+    one-based `i+1`, omitted `part`, showed only whole-article content and added an
+    ellipsis after the preview. `printDryRun` now iterates the real `[]rag.Chunk`
+    and prints `ordinal | article | part | path | preview(chunk.Content)`, using
+    the chunk's zero-based `Ordinal`, actual `Part` and untruncated structural
+    fields. `preview` collapses whitespace to keep one physical line, takes the
+    first 120 runes of `Content` (not `EmbedText`) and adds no extra character.
+    `printReport` now emits the single per-law line required by PLAN §6 step 8,
+    with the slug and all seven counters; labels remain Portuguese per the repo's
+    user-facing-text rule. The §6 text and example agree on one report line, so no
+    report-format ambiguity required a decision outside the plan. The `--dry-run`
+    help text now says it prints chunks rather than articles.
+  - **Blocked-network environment:** all Go commands ran from
+    `C:\Users\wakim\Projects\rag\backend` through
+    `C:\Program Files\Git\bin\bash.exe --noprofile --norc`. The process PATH
+    contained the approved portable Go 1.27.4 and GNU Make 4.4.1 directories. The
+    exact environment block was:
+
+    ```bash
+    export PATH="/c/Users/wakim/AppData/Local/Temp/opencode/gotoolchain/go/bin:/c/Users/wakim/AppData/Local/Microsoft/WinGet/Packages/ezwinports.make_Microsoft.Winget.Source_8wekyb3d8bbwe/bin:$PATH"
+    export GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local
+    export HTTP_PROXY=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 ALL_PROXY=http://127.0.0.1:9
+    export http_proxy=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9 all_proxy=http://127.0.0.1:9
+    export NO_PROXY= no_proxy=
+    unset DATABASE_URL OPENCODE_API_KEY OPENCODE_BASE_URL EMBED_MODEL EMBED_DIMS EMBED_QUERY_INSTRUCTION CHAT_MODEL CONDENSE_MODEL HISTORY_TURNS TOP_K MIN_SCORE RETRIEVE_CANDIDATES RRF_K API_ADDR CORS_ALLOWED_ORIGINS LAWS_FILE LOG_LEVEL
+    ```
+
+    `go version` printed `go version go1.27.4 windows/amd64` and
+    `make --version | head -n 1` printed `GNU Make 4.4.1`, both exit 0.
+  - **Flags and required dry runs:** `go run ./cmd/ingest --help` exited 0 and
+    listed `-dry-run`, `-law string` and `-refetch`. Each required command below
+    used the environment above, omitted `--refetch`, and printed its explicit
+    exit code:
+
+    | Command | Observed relevant output | Exit code |
+    |---|---|---:|
+    | `go run ./cmd/ingest --law cdc --dry-run` | `INFO cache hit slug=cdc path=data\raw\cdc.htm`; `cdc: 118 artigos, 12 descartados, 118 chunks, 0 embeddings, 0 inalterados, 0 removidos, 0 tokens (dry-run: nenhum embedding)`. | 0 |
+    | `go run ./cmd/ingest --law eca --dry-run` | `INFO cache hit slug=eca path=data\raw\eca.htm`; `eca: 328 artigos, 1 descartados, 330 chunks, 0 embeddings, 0 inalterados, 0 removidos, 0 tokens (dry-run: nenhum embedding)`. | 0 |
+    | `go run ./cmd/ingest --law cf --dry-run` | `INFO cache hit slug=cf path=data\raw\cf.htm`; then `normalize article label "Art. 18-A-ADCT" in cf` and `falha ao processar 1 de 1 leis: cf`. | 1 |
+
+    Cache-hit logs plus `fetch.go:64-69` confirm every run returned before the
+    download branch. The CF failure is the known parser/normalizer limitation
+    assigned to task 2.9; it was not corrected or hidden here.
+  - **Real ECA chunk lines:** the successful ECA run demonstrated a short article
+    with `part = 0`, both split articles requested for manual inspection, one line
+    per chunk, shared ordinals across parts, contiguous `1..n` parts, full paths
+    and previews taken from chunk content:
+
+    ```text
+    0 | Art. 1 | 0 | Título I | Esta Lei dispõe sobre a proteção integral à criança e ao adolescente.
+    58 | Art. 52 | 1 | Título II > Capítulo III > Seção III > Subseção IV | A adoção internacional observará o procedimento previsto nos arts. 165 a 170 desta Lei, com as seguintes adaptações: I -
+    58 | Art. 52 | 2 | Título II > Capítulo III > Seção III > Subseção IV | A adoção internacional observará o procedimento previsto nos arts. 165 a 170 desta Lei, com as seguintes adaptações: § 8
+    117 | Art. 101 | 1 | Parte Especial > Título II > Capítulo II | Verificada qualquer das hipóteses previstas no art. 98, a autoridade competente poderá determinar, dentre outras, as seguintes med
+    117 | Art. 101 | 2 | Parte Especial > Título II > Capítulo II | Verificada qualquer das hipóteses previstas no art. 98, a autoridade competente poderá determinar, dentre outras, as seguintes med
+    ```
+
+    The first CDC chunk also began `0 | Art. 1 | 0 | Título I — Dos Direitos do
+    Consumidor > Capítulo I — Disposições Gerais | O presente código...`, confirming
+    the real zero-based chunk ordinal rather than the former one-based article
+    index.
+  - **Manual line/count inspection:** with `LC_ALL=C.UTF-8`, `locale charmap`
+    printed `UTF-8`. `TMP_ROOT` was
+    `/c/Users/wakim/AppData/Local/Temp/opencode/dry-run-verification-20261129-299b8a6`.
+    The exact inspection commands below ran from `backend/` against the captured
+    ECA stdout:
+
+    ```bash
+    grep -c -E "^[0-9]+ [|] " "$TMP_ROOT/eca.stdout"
+    awk -F " [|] " "/^[0-9]+ [|] / && NF != 5 {n++} END {print n+0}" "$TMP_ROOT/eca.stdout"
+    awk -F " [|] " "/^[0-9]+ [|] / {count[\$3]++} END {for (part in count) print \"part=\" part, \"chunks=\" count[part]}" "$TMP_ROOT/eca.stdout" | sort
+    line=$(grep -F "| Art. 52 | 1 |" "$TMP_ROOT/eca.stdout")
+    preview=${line#*|*|*|*|}
+    printf "%s" "${preview# }" | wc -m
+    ```
+
+    Observed output was `330` chunk lines, `0` malformed five-field lines,
+    `part=0 chunks=326`, `part=1 chunks=2`, `part=2 chunks=2`, and `120` preview
+    characters for Art. 52 part 1. The same `wc -m` inspection measured 120 for
+    Art. 52 part 2 and Art. 101 parts 1/2; short ECA Art. 1 measured 69. Thus the
+    330 chunks exceed the 328 processed articles exactly because Arts. 52 and 101
+    each have two parts. Only the content preview is truncated; ordinal, article,
+    part and path are emitted in full.
+  - **Cache integrity:** before and after all dry runs, the exact commands below
+    captured all eight cache hashes/sizes under the approved external temporary
+    root and compared them; both `diff -u` commands printed no output and exited
+    0:
+
+    ```bash
+    sha256sum data/raw/*.htm > "$TMP_ROOT/cache.before"
+    wc -c data/raw/*.htm > "$TMP_ROOT/sizes.before"
+    sha256sum data/raw/*.htm > "$TMP_ROOT/cache.after"
+    wc -c data/raw/*.htm > "$TMP_ROOT/sizes.after"
+    diff -u "$TMP_ROOT/cache.before" "$TMP_ROOT/cache.after"
+    diff -u "$TMP_ROOT/sizes.before" "$TMP_ROOT/sizes.after"
+    ```
+
+    Selected unchanged values were CDC 170,672
+    bytes / `850e5d6d5051cc43c25eb6f47a91cccf0f14ce0fbc2d65a6e96656241cf229e7`,
+    CF 1,847,715 bytes /
+    `3500db74f05147ae21c15428c2c38fd3c6272871fe1d94c905910d563bee6170`, and ECA
+    534,570 bytes /
+    `ca55fe4f92ca9c0c24e8e6ad8c2afb3e4c751dfb02da74fef855f6d4c47302c1`.
+    All eight cache hashes and sizes matched; no cache temporary file was found.
+  - **Isolation and cleanup:** no Planalto/browser request, PostgreSQL inspection,
+    database connection/write, LLM/provider call, embedding, full re-embed, eval,
+    real ingest or automated test was performed. `docs/EVAL_LOG.md` was not
+    changed. The agent did not open, inspect or print `.env` or any secret, and
+    the dry runs never reached `config.Load`. `make check` retained its existing
+    `../.env` include, but its observed output contained only `go vet ./...` and
+    `go build ./...`. No `--refetch` was used and `backend/data/raw/` was not
+    deleted. No inspector or test artifact was created. The external capture root
+    `C:\Users\wakim\AppData\Local\Temp\opencode\dry-run-verification-20261129-299b8a6`
+    was removed with `rm -rf "$TMP_ROOT"`; `test ! -e "$TMP_ROOT"` exited 0. A
+    read-only `find internal -type f \( -name "*_test.go" -o -path "*/testdata/*" -o
+    -name "*.golden" \) -print` printed no paths and exited 0.
+  - **Static verification:** from `backend/`, through the explicit Git Bash
+    executable and environment above:
+
+    | Command | Observed output | Exit code |
+    |---|---|---:|
+    | `gofmt -l .` | no output (0 bytes) | 0 |
+    | `go vet ./...` | no output (0 bytes) | 0 |
+    | `go build ./...` | no output (0 bytes) | 0 |
+    | `make check` | `go vet ./...`, `go build ./...` | 0 |
+    | `git diff --check` | no output (0 bytes) | 0 |
+
+    No `go test`, `make test`, `make test-integration`, Vitest/Jest/Playwright,
+    fixture, golden, fake or replacement assertion was created or run.
+  - **Result:** PLAN §13 task 2.8 is complete. The checklist is now **15 complete,
+    26 open (41 total)** and the first unchecked task is **2.9 All 8 laws**.
+    Production changes are limited to the ingest CLI/report; parser, normalizer,
+    fetcher, chunking, retrieval, `docs/EVAL_LOG.md`, dependencies, schema,
+    prompts and infrastructure were untouched. All historical backlog entries
+    were preserved.
 
 - **2026-11-29 — PLAN task 2.7 verification complete (Chunker):**
   - **Baseline and branch:** clean `main` and `origin/main` both pointed at

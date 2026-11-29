@@ -75,7 +75,7 @@ type plannedChunk struct {
 
 func main() {
 	slug := flag.String("law", "", "slug da lei em data/laws.yaml (omitido processa todas)")
-	dryRun := flag.Bool("dry-run", false, "imprime os artigos sem fazer embeddings nem gravações")
+	dryRun := flag.Bool("dry-run", false, "imprime os chunks sem fazer embeddings nem gravações")
 	refetch := flag.Bool("refetch", false, "baixa a página mesmo com cache")
 	flag.Parse()
 
@@ -376,37 +376,21 @@ func nullable(value string) pgtype.Text {
 }
 
 func printReport(r lawReport) {
-	tokens := fmt.Sprintf("%d (prompt_tokens do provedor)", r.Tokens)
+	tokens := fmt.Sprintf("%d tokens", r.Tokens)
 	if r.DryRun {
-		tokens = "0 (dry-run: nenhum embedding)"
+		tokens = "0 tokens (dry-run: nenhum embedding)"
 	}
-	fmt.Printf("\nRelatório — %s:\n", r.ShortName)
-	fmt.Printf("  Artigos processados: %d\n", r.Articles)
-	fmt.Printf("  Artigos descartados (vetados/revogados): %d\n", r.Dropped)
-	fmt.Printf("  Chunks gerados: %d\n", r.Chunks)
-	fmt.Printf("  Embeddings criados: %d\n", r.Embedded)
-	fmt.Printf("  Chunks inalterados (sem re-embedding): %d\n", r.Unchanged)
-	fmt.Printf("  Chunks obsoletos removidos: %d\n", r.Deleted)
-	fmt.Printf("  Tokens usados: %s\n", tokens)
+	fmt.Printf("%s: %d artigos, %d descartados, %d chunks, %d embeddings, %d inalterados, %d removidos, %s\n",
+		r.Slug, r.Articles, r.Dropped, r.Chunks, r.Embedded, r.Unchanged, r.Deleted, tokens)
 }
 
 func printDryRun(law planalto.Law, articles []planalto.Article, chunks []rag.Chunk) {
-	parts := make(map[int32]int, len(articles))
-	for _, chunk := range chunks {
-		parts[chunk.Ordinal]++
-	}
 	fmt.Printf("Lei: %s (%s)\n", law.ShortName, law.Title)
 	fmt.Printf("Fonte: %s\n", law.URL)
 	fmt.Printf("Artigos: %d\n\n", len(articles))
-	for i, article := range articles {
-		label := article.Article
-		if n := parts[int32(i)]; n > 1 {
-			label = fmt.Sprintf("%s (%d partes)", label, n)
-		}
-		fmt.Printf("[%d] %s\n", i+1, label)
-		fmt.Printf("    Caminho: %s\n", article.Path)
-		fmt.Printf("    Fonte: %s\n", article.SourceURL)
-		fmt.Printf("    Conteúdo: %s\n", preview(article.Content))
+	for _, chunk := range chunks {
+		fmt.Printf("%d | %s | %d | %s | %s\n",
+			chunk.Ordinal, chunk.Article, chunk.Part, chunk.Path, preview(chunk.Content))
 	}
 }
 
@@ -424,5 +408,5 @@ func preview(content string) string {
 	if len(runes) <= previewRunes {
 		return content
 	}
-	return string(runes[:previewRunes]) + "…"
+	return string(runes[:previewRunes])
 }
