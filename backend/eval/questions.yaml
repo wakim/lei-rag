@@ -1,67 +1,67 @@
-# Retrieval evaluation set. Article labels must match the values persisted in
-# the chunks table (e.g. "Art. 49", "Art. 6º"). An empty expect list marks a
+# Retrieval evaluation set. Article labels must match the canonical values persisted in
+# the chunks table (e.g. "Art. 49", "Art. 6"). An empty expect list marks a
 # question that has no answer in the indexed laws.
 - q: "Qual o prazo para o consumidor desistir de uma compra feita fora do estabelecimento comercial?"
   expect: [{ law: cdc, article: "Art. 49" }]
-- q: "O que o art. 6º do CDC diz sobre os direitos básicos do consumidor?"
-  expect: [{ law: cdc, article: "Art. 6º" }]
+- q: "Quais direitos básicos do consumidor estão previstos no art. 6º do Código de Defesa do Consumidor?"
+  expect: [{ law: cdc, article: "Art. 6" }]
 - q: "Quando o consumidor tem direito à devolução em dobro do valor cobrado indevidamente?"
   expect: [{ law: cdc, article: "Art. 42" }]
 
 - q: "O que a Constituição Federal assegura no art. 5º sobre a igualdade de todos perante a lei?"
-  expect: [{ law: cf, article: "Art. 5º" }]
-- q: "Quais são os direitos sociais listados no art. 6º da Constituição?"
-  expect: [{ law: cf, article: "Art. 6º" }]
-- q: "Quantos Ministros compõem o Supremo Tribunal Federal e qual a idade mínima exigida?"
+  expect: [{ law: cf, article: "Art. 5" }]
+- q: "Quais direitos sociais estão enumerados na Constituição Federal?"
+  expect: [{ law: cf, article: "Art. 6" }]
+- q: "Quantos Ministros compõem o Supremo Tribunal Federal e qual a faixa etária exigida?"
   expect: [{ law: cf, article: "Art. 101" }]
 
-- q: "Quanto tempo antes o empregado deve avisar a empresa quando pede demissão sem justo motivo?"
+- q: "Quais são os prazos de aviso prévio aplicáveis ao empregado que pede demissão sem justo motivo, na ausência de prazo estipulado?"
   expect: [{ law: clt, article: "Art. 487" }]
 - q: "Qual é o limite de horas diárias da jornada normal de trabalho na CLT?"
   expect: [{ law: clt, article: "Art. 58" }]
 - q: "O trabalhador tem direito a férias anuais com remuneração?"
   expect: [{ law: clt, article: "Art. 129" }]
 
-- q: "Quando o devedor é considerado em mora pelo Código Civil?"
+- q: "Quando o simples vencimento de uma obrigação positiva e líquida constitui o devedor em mora?"
   expect: [{ law: cc, article: "Art. 397" }]
-- q: "Quem causar dano a outra pessoa por ato ilícito deve reparar o prejuízo?"
+- q: "Quem causa dano a outra pessoa por ato ilícito deve reparar o prejuízo?"
   expect: [{ law: cc, article: "Art. 927" }]
 - q: "O que o art. 389 do Código Civil prevê para quem não cumpre a obrigação?"
   expect: [{ law: cc, article: "Art. 389" }]
 
-- q: "Qual é a pena prevista no art. 121 do Código Penal para matar alguém?"
+- q: "Qual é a pena básica prevista no art. 121 do Código Penal para quem mata alguém?"
   expect: [{ law: cp, article: "Art. 121" }]
-- q: "Como o Código Penal define furto simples e qual é a sua pena?"
+- q: "O que caracteriza o furto simples no Código Penal e qual é a pena dessa modalidade?"
   expect: [{ law: cp, article: "Art. 155" }]
 - q: "Em que circunstâncias a lei reconhece legítima defesa?"
   expect: [{ law: cp, article: "Art. 25" }]
 
-- q: "Como a LGPD define dado pessoal sensível no art. 5º?"
-  expect: [{ law: lgpd, article: "Art. 5º" }]
-- q: "Quais hipóteses do art. 7º da LGPD autorizam o tratamento de dados pessoais?"
-  expect: [{ law: lgpd, article: "Art. 7º" }]
-- q: "Que direitos o titular dos dados pode exercer em relação ao controlador?"
+- q: "Quais dados pessoais a LGPD classifica como sensíveis?"
+  expect: [{ law: lgpd, article: "Art. 5" }]
+- q: "Em quais hipóteses a LGPD autoriza o tratamento de dados pessoais?"
+  expect: [{ law: lgpd, article: "Art. 7" }]
+- q: "Que direitos o titular dos dados pode exercir em relação ao controlador?"
   expect: [{ law: lgpd, article: "Art. 18" }]
 
 - q: "Como o ECA define criança e adolescente?"
-  expect: [{ law: eca, article: "Art. 2º" }]
-- q: "Até que idade o ECA proíbe qualquer trabalho, salvo como aprendiz?"
+  expect: [{ law: eca, article: "Art. 2" }]
+- q: "O ECA permite que menores de 14 anos trabalhem fora da condição de aprendiz?"
   expect: [{ law: eca, article: "Art. 60" }]
-- q: "Quais direitos a criança e o adolescente têm segundo o art. 15 do ECA?"
+- q: "Que direitos de liberdade, respeito e dignidade o ECA assegura à criança e ao adolescente?"
   expect: [{ law: eca, article: "Art. 15" }]
 
-- q: "Por qual prazo pode ser ajustado um contrato de locação urbana?"
-  expect: [{ law: inquilinato, article: "Art. 3º" }]
+- q: "Qual é a regra de prazo para o contrato de locação urbana e quando ele depende de vênia conjugal?"
+  expect: [{ law: inquilinato, article: "Art. 3" }]
 - q: "Quais são as obrigações do locatário previstas na Lei do Inquilinato?"
   expect: [{ law: inquilinato, article: "Art. 23" }]
 - q: "Em quais casos a locação pode ser desfeita conforme o art. 9º da Lei nº 8.245/1991?"
-  expect: [{ law: inquilinato, article: "Art. 9º" }]
+  expect: [{ law: inquilinato, article: "Art. 9" }]
 
 - q: "Quais documentos são necessários para emitir a carteira nacional de habilitação?"
   expect: []
 - q: "Qual é a pena aplicada pelo Código de Trânsito Brasileiro a quem dirige embriagado?"
   expect: []
-- q: "Como o Brasil reconhece diplomas de cursos superiores estrangeiros?"
+- q: "Como solicitar um visto de trabalho para o Brasil?"
   expect: []
 - q: "Qual é o regulamento da temporada de 2026 do campeonato brasileiro de futebol?"
   expect: []

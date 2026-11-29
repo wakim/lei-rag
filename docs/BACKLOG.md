@@ -12,12 +12,12 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 3 embed + store reconciliation complete — task 3.2 store sync verified and task 3.3 confirmed with current evidence
-- **PLAN checklist:** 18 complete, 23 open (41 total)
-- **Next task:** 4.1 Eval set (Wave 3 revalidation)
+- **Current phase:** Phase 4 retrieval and evaluation underway — task 4.1 eval set revalidated; Phase 3 store sync remains verified
+- **PLAN checklist:** 19 complete, 22 open (41 total)
+- **Next task:** 4.2 Retriever + `cmd/eval` (Wave 3 revalidation); user review of the 4.1 set remains required before 4.3
 - **In progress:** None
 - **Blocked:** None
-- **Branch:** `main` (task 3.2 integrated; only `main` remains locally and remotely)
+- **Branch:** `main` (task 4.1 integrated; only `main` remains locally and remotely)
 - **Container runtime:** Podman 6.1.4
 - **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (left stopped after real sync and SQL inspection; `rag_pgdata` preserved)
 - **Compose file:** `compose.yaml`
@@ -158,6 +158,173 @@ link, and the store follow-up shows the rewritten search question.
 ---
 
 ## Recent progress
+
+- **2026-11-29 — PLAN task 4.1 verification complete (Eval set):**
+  - **Baseline:** clean `main` and `origin/main` both pointed at
+    `31f657e083db3e74efb94603ba4ddcbe7a19aaa6`. Work stayed directly on `main` as
+    requested; no branch or merge was created. The source checklist actually contained
+    **18 complete and 23 open items (41 total)**, not the 18/22 split stated in the task
+    brief; 4.1 was the first unchecked item. After this task the source count is
+    **19 complete and 22 open (41 total)**.
+  - **Scope:** only `backend/eval/questions.yaml`, this backlog entry, and the PLAN 4.1
+    checkbox changed. The current `q`/`expect` contract was used. No `history`, memory,
+    condensing, new flags, metrics, runner changes, or future phase work was introduced;
+    the follow-up examples in PLAN §10 remain outside this task and require the later
+    conversation-memory work. The user's review of this file remains a gate before 4.3.
+  - **Historical divergences found and corrected:**
+    - Eight `expect.article` values used ordinal markers and were not canonical:
+      CDC `Art. 6º`, CF `Art. 5º`/`Art. 6º`, LGPD `Art. 5º`/`Art. 7º`, ECA
+      `Art. 2º`, and Inquilinato `Art. 3º`/`Art. 9º`. ECA `Art. 15` was already
+      canonical. The file comment also wrongly gave `Art. 6º` as a persisted-value
+      example. All final `expect.article` values are canonical, and the comment now
+      shows `Art. 6`.
+    - The current eval runner compares persisted law/article keys exactly and does not
+      normalize `expect.article`; an ordinal-bearing label such as `Art. 6º` would not
+      match the parser's `Art. 6`. The runner was not changed.
+    - A manual recount found **nine**, not ten, historical questions with an explicit
+      article reference. Five references remain in the final set; CF Art. 6, LGPD
+      Arts. 5/7, and ECA Art. 15 are now paraphrases.
+    - The historical ECA question “Até que idade o ECA proíbe qualquer trabalho, salvo
+      como aprendiz?” pointed in the wrong direction. Art. 60 prohibits work below 14
+      except apprenticeship; the final question asks whether work below 14 is allowed
+      outside apprenticeship.
+    - The historical CF Art. 101 question asked only for a minimum age even though the
+      text requires **more than 35 and less than 70** years. It now asks for the age range.
+    - The CLT Art. 487 and CC Art. 397 questions were narrowed to the precise conditions
+      answered by their expected articles. The Inquilinato Art. 3 question now includes
+      the spousal-consent condition, and CP Art. 121 asks for the basic penalty.
+    - The historical no-answer question about recognizing foreign higher-education
+      diplomas was invalid: CLT Art. 325(b)/(§4) and Art. 326 (§1(d)/§2(a)) expressly
+      address revalidation of foreign chemistry degrees. It was replaced by “Como
+      solicitar um visto de trabalho para o Brasil?”, which has no answer in the corpus.
+  - **Cache-only corpus evidence:** all commands ran from `C:\Users\wakim\Projects\rag\backend`
+    through `C:\Program Files\Git\bin\bash.exe --noprofile --norc` with:
+
+    ```bash
+    export PATH="/c/Users/wakim/AppData/Local/Temp/opencode/gotoolchain/go/bin:/c/Users/wakim/AppData/Local/Microsoft/WinGet/Packages/ezwinports.make_Microsoft.Winget.Source_8wekyb3d8bbwe/bin:$PATH"
+    export GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local
+    export HTTP_PROXY=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 ALL_PROXY=http://127.0.0.1:9
+    export http_proxy=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9 all_proxy=http://127.0.0.1:9
+    export NO_PROXY= no_proxy=
+    unset DATABASE_URL OPENCODE_API_KEY OPENCODE_BASE_URL EMBED_MODEL EMBED_DIMS EMBED_QUERY_INSTRUCTION CHAT_MODEL CONDENSE_MODEL HISTORY_TURNS TOP_K MIN_SCORE RETRIEVE_CANDIDATES RRF_K API_ADDR CORS_ALLOWED_ORIGINS LAWS_FILE LOG_LEVEL
+    ```
+
+    `go version` printed `go version go1.27.4 windows/amd64`; GNU Make printed `4.4.1`.
+    `sha256sum data/raw/*.htm > /c/Users/wakim/AppData/Local/Temp/opencode/eval-set-20261129-31f657e/cache-before.sha256`
+    exited 0. The exact dry run was `go run ./cmd/ingest --dry-run`, with no `--refetch`;
+    stdout/stderr were captured in
+    `/c/Users/wakim/AppData/Local/Temp/opencode/eval-set-20261129-31f657e/dry-run-all.log`.
+    It exited 0, logged eight cache hits, and printed:
+
+    ```text
+    cf: 411 artigos, 0 descartados, 427 chunks, 0 embeddings, 0 inalterados, 0 removidos, 0 tokens (dry-run: nenhum embedding)
+    cdc: 118 artigos, 12 descartados, 118 chunks, 0 embeddings, 0 inalterados, 0 removidos, 0 tokens (dry-run: nenhum embedding)
+    clt: 837 artigos, 175 descartados, 837 chunks, 0 embeddings, 0 inalterados, 0 removidos, 0 tokens (dry-run: nenhum embedding)
+    cc: 2018 artigos, 63 descartados, 2018 chunks, 0 embeddings, 0 inalterados, 0 removidos, 0 tokens (dry-run: nenhum embedding)
+    cp: 412 artigos, 10 descartados, 412 chunks, 0 embeddings, 0 inalterados, 0 removidos, 0 tokens (dry-run: nenhum embedding)
+    lgpd: 73 artigos, 6 descartados, 74 chunks, 0 embeddings, 0 inalterados, 0 removidos, 0 tokens (dry-run: nenhum embedding)
+    eca: 327 artigos, 2 descartados, 329 chunks, 0 embeddings, 0 inalterados, 0 removidos, 0 tokens (dry-run: nenhum embedding)
+    inquilinato: 89 artigos, 2 descartados, 89 chunks, 0 embeddings, 0 inalterados, 0 removidos, 0 tokens (dry-run: nenhum embedding)
+    ```
+
+    Totals were **4,285 kept articles and 4,304 chunks**. Because the dry-run preview is
+    only 120 characters, a temporary observation-only `cmd/evalcorpusinspect` read the
+    same eight cache files directly, used the production decoder/parser, and printed
+    full article text without assertions, network, database, provider, embedding, or
+    corpus writes. `gofmt -w cmd/evalcorpusinspect/main.go` and
+    `go run ./cmd/evalcorpusinspect` both exited 0; the latter wrote eight law headers,
+    4,285 article headers, and empty stderr to
+    `/c/Users/wakim/AppData/Local/Temp/opencode/eval-set-20261129-31f657e/parsed-corpus.log`.
+    The temporary command was removed before the commit.
+  - **Manual review of every question and expect:** “Informed article” below records the
+    historical label where it differed; every final label is shown separately. Existence
+    was confirmed in the dry-run, and the quoted text/observation came from the full
+    production-parser cache output. All 24 `expect.law` values resolve to the eight slugs
+    in `laws.yaml`, all 24 final labels are canonical, and all 24 expected articles exist
+    and answer the final question.
+
+    | # | Question | Law | Informed article | Canonical article | Exists in dry-run | Text/observation that answers the question |
+    |---:|---|---|---|---|---|---|
+    | 1 | Qual o prazo para o consumidor desistir de uma compra feita fora do estabelecimento comercial? | `cdc` | Art. 49 | Art. 49 | Yes — ordinal 45 | “O consumidor pode desistir do contrato, no prazo de 7 dias […] sempre que a contratação […] ocorrer fora do estabelecimento comercial.” |
+    | 2 | Quais direitos básicos do consumidor estão previstos no art. 6º do Código de Defesa do Consumidor? | `cdc` | Art. 6º | Art. 6 | Yes — ordinal 5 | “São direitos básicos do consumidor:” followed by incisos I–XIII; inciso IX remains “(Vetado)” and is not a right. |
+    | 3 | Quando o consumidor tem direito à devolução em dobro do valor cobrado indevidamente? | `cdc` | Art. 42 | Art. 42 | Yes — ordinal 38 | “O consumidor cobrado em quantia indevida tem direito à repetição do indébito, por valor igual ao dobro do que pagou em excesso […] salvo hipótese de engano justificável.” |
+    | 4 | O que a Constituição Federal assegura no art. 5º sobre a igualdade de todos perante a lei? | `cf` | Art. 5º | Art. 5 | Yes — ordinal 4, three parts | “Todos são iguais perante a lei, sem distinção de qualquer natureza […]”; inciso I also states equality between men and women. |
+    | 5 | Quais direitos sociais estão enumerados na Constituição Federal? | `cf` | Art. 6º | Art. 6 | Yes — ordinal 5 | “São direitos sociais a educação, a saúde, a alimentação, o trabalho, a moradia, o transporte, o lazer, a segurança, a previdência social […]”. |
+    | 6 | Quantos Ministros compõem o Supremo Tribunal Federal e qual a faixa etária exigida? | `cf` | Art. 101 | Art. 101 | Yes — ordinal 101 | “O Supremo Tribunal Federal compõe-se de onze Ministros, escolhidos dentre cidadãos com mais de trinta e cinco e menos de setenta anos de idade […]”. |
+    | 7 | Quais são os prazos de aviso prévio aplicáveis ao empregado que pede demissão sem justo motivo, na ausência de prazo estipulado? | `clt` | Art. 487 | Art. 487 | Yes — ordinal 370 | “Não havendo prazo estipulado […] antecedência mínima de: I - oito dias […] II - trinta dias aos que perceberem por quinzena ou mês, ou que tenham mais de 12 (doze) meses de serviço […]”. |
+    | 8 | Qual é o limite de horas diárias da jornada normal de trabalho na CLT? | `clt` | Art. 58 | Art. 58 | Yes — ordinal 36 | “A duração normal do trabalho […] não excederá de 8 (oito) horas diárias, desde que não seja fixado expressamente outro limite.” |
+    | 9 | O trabalhador tem direito a férias anuais com remuneração? | `clt` | Art. 129 | Art. 129 | Yes — ordinal 74 | “Todo empregado terá direito anualmente ao gozo de um período de férias, sem prejuízo da remuneração.” |
+    | 10 | Quando o simples vencimento de uma obrigação positiva e líquida constitui o devedor em mora? | `cc` | Art. 397 | Art. 397 | Yes — ordinal 395 | “O inadimplemento da obrigação, positiva e líquida, no seu termo, constitui de pleno direito em mora o devedor.” |
+    | 11 | Quem causa dano a outra pessoa por ato ilícito deve reparar o prejuízo? | `cc` | Art. 927 | Art. 927 | Yes — ordinal 881 | “Aquele que, por ato ilícito (arts. 186 e 187), causar dano a outrem, fica obrigado a repará-lo.” |
+    | 12 | O que o art. 389 do Código Civil prevê para quem não cumpre a obrigação? | `cc` | Art. 389 | Art. 389 | Yes — ordinal 387 | “Não cumprida a obrigação, responde o devedor por perdas e danos, mais juros, atualização monetária e honorários de advogado.” |
+    | 13 | Qual é a pena básica prevista no art. 121 do Código Penal para quem mata alguém? | `cp` | Art. 121 | Art. 121 | Yes — ordinal 121 | “Matar alguem: Pena - reclusão, de seis a vinte anos.” Qualified and culpable forms have separate provisions. |
+    | 14 | O que caracteriza o furto simples no Código Penal e qual é a pena dessa modalidade? | `cp` | Art. 155 | Art. 155 | Yes — ordinal 165 | “Subtrair, para si ou para outrem, coisa alheia móvel: Pena – reclusão, de 1 (um) a 6 (seis) anos, e multa.” This is the caput/basic form. |
+    | 15 | Em que circunstâncias a lei reconhece legítima defesa? | `cp` | Art. 25 | Art. 25 | Yes — ordinal 24 | “Entende-se em legítima defesa quem, usando moderadamente dos meios necessários, repele injusta agressão, atual ou iminente, a direito seu ou de outrem.” |
+    | 16 | Quais dados pessoais a LGPD classifica como sensíveis? | `lgpd` | Art. 5º | Art. 5 | Yes — ordinal 4 | Inciso II defines “dado pessoal sensível” and lists racial/ethnic origin, religion, political opinion, union/religious/philosophical/political membership, health, sex life, genetic and biometric data. |
+    | 17 | Em quais hipóteses a LGPD autoriza o tratamento de dados pessoais? | `lgpd` | Art. 7º | Art. 7 | Yes — ordinal 6 | “O tratamento de dados pessoais somente poderá ser realizado nas seguintes hipóteses:” followed by incisos I–X. |
+    | 18 | Que direitos o titular dos dados pode exercer em relação ao controlador? | `lgpd` | Art. 18 | Art. 18 | Yes — ordinal 17 | “O titular dos dados pessoais tem direito a obter do controlador […]:” followed by confirmation, access, correction, anonymization/blocking/deletion, portability and other rights in incisos I–IX. |
+    | 19 | Como o ECA define criança e adolescente? | `eca` | Art. 2º | Art. 2 | Yes — ordinal 1 | “Considera-se criança […] a pessoa até doze anos de idade incompletos, e adolescente aquela entre doze e dezoito anos de idade.” |
+    | 20 | O ECA permite que menores de 14 anos trabalhem fora da condição de aprendiz? | `eca` | Art. 60 | Art. 60 | Yes — ordinal 72 | “É proibido qualquer trabalho a menores de quatorze anos de idade, salvo na condição de aprendiz.” The answer is no outside the exception. |
+    | 21 | Que direitos de liberdade, respeito e dignidade o ECA assegura à criança e ao adolescente? | `eca` | Art. 15 | Art. 15 | Yes — ordinal 17 | “A criança e o adolescente têm direito à liberdade, ao respeito e à dignidade como pessoas humanas em processo de desenvolvimento […]”. |
+    | 22 | Qual é a regra de prazo para o contrato de locação urbana e quando ele depende de vênia conjugal? | `inquilinato` | Art. 3º | Art. 3 | Yes — ordinal 2 | “O contrato de locação pode ser ajustado por qualquer prazo, dependendo de vênia conjugal, se igual ou superior a dez anos.” |
+    | 23 | Quais são as obrigações do locatário previstas na Lei do Inquilinato? | `inquilinato` | Art. 23 | Art. 23 | Yes — ordinal 22 | “O locatário é obrigado a:” followed by incisos I–XII and §§1–3. |
+    | 24 | Em quais casos a locação pode ser desfeita conforme o art. 9º da Lei nº 8.245/1991? | `inquilinato` | Art. 9º | Art. 9 | Yes — ordinal 8 | “A locação também poderá ser desfeita:” by mutual agreement, legal/contractual breach, nonpayment, or urgent public repairs, incisos I–IV. |
+    | 25 | Quais documentos são necessários para emitir a carteira nacional de habilitação? | — | — | — | N/A — `expect: []` | No traffic code exists in `laws.yaml`. The only close match, CP Art. 47(III), concerns suspension of authorization/license to drive, not issuance documents. |
+    | 26 | Qual é a pena aplicada pelo Código de Trânsito Brasileiro a quem dirige embriagado? | — | — | — | N/A — `expect: []` | CLT cites the traffic code for professional driving/toxicology; CP Arts. 28/47 and CLT Art. 482 mention drunkenness or license suspension, but no indexed article gives the traffic-code penalty. |
+    | 27 | Como solicitar um visto de trabalho para o Brasil? | — | — | — | N/A — `expect: []` | No match for “visto de trabalho”, “solicitar visto”, “pedido de visto”, or “visto de residência” in the parsed corpus; no migration law is indexed. |
+    | 28 | Qual é o regulamento da temporada de 2026 do campeonato brasileiro de futebol? | — | — | — | N/A — `expect: []` | No match for “temporada de 2026” or “campeonato brasileiro”. CF Art. 156-A (§6, IV) and CC Art. 971 mention football only for tax and company-registration purposes. |
+
+    Independent read-only reviews covered each law pair and all four no-answer cases;
+    wording follow-ups confirmed the clarified CDC/CF, CLT/CC, and Inquilinato questions.
+  - **Final counts and coverage:**
+
+    | Measure | Final value |
+    |---|---:|
+    | Total questions | 28 |
+    | Answerable questions | 24 |
+    | CDC / CF / CLT / CC / CP / LGPD / ECA / Inquilinato | 3 each |
+    | Questions with an explicit article reference | 5 |
+    | Questions with `expect: []` | 4 |
+    | Canonical `expect.article` values | 24/24 |
+    | Expected articles confirmed in the dry-run | 24/24 |
+    | Expected articles whose text answers the question | 24/24 |
+    | No-answer questions audited against the full corpus | 4/4 |
+    | Duplicate questions or duplicate expects | 0 |
+    | Questions left unreviewed | 0 |
+
+    Observation commands from `backend/` were `grep -c "^- q:" eval/questions.yaml`
+    (28), `grep -c "expect: \[\]" eval/questions.yaml` (4), the explicit-reference grep
+    over `^- q:` lines (five matches), per-law `grep`/`sort`/`uniq -c` (three for each
+    law), and duplicate-line `sort | uniq -d` (no output).
+  - **Cache/infrastructure integrity:** from `backend/`,
+    `sha256sum -c /c/Users/wakim/AppData/Local/Temp/opencode/eval-set-20261129-31f657e/cache-before.sha256`
+    printed `OK` for all eight cache files and exited 0. From the repository root,
+    `podman ps --filter name=rag-postgres-1 --format '{{.Names}} {{.Status}}'` printed no
+    container and exited 0; `podman volume exists rag_pgdata` exited 0. PostgreSQL was
+    never started or inspected, and the preserved volume was not reset.
+  - **Static verification:** the final commands ran from `backend/` through the explicit
+    Git Bash executable and offline environment above:
+
+    | Command | Observed output | Exit code |
+    |---|---|---:|
+    | `gofmt -l .` | no output | 0 |
+    | `go vet ./...` | no output | 0 |
+    | `go build ./...` | no output | 0 |
+    | `make check` | `go vet ./...`, `go build ./...` | 0 |
+    | `git diff --check` | no output | 0 |
+
+  - **Isolation:** no automated test, `go test`, `make test`, `make test-integration`,
+    Vitest/Jest/Playwright suite, test-only fixture, golden, fake, assertion harness, or
+    replacement test was created or run. No eval command or variant was run, and
+    `docs/EVAL_LOG.md` remained unchanged (`git diff --exit-code -- docs/EVAL_LOG.md`
+    exited 0). No Planalto/provider call, real ingest, embedding, database write, schema,
+    API, model, dimension, base URL, chunking, embed-text, hash, retrieval, dependency,
+    Makefile, or eval-runner change occurred. No `.env` or `OPENCODE_API_KEY` value was
+    opened directly, printed, committed, or logged; the Makefile was allowed to load
+    `.env` internally for `make check`.
+  - **Result:** PLAN §13 task 4.1 is complete with 28 fully reviewed questions. The next
+    unchecked task is **4.2 Retriever + `cmd/eval`**; 4.3 and all later tasks were not
+    started. The user should review `backend/eval/questions.yaml` before 4.3.
 
 - **2026-11-29 — PLAN task 3.2 verification complete (Store sync):**
   - **Baseline:** clean `main` and `origin/main` both pointed at

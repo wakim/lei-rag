@@ -1030,7 +1030,7 @@ Commands below are written for `backend/` as the working directory unless stated
 
 ### Phase 4 — Retrieval + eval
 
-- [ ] **4.1 Eval set.** `eval/questions.yaml` with 25–30 entries as described in §10: ≥ 2 per law,
+- [x] **4.1 Eval set.** `eval/questions.yaml` with 25–30 entries as described in §10: ≥ 2 per law,
   ~5 with explicit article references, 3–4 with `expect: []`. Every `expect` checked against the dry-run
   output (§10). **Stop and ask the user to review the file** before 4.3.
   *Verify:* manually inspect every `expect.law` against `laws.yaml`, confirm every `expect.article` is
