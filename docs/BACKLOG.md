@@ -12,14 +12,14 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 4 retrieval and evaluation underway — task 4.1 eval set revalidated; Phase 3 store sync remains verified
-- **PLAN checklist:** 19 complete, 22 open (41 total)
-- **Next task:** 4.2 Retriever + `cmd/eval` (Wave 3 revalidation); user review of the 4.1 set remains required before 4.3
+- **Current phase:** Phase 4 retrieval and evaluation underway — task 4.2 retriever/eval revalidated; tasks 4.1 and 4.3 remain checked
+- **PLAN checklist:** 20 complete, 21 open (41 total)
+- **Next task:** 4.4 Query instruction (Wave 3 revalidation)
 - **In progress:** None
 - **Blocked:** None
-- **Branch:** `main` (task 4.1 integrated; only `main` remains locally and remotely)
+- **Branch:** `main` (task 4.2 verified; only `main` remains locally and remotely)
 - **Container runtime:** Podman 6.1.4
-- **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (left stopped after real sync and SQL inspection; `rag_pgdata` preserved)
+- **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (left stopped after the 4.2 eval and read-only SQL inspection; `rag_pgdata` preserved)
 - **Compose file:** `compose.yaml`
 - **Persistent volume:** `rag_pgdata`
 - **Local tooling:** No system-wide Go install; checks use the portable Go 1.27.4 toolchain at
@@ -85,11 +85,11 @@ fingerprints for ids, content hashes and embedding vectors (see P3.2).
 | ID | Status | Work item | Acceptance / verification |
 |---|---|---|---|
 | P4.1 | Done | Vector search and debug interface | Implemented `internal/rag/retrieve.go` and the `cmd/search` CLI using the existing `SearchChunks` query, with TOP_K/MIN_SCORE from config. Independent review found no code issues; its documentation-status finding was fixed. Portable Go 1.27.4 `gofmt -l .`, `go vet ./...`, `go build ./...` and `git diff --check` pass. Real provider/PostgreSQL search returned six hits with CDC Art. 49 first (score 0.6910); TOP_K=2 returned two hits and MIN_SCORE=0.99 returned the not-found message. No tests or `go test`; P4.2 and `EVAL_LOG.md` untouched. |
-| P4.2 | Done | Evaluation set and runner | Added `eval/questions.yaml` (28 questions: 24 answerable across all eight laws, four with no answer, no history) and `cmd/eval` using existing config, `llm.Embedder`, PostgreSQL and `rag.Retriever`. Real provider/PostgreSQL baseline: Hit@1 0.8750, Hit@3 0.9583, Hit@6 1.0000, MRR 0.9250; target met. All four no-answer cases were retrieval false positives, recorded separately without tuning. Independent review PASS with no findings; portable Go checks and `git diff --check` pass. Baseline recorded in `EVAL_LOG.md`. |
+| P4.2 | Done | Retriever + `cmd/eval` | Reconciled `Retrieve(ctx, question, opts)` with `Options{Instruction, FTS, ArticleLookup}` (all off), added `--query` and the three disabled-step flags, deduplicated metric ranks by law/article using the best part, and printed per-question ranks. Current real-provider eval: Hit@1 0.9167, Hit@3 0.9583, Hit@6 0.9583, MRR 0.9375; target met. One CC Art. 389 miss and four no-answer false positives were recorded without tuning. Portable Go checks and `git diff --check` pass; evidence is in `EVAL_LOG.md`. |
 
-**Phase exit:** Baseline evaluation runs with a target of Hit@6 ≥ 0.8. **Verified on 2026-11-28:**
-Hit@6 1.0000 (24/24), with Hit@1 0.8750, Hit@3 0.9583 and MRR 0.9250; results and the four
-no-answer false positives are recorded in `EVAL_LOG.md`.
+**Phase exit:** Baseline evaluation runs with a target of Hit@6 ≥ 0.8. **Revalidated on 2026-11-29:**
+Hit@6 0.9583 (23/24), with Hit@1 0.9167, Hit@3 0.9583 and MRR 0.9375; the CC Art. 389 miss and
+four no-answer false positives are recorded in `EVAL_LOG.md`.
 
 ---
 
@@ -158,6 +158,134 @@ link, and the store follow-up shows the rewritten search question.
 ---
 
 ## Recent progress
+
+- **2026-11-29 — PLAN task 4.2 verification complete (Retriever + `cmd/eval`):**
+  - **Baseline:** clean `main` and `origin/main` both pointed at
+    `e5c9202895ec5f1282dceb23c53cedd50f64ecd6`; only `main` existed locally and remotely. Work stayed
+    directly on `main` as requested, with no branch or merge. The checklist started at 19 complete,
+    22 open (41 total), with 4.2 as the first unchecked task.
+  - **Audit divergences corrected:** the existing runner called `Retriever.Search`, had no `--query`
+    mode or disabled-step flags, compared raw article labels, and calculated ranks over chunks rather
+    than deduplicated articles. It also did not print per-question ranks for manual metric recalculation.
+    The existing `SearchChunks` query, pgvector pool registration, config validation and Makefile eval
+    target already matched the task and were left unchanged.
+  - **Scope:** `internal/rag/retrieve.go` now defines
+    `Options{Instruction, FTS, ArticleLookup bool}` and the exact
+    `Retrieve(ctx, question string, opts Options) ([]Result, error)` method. All optional stages remain
+    unimplemented: the CLI always passes `rag.Options{}`, and `Retrieve` rejects a non-zero options
+    value instead of silently pretending to run a future stage. `Search` remains as a vector-only
+    compatibility wrapper for the existing HTTP API and `cmd/search`, so the HTTP contract did not
+    change. `cmd/eval` now loads the current q/expect set, supports `--query` plus
+    `--no-instruction`, `--no-fts` and `--no-article-lookup`, prints effective non-secret retrieval
+    config, deduplicates by canonical law/article using the best-ranked part, prints article ranks,
+    Hit@1/3/6, MRR, misses and all no-answer results, and prints query chunks with match/vector score and
+    a first-120-rune excerpt. Expected and retrieved article keys go through
+    `lawref.NormalizeArticle`; the canonical dataset itself was not edited.
+  - **Dataset:** `backend/eval/questions.yaml` remained byte-for-byte unchanged: 28 questions, 24
+    answerable (three per law), four `expect: []`, five explicit article references and no history.
+    No 4.3 implementation or later retrieval feature was added; 4.3 was already checked, and this
+    run refreshes its evaluation evidence for the current set.
+  - **Execution environment:** backend commands ran from
+    `C:\Users\wakim\Projects\rag\backend` through
+    `C:\Program Files\Git\bin\bash.exe --noprofile --norc` with:
+
+    ```bash
+    export PATH="/c/Users/wakim/AppData/Local/Temp/opencode/gotoolchain/go/bin:/c/Users/wakim/AppData/Local/Microsoft/WinGet/Packages/ezwinports.make_Microsoft.Winget.Source_8wekyb3d8bbwe/bin:$PATH"
+    export GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local
+    ```
+
+    `go version` printed `go version go1.27.4 windows/amd64`; GNU Make printed `4.4.1`; the combined
+    version command exited 0. Evidence logs were written under
+    `C:\Users\wakim\AppData\Local\Temp\opencode\task42-20261129-e5c9202`.
+  - **Infrastructure:** before startup, `podman ps --filter name=rag-postgres-1 --format
+    '{{.Names}} {{.Status}}'` printed nothing and `podman volume exists rag_pgdata` exited 0. From
+    `backend/`, `podman compose -f ../compose.yaml up -d --wait postgres` exited 0 and reported
+    `rag-postgres-1` healthy. No migration or ingest ran. From the repository root, read-only psql
+    inspection reported PostgreSQL `19.0 (Debian 19.0-1.pgdg13+1)`, 4,304 chunks and eight laws. It
+    also found 16 split articles; CF Art. 5 had parts `{1,2,3}`. The eval uses only `SELECT` retrieval
+    queries and did not write the corpus.
+  - **Real eval:** `make eval` exited 0 against the real embedding provider and preserved PostgreSQL.
+    The command echoed `go run ./cmd/eval`; stdout/stderr were captured in
+    `.../task42-20261129-e5c9202/eval.log`. Effective config printed:
+    `EMBED_MODEL=qwen3-embedding-8b, EMBED_DIMS=1024, TOP_K=6, MIN_SCORE=0,3500` and
+    `instruction=off, fts=off, article_lookup=off`. Observed metrics:
+
+    ```text
+    Hit@1: 0,9167 (22/24)
+    Hit@3: 0,9583 (23/24)
+    Hit@6: 0,9583 (23/24)
+    MRR: 0,9375
+    Meta Hit@6 ≥ 0,8: atingida
+    ```
+
+    The printed article-rank distribution was 22 at rank 1, one at rank 2 and one miss, which also
+    gives `(22 + 1/2) / 24 = 0.9375`. Total deliberate provider usage for this task was 29 question
+    embeddings: 28 for the required eval and one for the required query; no chat call or extra smoke
+    was made.
+  - **Manual metric recalculation:** the following six ranks were copied from the eval output:
+
+    | Eval # | Expected | Printed rank | Reciprocal |
+    |---:|---|---:|---:|
+    | 1 | `cdc/Art. 49` | 1 | 1 |
+    | 4 | `cf/Art. 5` | 1 | 1 |
+    | 12 | `cc/Art. 389` | 0 | 0 |
+    | 16 | `lgpd/Art. 5` | 2 | 1/2 |
+    | 20 | `eca/Art. 60` | 1 | 1 |
+    | 24 | `inquilinato/Art. 9` | 1 | 1 |
+
+    Manual results for this subset: Hit@1 = 4/6 = **0.6667**, Hit@3 = 5/6 = **0.8333**, Hit@6 =
+    5/6 = **0.8333**, MRR = `(1 + 1 + 0 + 1/2 + 1 + 1) / 6` = **0.7500**.
+  - **Miss inspection:** the only answerable miss was eval #12, “O que o art. 389 do Código Civil
+    prevê para quem não cumpre a obrigação?” (`cc/Art. 389`). Its retrieved article ranks were CC
+    Art. 391 (0.7621), Art. 390 (0.7574), Art. 398 (0.7405), Art. 408 (0.7309), Art. 247 (0.7285),
+    and Art. 396 (0.7239). The target was still met; no tuning or question change was made.
+  - **No-answer inspection:** all four `expect: []` questions were printed with six retrieved
+    articles. `MIN_SCORE` caught none: **0 abstentions, 4 false positives**. Top results were CC
+    Art. 1525 (0.4958) for driver's-license documents, CP Art. 28 (0.6404) for drunk driving, CLT
+    Art. 353 (0.5357) for a work visa, and CF Art. 165 part 2 (0.4565) for the 2026 football season.
+    The complete per-question output is in `eval.log` and summarized in `EVAL_LOG.md`.
+  - **Query, flags and deduplication:** the exact real-provider command was:
+
+    ```bash
+    go run ./cmd/eval --query "O que a Constituição Federal assegura no art. 5º sobre a igualdade de todos perante a lei?" --no-instruction --no-fts --no-article-lookup
+    ```
+
+    It exited 0, accepted all three flags, and again printed all optional stages `off`. Output was
+    captured in `.../task42-20261129-e5c9202/query.log`. Each raw chunk showed rank, law,
+    article/part, `Correspondência: vector`, score and a first-120-rune excerpt. Raw order: CF Art. 5
+    part 1 (0.6939), CF Art. 5 part 2 (0.6428), CF Art. 3 (0.6320), CF Art. 5 part 3 (0.6288), CF
+    Art. 196 (0.6194), CLT Art. 5 (0.5942). Deduplicated article order: CF Art. 5 (best part 1), CF
+    Art. 3, CF Art. 196, CLT Art. 5. Therefore three parts of CF Art. 5 consume one article rank,
+    not three; the eval reported `cf/Art. 5` at rank 1. `go run ./cmd/eval --help` also exited 0 and
+    listed `-no-article-lookup`, `-no-fts`, `-no-instruction`, `-query` and `-questions`.
+  - **Static verification:** final backend commands used the explicit Git Bash/offline environment
+    above:
+
+    | Command | Observed output | Exit code |
+    |---|---|---:|
+    | `gofmt -l .` | no output | 0 |
+    | `go vet ./...` | no output | 0 |
+    | `go build ./...` | no output | 0 |
+    | `make check` | `go vet ./...`, `go build ./...` | 0 |
+    | `git diff --check` | no output | 0 |
+
+  - **Independent review:** one low-severity documentation finding was fixed before delivery: the
+    `EVAL_LOG.md` header now distinguishes the current article-deduplicated ranks from the preserved
+    2026-11-28 chunk-rank baseline. No code or metric result changed.
+  - **Isolation:** no automated test, `go test`, `make test`, `make test-integration`, Vitest/Jest/
+    Playwright suite, `*_test.go`, testdata, golden, fixture, fake, assertion harness or replacement
+    test was created or run. No Planalto request, `--refetch`, real ingest, migration, database write,
+    chat call, model/dimension/base-URL change, schema/API/query change, chunking/embed-text/hash
+    change, dependency change or Makefile change occurred. No `.env` or `OPENCODE_API_KEY` value was
+    opened directly, printed, committed or logged; `make eval` and `config.Load` loaded `.env`
+    internally as permitted.
+  - **Shutdown:** `podman compose -f ../compose.yaml down` exited 0 and stopped/removed
+    `rag-postgres-1` while retaining the named volume. A repeat container query printed no running
+    `rag-postgres-1`, and `podman volume exists rag_pgdata` exited 0. The preserved volume was not
+    removed or reset.
+  - **Result:** PLAN §13 task 4.2 is complete with current evidence. The checklist is **20 complete,
+    21 open (41 total)**; the next unchecked task is **4.4 Query instruction**. Tasks 4.3 and 4.5–4.7
+    were not implemented, and all historical backlog/eval entries remain unchanged.
 
 - **2026-11-29 — PLAN task 4.1 verification complete (Eval set):**
   - **Baseline:** clean `main` and `origin/main` both pointed at

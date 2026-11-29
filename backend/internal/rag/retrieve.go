@@ -11,6 +11,14 @@ import (
 	pgvector "github.com/pgvector/pgvector-go"
 )
 
+// Options selects the optional retrieval stages. Task 4.2 implements vector
+// retrieval only, so callers use the zero value until later phases land.
+type Options struct {
+	Instruction   bool
+	FTS           bool
+	ArticleLookup bool
+}
+
 // Result is one chunk returned by vector retrieval, with the fields needed to
 // cite it and to link back to the official law text.
 type Result struct {
@@ -59,10 +67,16 @@ func NewRetriever(embedder llm.Embedder, queries *store.Queries, topK int, minSc
 	}, nil
 }
 
-// Search embeds question, retrieves the top-k chunks by cosine similarity and
+// Retrieve embeds question, retrieves the top-k chunks by cosine similarity and
 // keeps only those whose score is at least MinScore. An empty question is an
-// error; an empty result slice means "not found in the indexed laws".
-func (r *Retriever) Search(ctx context.Context, question string) ([]Result, error) {
+// error; an empty result slice means "not found in the indexed laws". Optional
+// stages are rejected rather than silently ignored until they are implemented.
+func (r *Retriever) Retrieve(ctx context.Context, question string, opts Options) ([]Result, error) {
+	if opts != (Options{}) {
+		return nil, fmt.Errorf("etapas opcionais de retrieval ainda não implementadas: instruction=%t fts=%t article_lookup=%t",
+			opts.Instruction, opts.FTS, opts.ArticleLookup)
+	}
+
 	question = strings.TrimSpace(question)
 	if question == "" {
 		return nil, fmt.Errorf("pergunta vazia")
@@ -105,4 +119,10 @@ func (r *Retriever) Search(ctx context.Context, question string) ([]Result, erro
 		})
 	}
 	return results, nil
+}
+
+// Search preserves the vector-only interface used by the existing API and
+// search command. New retrieval code should call Retrieve with Options{}.
+func (r *Retriever) Search(ctx context.Context, question string) ([]Result, error) {
+	return r.Retrieve(ctx, question, Options{})
 }

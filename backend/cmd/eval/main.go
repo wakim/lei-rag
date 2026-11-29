@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"leirag/internal/config"
+	"leirag/internal/lawref"
 	"leirag/internal/llm"
 	"leirag/internal/rag"
 	"leirag/internal/store"
@@ -20,6 +21,7 @@ import (
 const (
 	defaultQuestionsPath = "eval/questions.yaml"
 	targetHit6           = 0.8
+	previewRunes         = 120
 )
 
 // hitCutoffs are metric definitions, not retrieval settings. Top-K and the
@@ -49,22 +51,50 @@ type articleKey struct {
 	article string
 }
 
+type runOptions struct {
+	questionsPath string
+	query         string
+	queryMode     bool
+}
+
 func main() {
+	var opts runOptions
+	flag.StringVar(&opts.questionsPath, "questions", defaultQuestionsPath, "arquivo YAML com as perguntas")
+	flag.StringVar(&opts.query, "query", "", "inspeciona os chunks recuperados para uma pergunta")
+	// These compatibility flags are accepted now so later retrieval steps can be
+	// compared. Every optional stage is still unimplemented and remains off.
+	flag.Bool("no-instruction", false, "instruction permanece off (etapa ainda não implementada)")
+	flag.Bool("no-fts", false, "FTS permanece off (etapa ainda não implementada)")
+	flag.Bool("no-article-lookup", false, "article lookup permanece off (etapa ainda não implementada)")
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "Uso: eval [--questions arquivo]")
+		fmt.Fprintln(os.Stderr, "Uso: eval [opções]")
+		flag.PrintDefaults()
 	}
-	path := flag.String("questions", defaultQuestionsPath, "arquivo YAML com as perguntas")
 	flag.Parse()
-	if err := run(context.Background(), *path); err != nil {
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "query" {
+			opts.queryMode = true
+		}
+	})
+	if opts.queryMode && strings.TrimSpace(opts.query) == "" {
+		fmt.Fprintln(os.Stderr, "Erro: --query precisa de uma pergunta não vazia")
+		os.Exit(1)
+	}
+	if err := run(context.Background(), opts); err != nil {
 		fmt.Fprintln(os.Stderr, "Erro:", err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, path string) error {
-	questions, err := loadQuestions(path)
-	if err != nil {
-		return err
+func run(ctx context.Context, opts runOptions) error {
+	query := strings.TrimSpace(opts.query)
+	var questions []evalQuestion
+	if !opts.queryMode {
+		var err error
+		questions, err = loadQuestions(opts.questionsPath)
+		if err != nil {
+			return err
+		}
 	}
 
 	cfg, err := config.Load()
@@ -95,10 +125,20 @@ func run(ctx context.Context, path string) error {
 	if err != nil {
 		return err
 	}
+	printRetrievalConfig(cfg)
+
+	if opts.queryMode {
+		results, err := retriever.Retrieve(ctx, query, rag.Options{})
+		if err != nil {
+			return fmt.Errorf("inspecionar pergunta: %w", err)
+		}
+		printQuery(query, results)
+		return nil
+	}
 
 	var answerable, unanswerable []outcome
 	for i, question := range questions {
-		results, err := retriever.Search(ctx, question.Q)
+		results, err := retriever.Retrieve(ctx, question.Q, rag.Options{})
 		if err != nil {
 			return fmt.Errorf("pergunta %d (%q): %w", i+1, question.Q, err)
 		}
@@ -111,6 +151,13 @@ func run(ctx context.Context, path string) error {
 	}
 	printReport(answerable, unanswerable)
 	return nil
+}
+
+func printRetrievalConfig(cfg config.Config) {
+	fmt.Printf("Configuração: EMBED_MODEL=%s, EMBED_DIMS=%d, TOP_K=%d, MIN_SCORE=%s\n",
+		cfg.EmbedModel, cfg.EmbedDims, cfg.TopK, decimal(cfg.MinScore))
+	fmt.Println("Etapas: instruction=off, fts=off, article_lookup=off")
+	fmt.Println()
 }
 
 // loadQuestions reads and validates the whole set before any external call.
@@ -146,14 +193,19 @@ func loadQuestions(path string) ([]evalQuestion, error) {
 		seenArticles := make(map[articleKey]struct{}, len(*q.Expect))
 		for j, expected := range *q.Expect {
 			expected.Law = strings.TrimSpace(expected.Law)
-			expected.Article = strings.TrimSpace(expected.Article)
-			if expected.Law == "" || expected.Article == "" {
+			label := strings.TrimSpace(expected.Article)
+			if expected.Law == "" || label == "" {
 				return nil, fmt.Errorf("pergunta %d (%q): expect %d precisa de law e article não vazios", i+1, q.Q, j+1)
 			}
-			if !strings.HasPrefix(expected.Article, "Art.") {
-				return nil, fmt.Errorf("pergunta %d (%q): article %q não é um rótulo de artigo", i+1, q.Q, expected.Article)
+			canonical := lawref.NormalizeArticle(label)
+			if canonical == "" {
+				return nil, fmt.Errorf("pergunta %d (%q): article %q não é um rótulo de artigo", i+1, q.Q, label)
 			}
-			key := articleKey{law: expected.Law, article: expected.Article}
+			if canonical != label {
+				return nil, fmt.Errorf("pergunta %d (%q): article %q não é canônico; use %q", i+1, q.Q, label, canonical)
+			}
+			expected.Article = canonical
+			key := makeArticleKey(expected.Law, expected.Article)
 			if _, ok := seenArticles[key]; ok {
 				return nil, fmt.Errorf("pergunta %d (%q): expect duplicado %s/%s", i+1, q.Q, expected.Law, expected.Article)
 			}
@@ -170,20 +222,40 @@ func loadQuestions(path string) ([]evalQuestion, error) {
 	return questions, nil
 }
 
+func makeArticleKey(law, article string) articleKey {
+	return articleKey{law: law, article: lawref.NormalizeArticle(article)}
+}
+
 func expectedKeys(expected []expectedArticle) map[articleKey]struct{} {
 	keys := make(map[articleKey]struct{}, len(expected))
 	for _, e := range expected {
-		keys[articleKey{law: e.Law, article: e.Article}] = struct{}{}
+		keys[makeArticleKey(e.Law, e.Article)] = struct{}{}
 	}
 	return keys
 }
 
-// firstRelevantRank returns the 1-based rank of the first retrieved chunk
-// matching an expected law/article pair, or 0 when none matches. chunk.part is
-// deliberately ignored: only the law and the persisted article label count.
+// deduplicateArticles keeps the first result for each law/article pair. Results
+// are in retrieval-rank order, so the retained part has the best rank for that
+// article and later parts cannot consume another metric rank.
+func deduplicateArticles(results []rag.Result) []rag.Result {
+	seen := make(map[articleKey]struct{}, len(results))
+	unique := make([]rag.Result, 0, len(results))
+	for _, result := range results {
+		key := makeArticleKey(result.LawSlug, result.Article)
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		unique = append(unique, result)
+	}
+	return unique
+}
+
+// firstRelevantRank returns the 1-based article rank of the first retrieved
+// law/article pair matching an expected pair, or 0 when none matches.
 func firstRelevantRank(results []rag.Result, expected map[articleKey]struct{}) int {
-	for i, result := range results {
-		key := articleKey{law: result.LawSlug, article: result.Article}
+	for i, result := range deduplicateArticles(results) {
+		key := makeArticleKey(result.LawSlug, result.Article)
 		if _, ok := expected[key]; ok {
 			return i + 1
 		}
@@ -223,6 +295,8 @@ func printReport(answerable, unanswerable []outcome) {
 	}
 	fmt.Printf("  Meta Hit@6 ≥ 0,8: %s\n\n", status)
 
+	printRanks(answerable)
+
 	fmt.Printf("Erros em perguntas respondíveis (%d):\n", len(misses))
 	if len(misses) == 0 {
 		fmt.Println("  Nenhum.")
@@ -243,7 +317,7 @@ func printReport(answerable, unanswerable []outcome) {
 			falsePositives++
 		}
 	}
-	fmt.Printf("  Abstiveram (recuperação vazia): %d\n", abstained)
+	fmt.Printf("  Abstiveram (recuperação vazia após MIN_SCORE): %d\n", abstained)
 	fmt.Printf("  Falsos positivos (recuperação não vazia): %d\n", falsePositives)
 	for i, o := range unanswerable {
 		situation := "falso positivo"
@@ -254,6 +328,21 @@ func printReport(answerable, unanswerable []outcome) {
 		fmt.Printf("      Situação: %s\n", situation)
 		printRetrieved(o.results)
 	}
+}
+
+func printRanks(answerable []outcome) {
+	fmt.Println("Ranks das perguntas respondíveis (artigos deduplicados):")
+	for i, o := range answerable {
+		rank := firstRelevantRank(o.results, expectedKeys(o.expected))
+		fmt.Printf("  [%d] rank=%d — %s\n", i+1, rank, o.question)
+		printExpected(o.expected)
+		if rank > 0 {
+			result := deduplicateArticles(o.results)[rank-1]
+			fmt.Printf("      Artigo correspondente: %s/%s (parte %d, score %s)\n",
+				result.LawSlug, result.Article, result.Part, decimal(result.Score))
+		}
+	}
+	fmt.Println()
 }
 
 func printExpected(expected []expectedArticle) {
@@ -269,11 +358,12 @@ func printExpected(expected []expectedArticle) {
 }
 
 func printRetrieved(results []rag.Result) {
+	results = deduplicateArticles(results)
 	if len(results) == 0 {
 		fmt.Println("      Recuperados: nenhum")
 		return
 	}
-	fmt.Println("      Recuperados:")
+	fmt.Println("      Recuperados (rank por artigo):")
 	for i, result := range results {
 		label := fmt.Sprintf("%s — %s", result.LawSlug, result.Article)
 		if result.Part > 0 {
@@ -281,6 +371,34 @@ func printRetrieved(results []rag.Result) {
 		}
 		fmt.Printf("        %d. %s — %s\n", i+1, label, decimal(result.Score))
 	}
+}
+
+func printQuery(question string, results []rag.Result) {
+	fmt.Printf("Pergunta: %s\n\n", question)
+	if len(results) == 0 {
+		fmt.Println("Nenhum trecho das leis indexadas atingiu o score mínimo configurado.")
+		return
+	}
+	for i, result := range results {
+		article := result.Article
+		if result.Part > 0 {
+			article = fmt.Sprintf("%s (parte %d)", article, result.Part)
+		}
+		fmt.Printf("[%d] %s — %s — lei %s\n", i+1, result.LawShortName, article, result.LawSlug)
+		fmt.Printf("    Correspondência: vector\n")
+		fmt.Printf("    Score vetorial: %s\n", decimal(result.Score))
+		fmt.Printf("    Trecho: %s\n", preview(result.Content))
+	}
+}
+
+// preview normalizes whitespace and prints at most the first 120 characters.
+func preview(content string) string {
+	content = strings.Join(strings.Fields(content), " ")
+	runes := []rune(content)
+	if len(runes) <= previewRunes {
+		return content
+	}
+	return string(runes[:previewRunes]) + "…"
 }
 
 // decimal formats a number with a decimal comma for the Portuguese report.

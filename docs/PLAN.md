@@ -1036,7 +1036,7 @@ Commands below are written for `backend/` as the working directory unless stated
   *Verify:* manually inspect every `expect.law` against `laws.yaml`, confirm every `expect.article` is
   already canonical, and confirm each expected article answers its question using dry-run output or the
   DB. Record the review and obtain the user's review before 4.3; run `make check`.
-- [ ] **4.2 Retriever + `cmd/eval`.** `internal/rag/retrieve.go`:
+- [x] **4.2 Retriever + `cmd/eval`.** `internal/rag/retrieve.go`:
   `Retriever.Retrieve(ctx, question string, opts Options) ([]Result, error)` where `Options` has
   `Instruction`, `FTS`, `ArticleLookup` booleans (all off for now). `cmd/eval` loads the questions, runs
   retrieval, prints the metrics table (§10) and misses; `--query` mode; flags `--no-instruction`,
