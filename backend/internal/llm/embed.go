@@ -4,12 +4,15 @@ package llm
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
-	"math/rand/v2"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -24,30 +27,9 @@ const (
 	// maxBatchInputs is the largest number of texts sent in one upstream request.
 	maxBatchInputs = 64
 	// maxRetries counts retries after the initial attempt of a batch request.
-	maxRetries     = 3
-	initialBackoff = 500 * time.Millisecond
-	maxBackoff     = 8 * time.Second
+	maxRetries     = 5
+	initialBackoff = time.Second
 )
-
-// Embedder converts texts into one embedding vector per input, in input order.
-type Embedder interface {
-	Embed(ctx context.Context, texts []string) ([][]float32, error)
-}
-
-// EmbedResult pairs the vectors with the token usage actually reported by the
-// provider. No token count is estimated by this package.
-type EmbedResult struct {
-	Vectors      [][]float32
-	PromptTokens int64
-}
-
-// UsageEmbedder is an Embedder that also exposes provider token usage. It is an
-// optional extension: callers that only need vectors keep using Embedder.
-// Embed and EmbedWithUsage return the same vectors for the same inputs.
-type UsageEmbedder interface {
-	Embedder
-	EmbedWithUsage(ctx context.Context, texts []string) (EmbedResult, error)
-}
 
 // OpenCodeEmbedder embeds text through the OpenCode Go OpenAI-compatible API.
 // The model, dimensions and base URL all come from config.Config.
@@ -57,10 +39,7 @@ type OpenCodeEmbedder struct {
 	dims   int
 }
 
-var (
-	_ Embedder      = (*OpenCodeEmbedder)(nil)
-	_ UsageEmbedder = (*OpenCodeEmbedder)(nil)
-)
+var _ Embedder = (*OpenCodeEmbedder)(nil)
 
 // NewOpenCodeEmbedder builds an Embedder from the application configuration.
 func NewOpenCodeEmbedder(cfg config.Config) (*OpenCodeEmbedder, error) {
@@ -77,8 +56,8 @@ func NewOpenCodeEmbedder(cfg config.Config) (*OpenCodeEmbedder, error) {
 	client := openai.NewClient(
 		option.WithAPIKey(cfg.OpenCodeAPIKey),
 		option.WithBaseURL(cfg.OpenCodeBaseURL),
-		// Retries are handled in createBatch so that only 429/5xx are retried;
-		// the SDK must not retry underneath that policy.
+		// Retries are handled in createBatch so that only 429/5xx/network errors
+		// are retried; the SDK must not retry underneath that policy.
 		option.WithMaxRetries(0),
 	)
 	return &OpenCodeEmbedder{
@@ -89,79 +68,114 @@ func NewOpenCodeEmbedder(cfg config.Config) (*OpenCodeEmbedder, error) {
 }
 
 // Embed embeds texts in batches of at most maxBatchInputs and returns the
-// vectors in the same order as the inputs. An empty input makes no request.
-func (e *OpenCodeEmbedder) Embed(ctx context.Context, texts []string) ([][]float32, error) {
-	result, err := e.EmbedWithUsage(ctx, texts)
-	if err != nil {
-		return nil, err
+// vectors in the same order as the inputs. Usage is summed over successful
+// upstream requests. Empty input makes no request.
+func (e *OpenCodeEmbedder) Embed(ctx context.Context, inputs []string) ([][]float32, Usage, error) {
+	if len(inputs) == 0 {
+		return [][]float32{}, Usage{}, nil
 	}
-	return result.Vectors, nil
-}
-
-// EmbedWithUsage behaves like Embed and additionally returns the prompt tokens
-// reported by the provider, summed over all batches. It never estimates usage.
-func (e *OpenCodeEmbedder) EmbedWithUsage(ctx context.Context, texts []string) (EmbedResult, error) {
-	if len(texts) == 0 {
-		return EmbedResult{Vectors: [][]float32{}}, nil
-	}
-	for i, text := range texts {
-		if text == "" {
-			return EmbedResult{}, fmt.Errorf("embed input %d is empty", i)
+	for i, input := range inputs {
+		if input == "" {
+			return nil, Usage{}, fmt.Errorf("embed input %d is empty", i)
 		}
 	}
 
-	out := make([][]float32, len(texts))
-	var promptTokens int64
-	for start := 0; start < len(texts); start += maxBatchInputs {
-		end := min(start+maxBatchInputs, len(texts))
+	out := make([][]float32, len(inputs))
+	var usage Usage
+	for start := 0; start < len(inputs); start += maxBatchInputs {
+		end := min(start+maxBatchInputs, len(inputs))
 		if err := ctx.Err(); err != nil {
-			return EmbedResult{}, err
+			return nil, Usage{}, err
 		}
-		res, err := e.createBatch(ctx, texts[start:end])
+		vectors, batchUsage, err := e.embedBatch(ctx, inputs[start:end])
 		if err != nil {
-			return EmbedResult{}, fmt.Errorf("embed inputs %d-%d: %w", start, end-1, err)
-		}
-		vectors, err := e.decodeBatch(texts[start:end], res)
-		if err != nil {
-			return EmbedResult{}, fmt.Errorf("embed inputs %d-%d: %w", start, end-1, err)
+			return nil, Usage{}, fmt.Errorf("embed inputs %d-%d: %w", start, end-1, err)
 		}
 		copy(out[start:end], vectors)
-		promptTokens += res.Usage.PromptTokens
-		slog.Debug("embeddings batch complete", "inputs", end-start, "prompt_tokens", res.Usage.PromptTokens)
+		addUsage(&usage, batchUsage)
 	}
-	return EmbedResult{Vectors: out, PromptTokens: promptTokens}, nil
+	return out, usage, nil
 }
 
-// createBatch makes one upstream request, retrying only rate limits (429) and
-// server errors (5xx) with exponential backoff. Context cancellation stops
-// both in-flight requests and backoff waits; other failures fail immediately.
-func (e *OpenCodeEmbedder) createBatch(ctx context.Context, batch []string) (*openai.CreateEmbeddingResponse, error) {
-	var lastErr error
-	for attempt := 0; attempt <= maxRetries; attempt++ {
-		if err := ctx.Err(); err != nil {
-			return nil, err
+// embedBatch sends one batch, splitting it in half when the provider rejects
+// it as too large. Each half occupies its original position, so concatenating
+// the successful results preserves order without dropping or duplicating a
+// vector. A single input that is still rejected fails instead of splitting
+// forever.
+func (e *OpenCodeEmbedder) embedBatch(ctx context.Context, batch []string) ([][]float32, Usage, error) {
+	res, status, err := e.createBatch(ctx, batch)
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, Usage{}, ctxErr
 		}
+		if len(batch) > 1 && (status == http.StatusRequestEntityTooLarge || status == http.StatusBadRequest) {
+			slog.Debug("splitting embeddings batch", "inputs", len(batch), "status", status)
+			mid := len(batch) / 2
+			left, leftUsage, err := e.embedBatch(ctx, batch[:mid])
+			if err != nil {
+				return nil, Usage{}, err
+			}
+			right, rightUsage, err := e.embedBatch(ctx, batch[mid:])
+			if err != nil {
+				return nil, Usage{}, err
+			}
+			vectors := make([][]float32, 0, len(batch))
+			vectors = append(vectors, left...)
+			vectors = append(vectors, right...)
+			var usage Usage
+			addUsage(&usage, leftUsage)
+			addUsage(&usage, rightUsage)
+			return vectors, usage, nil
+		}
+		return nil, Usage{}, err
+	}
+
+	vectors, err := e.decodeBatch(batch, res)
+	if err != nil {
+		return nil, Usage{}, err
+	}
+	usage := usageFromEmbedding(res.Usage)
+	slog.Debug("embeddings batch complete", "inputs", len(batch), "prompt_tokens", usage.PromptTokens)
+	return vectors, usage, nil
+}
+
+// createBatch makes one upstream request, retrying only rate limits (429),
+// server errors (5xx) and network/transport errors with exponential backoff.
+// Context cancellation stops both in-flight requests and backoff waits; other
+// failures fail immediately. The returned status is zero when no HTTP response
+// was received.
+func (e *OpenCodeEmbedder) createBatch(ctx context.Context, batch []string) (*openai.CreateEmbeddingResponse, int, error) {
+	for attempt := 0; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return nil, 0, err
+		}
+		var httpRes *http.Response
 		res, err := e.client.Embeddings.New(ctx, openai.EmbeddingNewParams{
 			Input:      openai.EmbeddingNewParamsInputUnion{OfArrayOfStrings: batch},
 			Model:      e.model,
 			Dimensions: param.NewOpt(int64(e.dims)),
-		})
+		}, option.WithResponseInto(&httpRes))
 		if err == nil {
-			return res, nil
+			return res, responseStatus(httpRes), nil
 		}
-		lastErr = err
-		status, retryable := retryStatus(err)
-		if !retryable || attempt == maxRetries {
-			return nil, fmt.Errorf("embeddings request failed: %w", lastErr)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, responseStatus(httpRes), ctxErr
+		}
+
+		status := responseStatus(httpRes)
+		if status == 0 {
+			status = apiErrorStatus(err)
+		}
+		if !retryable(status, err) || attempt == maxRetries {
+			return nil, status, fmt.Errorf("embeddings request failed: %w", err)
 		}
 		delay := backoff(attempt)
 		slog.Warn("retrying embeddings request",
 			"attempt", attempt+1, "status", status, "delay_ms", delay.Milliseconds())
 		if err := wait(ctx, delay); err != nil {
-			return nil, fmt.Errorf("embeddings retry cancelled: %w", err)
+			return nil, status, fmt.Errorf("embeddings retry cancelled: %w", err)
 		}
 	}
-	return nil, fmt.Errorf("embeddings request failed: %w", lastErr)
 }
 
 // decodeBatch checks the provider response and maps embeddings back to their
@@ -176,7 +190,10 @@ func (e *OpenCodeEmbedder) decodeBatch(batch []string, res *openai.CreateEmbeddi
 
 	out := make([][]float32, len(batch))
 	seen := make([]bool, len(batch))
-	for _, item := range res.Data {
+	for position, item := range res.Data {
+		if !item.JSON.Index.Valid() {
+			return nil, fmt.Errorf("embedding at response position %d has no valid index", position)
+		}
 		if item.Index < 0 || item.Index >= int64(len(batch)) {
 			return nil, fmt.Errorf("embedding index %d out of range for %d inputs", item.Index, len(batch))
 		}
@@ -190,38 +207,121 @@ func (e *OpenCodeEmbedder) decodeBatch(batch []string, res *openai.CreateEmbeddi
 		}
 		vec := make([]float32, e.dims)
 		for j, value := range item.Embedding {
-			if math.IsNaN(value) || math.IsInf(value, 0) {
+			converted := float32(value)
+			if math.IsNaN(float64(converted)) || math.IsInf(float64(converted), 0) {
 				return nil, fmt.Errorf("embedding %d has non-finite value at position %d", i, j)
 			}
-			vec[j] = float32(value)
+			vec[j] = converted
 		}
 		out[i] = vec
 	}
 	return out, nil
 }
 
-// retryStatus reports the HTTP status of an SDK error and whether that status
-// is safe to retry. Non-API errors are never retried here.
-func retryStatus(err error) (int, bool) {
-	var apiErr *openai.Error
-	if !errors.As(err, &apiErr) || apiErr == nil {
-		return 0, false
+func usageFromEmbedding(reported openai.CreateEmbeddingResponseUsage) Usage {
+	if !reported.JSON.PromptTokens.Valid() {
+		return Usage{}
 	}
-	status := apiErr.StatusCode
-	return status, status == http.StatusTooManyRequests || status >= http.StatusInternalServerError
+	usage := Usage{PromptTokens: reported.PromptTokens}
+	var extra struct {
+		Cost *float64 `json:"cost"`
+	}
+	if raw := reported.RawJSON(); raw != "" {
+		_ = json.Unmarshal([]byte(raw), &extra)
+	}
+	if extra.Cost != nil && !math.IsNaN(*extra.Cost) && !math.IsInf(*extra.Cost, 0) {
+		usage.Cost = extra.Cost
+	}
+	return usage
 }
 
-// backoff returns the delay before the next retry, with jitter to avoid a
-// burst if several batches fail at the same time.
+func addUsage(total *Usage, next Usage) {
+	total.PromptTokens += next.PromptTokens
+	total.CompletionTokens += next.CompletionTokens
+	if next.Cost != nil {
+		cost := *next.Cost
+		if total.Cost != nil {
+			cost += *total.Cost
+		}
+		total.Cost = &cost
+	}
+}
+
+func responseStatus(res *http.Response) int {
+	if res == nil {
+		return 0
+	}
+	return res.StatusCode
+}
+
+func apiErrorStatus(err error) int {
+	var apiErr *openai.Error
+	if errors.As(err, &apiErr) && apiErr != nil {
+		return apiErr.StatusCode
+	}
+	return 0
+}
+
+// retryable reports whether a failed request is safe to replay under PLAN §6.
+// HTTP failures other than 429/5xx are not retried; without an HTTP error
+// status, only network/transport failures are retried.
+func retryable(status int, err error) bool {
+	if status == http.StatusTooManyRequests || (status >= http.StatusInternalServerError && status < 600) {
+		return true
+	}
+	if status >= http.StatusMultipleChoices {
+		return false
+	}
+	return isNetworkError(err)
+}
+
+// isNetworkError excludes deterministic URL/setup/policy failures while
+// recognizing connection, DNS, timeout, protocol and truncated-response
+// transport failures.
+func isNetworkError(err error) bool {
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) && urlErr != nil {
+		// http.Client.Do wraps request-execution failures in *url.Error, even
+		// when the underlying protocol error does not implement net.Error.
+		return !deterministicRequestError(urlErr)
+	}
+	var protocolErr *http.ProtocolError
+	if errors.As(err, &protocolErr) {
+		return true
+	}
+	var networkErr net.Error
+	return errors.As(err, &networkErr)
+}
+
+// deterministicRequestError identifies URL parsing, SDK/client policy and
+// request-setup failures that replaying the same request cannot fix.
+func deterministicRequestError(err *url.Error) bool {
+	if err == nil || err.Op == "parse" || err.Err == nil {
+		return true
+	}
+	message := err.Err.Error()
+	switch {
+	case strings.HasPrefix(message, "requestconfig:"),
+		strings.HasPrefix(message, "failed to parse Location header "),
+		message == "stopped after 10 redirects",
+		strings.HasPrefix(message, "unsupported protocol scheme"),
+		strings.HasPrefix(message, "net/http: invalid method "),
+		strings.HasPrefix(message, "net/http: invalid header "),
+		strings.HasPrefix(message, "net/http: invalid trailer "),
+		message == "http: no Host in request URL",
+		message == "http: nil Request.URL":
+		return true
+	default:
+		return false
+	}
+}
+
+// backoff returns the delay before each retry: 1 s, 2 s, 4 s, 8 s, 16 s.
 func backoff(retry int) time.Duration {
-	delay := initialBackoff << retry
-	if delay > maxBackoff {
-		delay = maxBackoff
-	}
-	if jitter := delay / 4; jitter > 0 {
-		delay -= time.Duration(rand.Int64N(int64(jitter)))
-	}
-	return delay
+	return initialBackoff << retry
 }
 
 // wait sleeps for delay, or returns early when the context is cancelled.

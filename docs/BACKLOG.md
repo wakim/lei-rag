@@ -12,12 +12,12 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 2 fetch + parse reconciliation complete — task 2.9 verified under the no-automated-tests policy
-- **PLAN checklist:** 16 complete, 25 open (41 total)
-- **Next task:** 3.1 Embeddings client (Wave 2 revalidation)
+- **Current phase:** Phase 2 fetch + parse reconciliation complete — task 3.1 embeddings client verified under the no-automated-tests policy
+- **PLAN checklist:** 17 complete, 24 open (41 total)
+- **Next task:** 3.2 Store sync (Wave 2 revalidation)
 - **In progress:** None
 - **Blocked:** None
-- **Branch:** `main` (task 2.9 integrated; only `main` remains locally and remotely)
+- **Branch:** `main` (task 3.1 integrated; only `main` remains locally and remotely)
 - **Container runtime:** Podman 6.1.4
 - **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (left stopped after read-only inspection)
 - **Compose file:** `compose.yaml`
@@ -158,6 +158,91 @@ link, and the store follow-up shows the rewritten search question.
 ---
 
 ## Recent progress
+
+- **2026-11-29 — PLAN task 3.1 verification complete (Embeddings client):**
+  - **Baseline:** clean `main` and `origin/main` both pointed at
+    `8d61a739b98fcb67dfdab4ece74c2e6b6e6ae981`. Work stayed directly on `main` as
+    requested; no branch was created and no merge was performed.
+  - **Divergences found and corrected:** the historical client returned only
+    `([][]float32, error)` and exposed a separate `UsageEmbedder`/`EmbedResult`
+    extension. `Embedder` now lives in `internal/llm/llm.go` with the exact PLAN
+    contract `Embed(ctx, inputs) ([][]float32, Usage, error)`; the redundant
+    extension, result type and `EmbedWithUsage` method were removed. The client
+    still uses `openai-go/v3` v3.108.0 with API key, base URL, model and dimensions
+    from `config.Config`, and SDK retries remain disabled.
+  - **Batching, retry and validation reconciliation:** requests remain capped at
+    64 inputs. HTTP 400/413 now halves a multi-input batch and retries each half,
+    concatenating results in original order; a rejected singleton fails. Retries
+    now cover only 429, 5xx and network/transport failures, with the initial
+    attempt followed by at most five retries and exact backoff 1, 2, 4, 8, 16 s.
+    Context cancellation is checked before requests, after failures and during
+    cancellable timer waits. Response validation checks nil responses, exact
+    count, present/in-range/unique indices, exact dimensions and finite values
+    after conversion to `float32`. Empty input returns no vectors without a
+    request; an empty string fails before any provider call.
+  - **Review follow-up:** independent read-only review found that plain HTTP
+    protocol errors were not always retried. The classifier was refined to
+    include those transport failures while excluding deterministic redirect,
+    origin-policy and request-setup errors; the final focused review reported
+    no findings.
+  - **Call sites updated:** `cmd/ingest/main.go` now depends on `llm.Embedder`,
+    receives vectors plus `Usage`, and keeps reporting `usage.PromptTokens` before
+    the unchanged persistence path. `internal/rag/retrieve.go` ignores the usage
+    value and keeps the same retrieval query and filtering. No other direct
+    embedding call sites exist. Chunking, `embed_text`, hashes, retrieval logic,
+    schema, HTTP API, models, dimensions, base URL and dependencies were unchanged.
+  - **Real-provider smoke:** from `C:\Users\wakim\Projects\rag\backend` through
+    `C:\Program Files\Git\bin\bash.exe --noprofile --norc`, the exact environment
+    was:
+
+    ```bash
+    export PATH="/c/Users/wakim/AppData/Local/Temp/opencode/gotoolchain/go/bin:/c/Users/wakim/AppData/Local/Microsoft/WinGet/Packages/ezwinports.make_Microsoft.Winget.Source_8wekyb3d8bbwe/bin:$PATH"
+    export GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local
+    unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy NO_PROXY no_proxy
+    ```
+
+    The temporary observation-only command `go run ./cmd/embeddingsmoke` exited
+    0 and printed:
+
+    ```text
+    config model=qwen3-embedding-8b dims=1024
+    time=2026-11-29T13:38:23.902-03:00 level=WARN msg="retrying embeddings request" attempt=1 status=429 delay_ms=1000
+    time=2026-11-29T13:38:31.267-03:00 level=DEBUG msg="embeddings batch complete" inputs=1 prompt_tokens=2
+    single input="teste" vectors=1 len(vetor) = 1024 PromptTokens = 2 elapsed = 7.6945837s
+    time=2026-11-29T13:38:45.070-03:00 level=DEBUG msg="embeddings batch complete" inputs=64 prompt_tokens=439
+    time=2026-11-29T13:38:48.132-03:00 level=DEBUG msg="embeddings batch complete" inputs=1 prompt_tokens=7
+    batch inputs=65 vectors=65 dimensions=map[1024:65] finite_vectors=65 PromptTokens = 446 elapsed = 16.865942s
+    ```
+
+    The single `"teste"` request encountered one 429 and succeeded after the
+    observed 1 s retry. The 65-input call observed request grouping `[64, 1]`,
+    per-request prompt tokens 439 and 7 (446 total), 65 finite 1024-dimensional
+    vectors and 16.865942 s elapsed. No artificial failures, mocks or fixtures
+    were used.
+  - **Static verification:** these commands ran from `backend/` through the
+    explicit Git Bash executable with `GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local`
+    and the requested portable Go/GNU make paths:
+
+    | Command | Observed output | Exit code |
+    |---|---|---:|
+    | `gofmt -l .` | no output | 0 |
+    | `go vet ./...` | no output | 0 |
+    | `go build ./...` | no output | 0 |
+    | `make check` | `go vet ./...`, `go build ./...` | 0 |
+    | `git diff --check` | no output | 0 |
+
+  - **Isolation and cleanup:** no automated tests, `go test`, `make test`,
+    `make test-integration`, Vitest/Jest/Playwright suite, test-only fixture,
+    golden, fake or replacement assertion was created or run. No eval was run and
+    `docs/EVAL_LOG.md` was not changed. There was no PostgreSQL inspection or
+    write, real ingest, full re-embed or Planalto call. The only external service
+    calls were the deliberate OpenCode embedding smoke above. The temporary
+    `backend/cmd/embeddingsmoke/` directory was removed before final checks;
+    `test ! -e cmd/embeddingsmoke` exited 0. The agent did not open or print `.env`
+    or `OPENCODE_API_KEY`, and no secret appeared in the smoke output.
+  - **Result:** PLAN §13 task 3.1 is complete. The checklist is now **17 complete,
+    24 open (41 total)** and the first unchecked task is **3.2 Store sync**. All
+    historical backlog entries remain unchanged.
 
 - **2026-11-29 — PLAN task 2.9 verification complete (All 8 laws):**
   - **Baseline and branch:** clean `main` and `origin/main` both pointed at

@@ -1007,7 +1007,7 @@ Commands below are written for `backend/` as the working directory unless stated
 
 ### Phase 3 — Embed + store
 
-- [ ] **3.1 Embeddings client.** `internal/llm/llm.go` defines
+- [x] **3.1 Embeddings client.** `internal/llm/llm.go` defines
   `type Embedder interface { Embed(ctx context.Context, inputs []string) ([][]float32, Usage, error) }`.
   `internal/llm/embed.go` implements it with `openai-go/v3` (base URL, key, model, dims from config),
   batching and retries from §6 step 6. No fake implementation is kept.

@@ -51,7 +51,7 @@ type deps struct {
 	fetcher  planalto.Fetcher
 	pool     *pgxpool.Pool
 	queries  *store.Queries
-	embedder llm.UsageEmbedder
+	embedder llm.Embedder
 	dryRun   bool
 	refetch  bool
 }
@@ -226,16 +226,16 @@ func ingestLaw(ctx context.Context, d *deps, law planalto.Law) (lawReport, error
 
 	// Network calls happen before the transaction so no DB connection is held
 	// open while the provider is being called.
-	result, err := d.embedder.EmbedWithUsage(ctx, inputs)
+	vectors, usage, err := d.embedder.Embed(ctx, inputs)
 	if err != nil {
 		return report, fmt.Errorf("embedir %s: %w", law.Slug, err)
 	}
-	report.Tokens = result.PromptTokens
-	if len(result.Vectors) != len(inputs) {
-		return report, fmt.Errorf("provedor retornou %d vetores para %d textos", len(result.Vectors), len(inputs))
+	report.Tokens = usage.PromptTokens
+	if len(vectors) != len(inputs) {
+		return report, fmt.Errorf("provedor retornou %d vetores para %d textos", len(vectors), len(inputs))
 	}
 
-	if err := persistLaw(ctx, d, law, planned, inputIndex, result.Vectors, &report); err != nil {
+	if err := persistLaw(ctx, d, law, planned, inputIndex, vectors, &report); err != nil {
 		return report, err
 	}
 	return report, nil

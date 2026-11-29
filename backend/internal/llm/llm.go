@@ -10,6 +10,12 @@ type Usage struct {
 	Cost             *float64 `json:"cost,omitempty"`
 }
 
+// Embedder converts texts into one embedding vector per input, in input order,
+// and returns the token usage reported by the provider.
+type Embedder interface {
+	Embed(ctx context.Context, inputs []string) ([][]float32, Usage, error)
+}
+
 // ChatStreamer streams answer tokens or completes a non-streaming chat request.
 // Only message content is returned; provider reasoning is ignored.
 type ChatStreamer interface {

@@ -68,7 +68,7 @@ func (r *Retriever) Search(ctx context.Context, question string) ([]Result, erro
 		return nil, fmt.Errorf("pergunta vazia")
 	}
 
-	vectors, err := r.embedder.Embed(ctx, []string{question})
+	vectors, _, err := r.embedder.Embed(ctx, []string{question})
 	if err != nil {
 		return nil, fmt.Errorf("embedir pergunta: %w", err)
 	}
