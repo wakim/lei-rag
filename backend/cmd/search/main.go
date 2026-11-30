@@ -66,7 +66,10 @@ func run(ctx context.Context, question string) error {
 	if err != nil {
 		return err
 	}
-	retriever, err := rag.NewRetriever(embedder, store.New(pool), cfg.TopK, cfg.MinScore, cfg.EmbedQueryInstruction)
+	retriever, err := rag.NewRetriever(
+		embedder, store.New(pool), cfg.TopK, cfg.MinScore, cfg.EmbedQueryInstruction,
+		cfg.RetrieveCandidates, cfg.RRFK,
+	)
 	if err != nil {
 		return err
 	}
@@ -93,10 +96,19 @@ func printResults(question string, results []rag.Result) {
 		fmt.Printf("[%d] %s — %s\n", i+1, result.LawShortName, article)
 		fmt.Printf("    Lei: %s (%s)\n", result.LawShortName, result.LawSlug)
 		fmt.Printf("    Caminho: %s\n", result.Path)
-		fmt.Printf("    Score: %s\n", portugueseScore(result.Score))
+		fmt.Printf("    Correspondência: %s\n", result.Match)
+		fmt.Printf("    Score vetorial: %s\n", vectorScore(result.Score, result.Match))
 		fmt.Printf("    Trecho: %s\n", preview(result.Content))
 		fmt.Printf("    URL oficial: %s\n\n", result.URL)
 	}
+}
+
+// vectorScore makes the absence of a vector score explicit for FTS-only hits.
+func vectorScore(score float64, match string) string {
+	if match == rag.MatchFTS {
+		return "não disponível"
+	}
+	return portugueseScore(score)
 }
 
 // portugueseScore formats the score with a decimal comma.

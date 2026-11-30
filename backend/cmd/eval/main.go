@@ -56,6 +56,7 @@ type runOptions struct {
 	query         string
 	queryMode     bool
 	noInstruction bool
+	noFTS         bool
 }
 
 func main() {
@@ -63,9 +64,9 @@ func main() {
 	flag.StringVar(&opts.questionsPath, "questions", defaultQuestionsPath, "arquivo YAML com as perguntas")
 	flag.StringVar(&opts.query, "query", "", "inspeciona os chunks recuperados para uma pergunta")
 	flag.BoolVar(&opts.noInstruction, "no-instruction", false, "desativa a instrução nas embeddings da pergunta")
-	// These compatibility flags are accepted now so later retrieval steps can be
-	// compared. Both optional stages remain unimplemented and off.
-	flag.Bool("no-fts", false, "FTS permanece off (etapa ainda não implementada)")
+	flag.BoolVar(&opts.noFTS, "no-fts", false, "desativa a busca full-text e a fusão híbrida")
+	// Article lookup remains accepted as a compatibility flag but stays off
+	// until its later task is implemented.
 	flag.Bool("no-article-lookup", false, "article lookup permanece off (etapa ainda não implementada)")
 	flag.Usage = func() {
 		fmt.Fprintln(os.Stderr, "Uso: eval [opções]")
@@ -122,13 +123,16 @@ func run(ctx context.Context, opts runOptions) error {
 	if err != nil {
 		return err
 	}
-	retriever, err := rag.NewRetriever(embedder, store.New(pool), cfg.TopK, cfg.MinScore, cfg.EmbedQueryInstruction)
+	retriever, err := rag.NewRetriever(
+		embedder, store.New(pool), cfg.TopK, cfg.MinScore, cfg.EmbedQueryInstruction,
+		cfg.RetrieveCandidates, cfg.RRFK,
+	)
 	if err != nil {
 		return err
 	}
-	retrievalOptions := rag.Options{Instruction: !opts.noInstruction}
+	retrievalOptions := rag.Options{Instruction: !opts.noInstruction, FTS: !opts.noFTS}
 	instructionEnabled := retrievalOptions.Instruction && strings.TrimSpace(cfg.EmbedQueryInstruction) != ""
-	printRetrievalConfig(cfg, instructionEnabled)
+	printRetrievalConfig(cfg, instructionEnabled, retrievalOptions.FTS)
 
 	if opts.queryMode {
 		results, err := retriever.Retrieve(ctx, query, retrievalOptions)
@@ -156,14 +160,18 @@ func run(ctx context.Context, opts runOptions) error {
 	return nil
 }
 
-func printRetrievalConfig(cfg config.Config, instructionEnabled bool) {
-	fmt.Printf("Configuração: EMBED_MODEL=%s, EMBED_DIMS=%d, TOP_K=%d, MIN_SCORE=%s\n",
-		cfg.EmbedModel, cfg.EmbedDims, cfg.TopK, decimal(cfg.MinScore))
+func printRetrievalConfig(cfg config.Config, instructionEnabled, ftsEnabled bool) {
+	fmt.Printf("Configuração: EMBED_MODEL=%s, EMBED_DIMS=%d, TOP_K=%d, MIN_SCORE=%s, RETRIEVE_CANDIDATES=%d, RRF_K=%d\n",
+		cfg.EmbedModel, cfg.EmbedDims, cfg.TopK, decimal(cfg.MinScore), cfg.RetrieveCandidates, cfg.RRFK)
 	instruction := "off"
 	if instructionEnabled {
 		instruction = "on"
 	}
-	fmt.Printf("Etapas: instruction=%s, fts=off, article_lookup=off\n", instruction)
+	fts := "off"
+	if ftsEnabled {
+		fts = "on"
+	}
+	fmt.Printf("Etapas: instruction=%s, fts=%s, article_lookup=off\n", instruction, fts)
 	fmt.Println()
 }
 
@@ -324,7 +332,7 @@ func printReport(answerable, unanswerable []outcome) {
 			falsePositives++
 		}
 	}
-	fmt.Printf("  Abstiveram (recuperação vazia após MIN_SCORE): %d\n", abstained)
+	fmt.Printf("  Abstiveram (recuperação vazia após o pré-filtro vetorial MIN_SCORE): %d\n", abstained)
 	fmt.Printf("  Falsos positivos (recuperação não vazia): %d\n", falsePositives)
 	for i, o := range unanswerable {
 		situation := "falso positivo"
@@ -345,8 +353,8 @@ func printRanks(answerable []outcome) {
 		printExpected(o.expected)
 		if rank > 0 {
 			result := deduplicateArticles(o.results)[rank-1]
-			fmt.Printf("      Artigo correspondente: %s/%s (parte %d, score %s)\n",
-				result.LawSlug, result.Article, result.Part, decimal(result.Score))
+			fmt.Printf("      Artigo correspondente: %s/%s (parte %d, match %s, score vetorial %s)\n",
+				result.LawSlug, result.Article, result.Part, result.Match, vectorScore(result.Score, result.Match))
 		}
 	}
 	fmt.Println()
@@ -376,7 +384,7 @@ func printRetrieved(results []rag.Result) {
 		if result.Part > 0 {
 			label = fmt.Sprintf("%s (parte %d)", label, result.Part)
 		}
-		fmt.Printf("        %d. %s — %s\n", i+1, label, decimal(result.Score))
+		fmt.Printf("        %d. %s — match %s, score vetorial %s\n", i+1, label, result.Match, vectorScore(result.Score, result.Match))
 	}
 }
 
@@ -392,8 +400,8 @@ func printQuery(question string, results []rag.Result) {
 			article = fmt.Sprintf("%s (parte %d)", article, result.Part)
 		}
 		fmt.Printf("[%d] %s — %s — lei %s\n", i+1, result.LawShortName, article, result.LawSlug)
-		fmt.Printf("    Correspondência: vector\n")
-		fmt.Printf("    Score vetorial: %s\n", decimal(result.Score))
+		fmt.Printf("    Correspondência: %s\n", result.Match)
+		fmt.Printf("    Score vetorial: %s\n", vectorScore(result.Score, result.Match))
 		fmt.Printf("    Trecho: %s\n", preview(result.Content))
 	}
 }
@@ -406,6 +414,14 @@ func preview(content string) string {
 		return content
 	}
 	return string(runes[:previewRunes]) + "…"
+}
+
+// vectorScore makes the absence of a vector score explicit for FTS-only hits.
+func vectorScore(score float64, match string) string {
+	if match == rag.MatchFTS {
+		return "não disponível"
+	}
+	return decimal(score)
 }
 
 // decimal formats a number with a decimal comma for the Portuguese report.

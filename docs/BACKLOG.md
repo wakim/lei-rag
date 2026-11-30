@@ -12,14 +12,14 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 4 retrieval and evaluation underway — task 4.4 query instruction verified; tasks 4.1–4.4 remain checked
-- **PLAN checklist:** 21 complete, 20 open (41 total)
-- **Next task:** 4.5 Hybrid (FTS + RRF)
+- **Current phase:** Phase 4 retrieval and evaluation underway — task 4.5 hybrid retrieval verified; tasks 4.1–4.5 remain checked
+- **PLAN checklist:** 22 complete, 19 open (41 total)
+- **Next task:** 4.6 Article lookup
 - **In progress:** None
 - **Blocked:** None
-- **Branch:** `main` (task 4.4 verified; only `main` remains locally and remotely)
+- **Branch:** `main` (task 4.5 verified; only `main` remains locally and remotely)
 - **Container runtime:** Podman 6.1.4
-- **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (left stopped after the 4.4 evals and read-only SQL inspections; `rag_pgdata` preserved)
+- **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (left stopped after the 4.5 evals and read-only SQL inspections; `rag_pgdata` preserved)
 - **Compose file:** `compose.yaml`
 - **Persistent volume:** `rag_pgdata`
 - **Local tooling:** No system-wide Go install; checks use the portable Go 1.27.4 toolchain at
@@ -87,11 +87,14 @@ fingerprints for ids, content hashes and embedding vectors (see P3.2).
 | P4.1 | Done | Vector search and debug interface | Implemented `internal/rag/retrieve.go` and the `cmd/search` CLI using the existing `SearchChunks` query, with TOP_K/MIN_SCORE from config. Independent review found no code issues; its documentation-status finding was fixed. Portable Go 1.27.4 `gofmt -l .`, `go vet ./...`, `go build ./...` and `git diff --check` pass. Real provider/PostgreSQL search returned six hits with CDC Art. 49 first (score 0.6910); TOP_K=2 returned two hits and MIN_SCORE=0.99 returned the not-found message. No tests or `go test`; P4.2 and `EVAL_LOG.md` untouched. |
 | P4.2 | Done | Retriever + `cmd/eval` | Reconciled `Retrieve(ctx, question, opts)` with `Options{Instruction, FTS, ArticleLookup}` (all off), added `--query` and the three disabled-step flags, deduplicated metric ranks by law/article using the best part, and printed per-question ranks. Current real-provider eval: Hit@1 0.9167, Hit@3 0.9583, Hit@6 0.9583, MRR 0.9375; target met. One CC Art. 389 miss and four no-answer false positives were recorded without tuning. Portable Go checks and `git diff --check` pass; evidence is in `EVAL_LOG.md`. |
 | P4.4 | Done | Query instruction | `Retrieve` applies the exact config-driven `Instruct: …\nQuery: …` prefix only when requested and non-empty; `Search`, API wiring and default eval enable it, while `--no-instruction` disables it. Controlled real-provider eval: on → Hit@1 0.9167, Hit@3/6 1.0000, MRR 0.9514, zero misses; off → 0.9167/0.9583/0.9583/0.9375, one CC Art. 389 miss. Both rounds retained four no-answer false positives. Empty config was observed to force `instruction=off`; FTS/article lookup stayed off. Static checks pass; full evidence is below and in `EVAL_LOG.md`. |
+| P4.5 | Done | Hybrid (FTS + RRF) | Added pure `MergeRRF`, parallel vector/FTS candidates from config, internal `match`, vector-only `MIN_SCORE`, default hybrid `Search`/eval and effective `--no-fts`. Real-provider hybrid: 0.6667/0.8333/1.0000, MRR 0.7583, zero misses; no-FTS: 0.9167/0.9583/1.0000, MRR 0.9479, zero misses. Both retained four no-answer false positives. Hybrid met Hit@6 but regressed early-rank metrics; no tuning was made. Static checks pass; full evidence is below and in `EVAL_LOG.md`. |
 
 **Phase exit:** Baseline evaluation runs with a target of Hit@6 ≥ 0.8. **Revalidated on 2026-11-29:**
 vector-only Hit@6 was 0.9583 (23/24); query instruction raised it to 1.0000 (24/24), with Hit@1
-0.9167, Hit@3 1.0000 and MRR 0.9514. The instruction-off comparison and all four no-answer false
-positives are recorded in `EVAL_LOG.md`.
+0.9167, Hit@3 1.0000 and MRR 0.9514. Hybrid retrieval retained Hit@6 1.0000 (24/24) with zero
+misses, but lowered Hit@1 to 0.6667, Hit@3 to 0.8333 and MRR to 0.7583; the same-task no-FTS run
+scored 0.9167/0.9583/1.0000 with MRR 0.9479. Both rounds retained four no-answer false positives.
+The controlled comparison and complete outputs are recorded in `EVAL_LOG.md` and below.
 
 ---
 
@@ -160,6 +163,203 @@ link, and the store follow-up shows the rewritten search question.
 ---
 
 ## Recent progress
+
+- **2026-11-29 — PLAN task 4.5 verification complete (Hybrid FTS + RRF):**
+  - **Baseline:** clean `main` and `origin/main` both pointed at
+    `50486be8824c78afe6b7f44aa73c46f3704efbc3`; only `main` existed locally and remotely. Work stayed
+    directly on `main` as requested, with no branch or merge. The checklist started at 21 complete,
+    20 open (41 total), with 4.5 as the first unchecked task.
+  - **Audit and scope:** `SearchChunksFTS`, its OR-query SQL, the generated sqlc code, pgvector pool
+    registration, Makefile eval target and 28-question dataset already matched the task. Config loaded
+    `RETRIEVE_CANDIDATES` and `RRF_K` but did not validate them; the retriever used neither, rejected
+    FTS, and `--no-fts` was an ignored compatibility flag. The change is limited to six Go files:
+    `internal/rag/rrf.go`, `internal/rag/retrieve.go`, `internal/config/config.go`, `cmd/api/main.go`,
+    `cmd/search/main.go` and `cmd/eval/main.go`, plus PLAN/BACKLOG/EVAL_LOG documentation. No SQL,
+    generated code, schema, migration, dependency, Makefile, HTTP handler or dataset change was made.
+  - **RRF implementation:** pure `MergeRRF(vector, fts []Result, k int, topK int) []Result` keys chunks
+    by persisted id, applies `1/(k+rank)` once per ranking, marks `vector`/`fts`/`both`, stably orders by
+    fused score and caps at `topK`. Fused scores are merge-internal; `Result.Score` remains the vector
+    cosine. FTS-only chunks have `Score=0` plus `Match=fts`, avoiding nullable internal scores.
+    `Match` has `json:"-"`; the existing seven-field HTTP `sources`/debug response is unchanged.
+  - **Hand-computed merge inspection:** with `k=60`, vector ranks `[ID1, ID2, ID3]` and FTS ranks
+    `[ID3, ID4, ID2]`, the fused values and retained vector scores are:
+
+    | Id | Calculation | Fused value | Match | Vector score | Order |
+    |---:|---|---:|---|---:|---:|
+    | 3 | `1/63 + 1/61` | 0.0322664585 | both | 0.70 | 1 |
+    | 2 | `1/62 + 1/63` | 0.0320020481 | both | 0.80 | 2 |
+    | 1 | `1/61` | 0.0163934426 | vector | 0.91 | 3 |
+    | 4 | `1/62` | 0.0161290323 | fts | 0 / unavailable | 4 |
+
+    IDs 2 and 3 occur in both inputs but appear once, so article/chunk deduplication and match metadata
+    are visible without replacing their vector scores. `topK=3` would remove ID4 after ordering.
+  - **Config, parallelism and threshold audit:** `NewRetriever` now receives and validates
+    `cfg.RetrieveCandidates` and `cfg.RRFK`; config validation requires positive values and caps
+    candidates at `math.MaxInt32` before the sqlc `int32` conversion. An independent read-only review
+    found that overflow edge case; it was fixed in both config and constructor validation without
+    changing the evaluated `20`-candidate path. A follow-up review confirmed no remaining findings.
+    `searchVector` and `searchFTS` each pass
+    `Limit: int32(r.retrieveCandidates)` to their existing sqlc
+    queries. Hybrid retrieval starts both branches in parallel and waits for both before reporting an
+    error. `MergeRRF(..., r.rrfK, r.topK)` enforces the configured final cap. No retrieval number is
+    hard-coded in the retriever or merge.
+  - **MIN_SCORE and defaults:** only vector rows are compared with `MinScore`, before RRF. If none
+    passes, retrieval is empty because article lookup is still off; this preserves the PLAN §3/§7
+    not-found guard without comparing rank scores with a cosine threshold. `Search` defaults to
+    `Options{Instruction:true, FTS:true}`; eval does the same unless `--no-fts` is supplied. The no-FTS
+    path never starts `SearchChunksFTS`. `Options.Instruction` retains the exact 4.4 behavior.
+    `Options.ArticleLookup=true` remains an explicit unimplemented-stage error; eval still reports
+    `article_lookup=off`.
+  - **Instruction configuration and approval:** a Makefile-only state check loaded `.env` internally
+    and printed `origin=file`, `nonempty=no`, exit 0; no value was opened or printed. Per the task gate,
+    work paused before provider use. The user approved supplying the public PLAN instruction only in
+    the process environment for both rounds: `Dada uma pergunta sobre legislação brasileira, encontre
+    os artigos de lei que a respondem`. The `.env` file was not inspected or changed.
+  - **Execution environment:** backend commands ran from `C:\Users\wakim\Projects\rag\backend` via
+    `C:\Program Files\Git\bin\bash.exe --noprofile --norc` with:
+
+    ```bash
+    export PATH="/c/Users/wakim/AppData/Local/Temp/opencode/gotoolchain/go/bin:/c/Users/wakim/AppData/Local/Microsoft/WinGet/Packages/ezwinports.make_Microsoft.Winget.Source_8wekyb3d8bbwe/bin:$PATH"
+    export GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local
+    ```
+
+    `go version` printed `go version go1.27.4 windows/amd64`; GNU Make printed `4.4.1`; both exited 0.
+    Logs were captured under `C:\Users\wakim\AppData\Local\Temp\opencode\task45-20261129-50486be8`.
+  - **Infrastructure:** before startup, `podman ps --filter name=rag-postgres-1 --format
+    '{{.Names}} {{.Status}}'` printed nothing and exited 0; `podman volume exists rag_pgdata` also
+    printed nothing and exited 0. From `backend/`, `podman compose -f ../compose.yaml up -d --wait
+    postgres` exited 0 and reported `rag-postgres-1` healthy. No migration or ingest ran. The exact
+    read-only inspection was:
+
+    ```bash
+    podman compose -f ../compose.yaml exec -T postgres psql -U rag -d rag -c "SELECT current_setting('server_version') AS server_version, (SELECT extversion FROM pg_extension WHERE extname = 'vector') AS vector_version, (SELECT count(*) FROM laws) AS laws, (SELECT count(*) FROM chunks) AS chunks;"
+    ```
+
+    It exited 0 and returned `19.0 (Debian 19.0-1.pgdg13+1) | 0.8.7 | 8 | 4304`. The same count query
+    after both evals again returned `8 | 4304`, exit 0.
+  - **Hybrid eval:** the exact command, with the approved process-level instruction, was:
+
+    ```bash
+    export EMBED_QUERY_INSTRUCTION="Dada uma pergunta sobre legislação brasileira, encontre os artigos de lei que a respondem"
+    make eval
+    ```
+
+    It exited 0, echoed `go run ./cmd/eval`, and printed `EMBED_MODEL=qwen3-embedding-8b`,
+    `EMBED_DIMS=1024`, `TOP_K=6`, `MIN_SCORE=0,3500`, `RETRIEVE_CANDIDATES=20`, `RRF_K=60` plus
+    `Etapas: instruction=on, fts=on, article_lookup=off`. Output is in `eval-hybrid.log`. Observed:
+
+    ```text
+    Hit@1: 0,6667 (16/24)
+    Hit@3: 0,8333 (20/24)
+    Hit@6: 1,0000 (24/24)
+    MRR: 0,7583
+    Meta Hit@6 ≥ 0,8: atingida
+    Erros em perguntas respondíveis (0): Nenhum.
+    Abstiveram: 0; Falsos positivos: 4.
+    ```
+
+    Article ranks were 16 at rank 1, four at rank 3, two at rank 4, one at rank 5 and one at rank 6.
+    MRR recomputes as `(16 + 4/3 + 2/4 + 1/5 + 1/6) / 24 = 0.7583333`.
+  - **No-FTS eval:** with the same instruction environment, the exact command was:
+
+    ```bash
+    export EMBED_QUERY_INSTRUCTION="Dada uma pergunta sobre legislação brasileira, encontre os artigos de lei que a respondem"
+    make eval ARGS="--no-fts"
+    ```
+
+    It exited 0, echoed `go run ./cmd/eval --no-fts`, and printed the same numeric config plus
+    `Etapas: instruction=on, fts=off, article_lookup=off`. Output is in `eval-no-fts.log`. Observed:
+
+    ```text
+    Hit@1: 0,9167 (22/24)
+    Hit@3: 0,9583 (23/24)
+    Hit@6: 1,0000 (24/24)
+    MRR: 0,9479
+    Meta Hit@6 ≥ 0,8: atingida
+    Erros em perguntas respondíveis (0): Nenhum.
+    Abstiveram: 0; Falsos positivos: 4.
+    ```
+
+    Article ranks were 22 at rank 1, one at rank 2 and one at rank 4, so MRR is
+    `(22 + 1/2 + 1/4) / 24 = 0.9479167`. Every no-FTS result was marked `vector`.
+  - **Controlled comparison:**
+
+    | Measure | Hybrid | No FTS | Hybrid minus no FTS |
+    |---|---:|---:|---:|
+    | Hit@1 | 0.6667 | 0.9167 | -0.2500 |
+    | Hit@3 | 0.8333 | 0.9583 | -0.1250 |
+    | Hit@6 | 1.0000 | 1.0000 | 0.0000 |
+    | MRR | 0.7583 | 0.9479 | -0.1896 |
+    | Answerable misses | 0 | 0 | 0 |
+    | No-answer false positives | 4 | 4 | 0 |
+
+    Hybrid met the Hit@6 target but regressed early-rank quality and did not improve no-answer
+    behavior. No threshold, candidate count, RRF constant, question or expected article was tuned.
+    The current no-FTS MRR (0.9479) is slightly below the historical 4.4 on-run (0.9514) because this
+    run's CC Art. 389 vector score was 0.7234 at rank 4 rather than 0.7288 at rank 3; comparisons above
+    use the two same-task rounds.
+  - **CC Art. 389 and deduplication inspection:** there was no current miss. Hybrid returned
+    `cc/Art. 389` at article rank 5, `match vector`, vector score 0.7288; no-FTS returned it at rank 4,
+    `match vector`, score 0.7234. The no-answer output below contains no repeated law/article after
+    deduplication, and raw `both` results retain their vector scores while `fts` results explicitly
+    report no vector score. CF Art. 5 part 1 and ECA Art. 52 part 1 each consume one article rank.
+  - **No-answer inspection — hybrid complete article order:**
+    - Driver's-license documents: CLT Art. 326 (`both`, 0.5634), CLT Art. 329 (`vector`, 0.6007),
+      CLT Art. 535 (`fts`, unavailable), CC Art. 1525 (`vector`, 0.5982), ECA Art. 52 part 1
+      (`fts`, unavailable), CC Art. 1531 (`vector`, 0.5949).
+    - Drunk-driving penalty: CP Art. 92 (`both`, 0.5587), ECA Art. 263 (`both`, 0.5329), CP Art. 28
+      (`vector`, 0.6696), CP Art. 155 (`fts`, unavailable), CP Art. 57 (`vector`, 0.6378), CP Art. 121
+      (`fts`, unavailable).
+    - Work-visa request: CLT Art. 359 (`vector`, 0.6334), CF Art. 7 (`fts`, unavailable), CLT Art. 353
+      (`vector`, 0.6152), CLT Art. 611-B (`fts`, unavailable), CLT Art. 366 (`vector`, 0.6149), CLT
+      Art. 896-C (`fts`, unavailable).
+    - 2026 football-season regulation: CF Art. 217 (`vector`, 0.4983), CP Art. 155 (`fts`, unavailable),
+      CC Art. 2046 (`vector`, 0.4927), CP Art. 121 (`fts`, unavailable), ECA Art. 260-L (`vector`,
+      0.4897), CF Art. 5 part 1 (`fts`, unavailable).
+  - **No-answer inspection — no-FTS complete article order (all `vector`):**
+    - Driver's-license documents: CLT Art. 329 (0.6007), CC Art. 1525 (0.5982), CC Art. 1531 (0.5949),
+      CLT Art. 326 (0.5634), CLT Art. 14 (0.5550), CLT Art. 15 (0.5539).
+    - Drunk-driving penalty: CP Art. 28 (0.6692), CP Art. 57 (0.6419), CP Art. 47 (0.6040), ECA Art. 243
+      (0.5755), CDC Art. 65 (0.5723), CP Art. 92 (0.5587).
+    - Work-visa request: CLT Art. 359 (0.6334), CLT Art. 353 (0.6152), CLT Art. 366 (0.6149), CP Art. 206
+      (0.5833), CP Art. 205 (0.5790), CLT Art. 365 (0.5732).
+    - 2026 football-season regulation: CF Art. 217 (0.4983), CC Art. 2046 (0.4927), ECA Art. 260-L
+      (0.4897), CF Art. 165 part 2 (0.4821), CF Art. 65-ADCT (0.4778), CF Art. 138-ADCT (0.4773).
+  - **Static verification:** final backend commands used the explicit Git Bash/offline environment
+    above:
+
+    | Command | Observed output | Exit code |
+    |---|---|---:|
+    | `gofmt -l .` | no output | 0 |
+    | `go vet ./...` | no output | 0 |
+    | `go build ./...` | no output | 0 |
+    | `make check` | `go vet ./...`, `go build ./...` | 0 |
+    | `git diff --check` | no output | 0 |
+
+  - **Isolation:** the exact integrity command from the repository root was:
+
+    ```bash
+    git diff --exit-code -- backend/eval/questions.yaml backend/internal/llm backend/internal/store backend/migrations backend/internal/rag/chunk.go backend/internal/rag/ingest.go backend/internal/httpapi backend/Makefile .env.example
+    ```
+
+    It printed nothing and exited 0. No automated test, `go test`, `make test`,
+    `make test-integration`, Vitest/Jest/Playwright suite, `*_test.go`, testdata, golden, fixture, fake,
+    assertion harness or replacement test was created or run. No Planalto request, `--refetch`, real
+    ingest, migration, database write, chat call, model/dimension/base-URL change, schema/API/query
+    change, chunking/embed-text/hash change, dependency change or Makefile change occurred. No `.env`
+    or `OPENCODE_API_KEY` value was opened directly, printed, committed or logged. Provider activity
+    consisted only of the two required evals: 28 logical question inputs each, 56 total, with no query
+    smoke or extra chat call.
+  - **Shutdown:** `podman compose -f ../compose.yaml down` from `backend/` exited 0 and stopped/removed
+    `rag-postgres-1` while retaining the named volume. A repeat
+    `podman ps --filter name=rag-postgres-1 --format '{{.Names}} {{.Status}}'` printed no running
+    container and exited 0; `podman volume exists rag_pgdata` printed no output and exited 0. The
+    preserved volume was not removed or reset.
+  - **Result:** PLAN §13 task 4.5 is complete with current evidence. The checklist is **22 complete,
+    19 open (41 total)**; the next unchecked task is **4.6 Article lookup**. Hybrid remains the
+    requested default despite the measured early-rank regression; task 4.7/7.1 can assess tuning later.
+    Article lookup and all later features were not implemented, and historical backlog/eval entries
+    remain unchanged.
 
 - **2026-11-29 — PLAN task 4.4 verification complete (Query instruction):**
   - **Baseline:** clean `main` and `origin/main` both pointed at

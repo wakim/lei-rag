@@ -467,6 +467,10 @@ piece's effect is visible:
 3. **Hybrid:** run vector and full-text (`SearchChunksFTS`) in parallel, k = `RETRIEVE_CANDIDATES`
    (20) each, merge with **Reciprocal Rank Fusion**: `score = Σ 1 / (RRF_K + rank)`, `RRF_K = 60`;
    keep `TOP_K`. Legal text is full of exact terms ("aviso prévio", "usucapião") that FTS matches well.
+   `MIN_SCORE` remains a vector-cosine pre-filter applied before fusion; RRF scores are used only for
+   ordering and are never compared with it. If no vector candidate passes and there are no direct
+   article hits, retrieval is empty for the not-found guard. `Result.Score` keeps the vector cosine;
+   an FTS-only result uses zero with `Match=fts`, while fused scores remain internal to the merge.
 4. **Article lookup** (`internal/rag/articleref.go`): a regex finds explicit references like
    `art. 49 do CDC`, `artigo 7º da LGPD`, `arts. 5º e 6º da CF`. The law is matched by `slug`,
    `short_name` or `aliases` (case- and accent-insensitive). Each match →
@@ -626,9 +630,10 @@ data: {"message":"..."}
 ```
 
 The current v1 `sources` shape has seven fields: `n`, `law`, `article`, `path`, `url`, `score` and
-`content`. In this vector-only phase, `score` is the vector cosine similarity. `match` and nullable
-scores are not emitted unless hybrid/article retrieval is reconciled and this contract is explicitly
-revised.
+`content`. The shape is unchanged in the hybrid phase and `score` remains the vector cosine
+similarity. Internal `match` metadata is not emitted; an FTS-only source has no vector score and uses
+zero in the legacy numeric field. Nullable scores or an emitted `match` still require an explicit
+later contract revision.
 
 Errors before streaming starts → normal JSON `4xx/5xx` with body `{"error":"..."}`. Errors mid-stream →
 `error` event, then close. "Before streaming" = everything up to and including retrieval (validation,
@@ -1047,7 +1052,7 @@ Commands below are written for `backend/` as the working directory unless stated
 - [x] **4.3 Baseline (vector only).** Run `make eval`, append the entry to `docs/EVAL_LOG.md`.
 - [x] **4.4 Query instruction.** Implement §7 step 2. Run eval with and without `--no-instruction`;
   log both.
-- [ ] **4.5 Hybrid (FTS + RRF).** `internal/rag/rrf.go`: pure function
+- [x] **4.5 Hybrid (FTS + RRF).** `internal/rag/rrf.go`: pure function
   `MergeRRF(vector, fts []Result, k int, topK int) []Result` setting `match` (`vector`/`fts`/`both`) and
   keeping the vector score. Inspect a hand-computed merge example in source review, then compare manual
   `--no-fts`/hybrid eval output for ordering, deduplication, and `match`. Run eval and log it.

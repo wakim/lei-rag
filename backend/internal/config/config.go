@@ -4,6 +4,7 @@ package config
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -112,6 +113,12 @@ func (c Config) validate() error {
 	}
 	if !(c.MinScore >= 0 && c.MinScore <= 1) {
 		return fmt.Errorf("MIN_SCORE must be between 0 and 1, got %v", c.MinScore)
+	}
+	if c.RetrieveCandidates <= 0 || c.RetrieveCandidates > math.MaxInt32 {
+		return fmt.Errorf("RETRIEVE_CANDIDATES must be between 1 and %d, got %d", math.MaxInt32, c.RetrieveCandidates)
+	}
+	if c.RRFK <= 0 {
+		return fmt.Errorf("RRF_K must be greater than 0, got %d", c.RRFK)
 	}
 	if len(c.CORSAllowedOrigins) == 0 {
 		return fmt.Errorf("CORS_ALLOWED_ORIGINS must contain at least one origin")

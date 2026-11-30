@@ -62,7 +62,10 @@ func run(ctx context.Context) error {
 		return err
 	}
 	queries := store.New(pool)
-	retriever, err := rag.NewRetriever(embedder, queries, cfg.TopK, cfg.MinScore, cfg.EmbedQueryInstruction)
+	retriever, err := rag.NewRetriever(
+		embedder, queries, cfg.TopK, cfg.MinScore, cfg.EmbedQueryInstruction,
+		cfg.RetrieveCandidates, cfg.RRFK,
+	)
 	if err != nil {
 		return err
 	}

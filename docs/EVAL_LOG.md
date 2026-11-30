@@ -286,3 +286,158 @@ additional eval; the two controlled runs above are the logged P4.4 comparison.
 
 **Decision:** enable query instruction by default and retain `--no-instruction` as the comparison
 switch. Keep FTS and article lookup off for task 4.5. The next unchecked task is 4.5 Hybrid (FTS + RRF).
+
+---
+
+## 2026-11-29 — P4.5 hybrid (FTS + RRF)
+
+**Change evaluated:** implemented parallel vector/full-text retrieval with `RETRIEVE_CANDIDATES=20`
+per branch and pure reciprocal rank fusion using `RRF_K=60`. `MergeRRF` deduplicates chunk ids,
+marks `vector`/`fts`/`both`, preserves vector cosine scores and caps at `TOP_K=6`. `MIN_SCORE=0.35`
+filters vector candidates only; fused rank scores are not compared with it. Query instruction, corpus,
+stored embeddings, chunking, embed text, schema, SQL and the 28-question set were unchanged. Article
+lookup remained off and the seven-field HTTP source contract was unchanged.
+
+**Config:** `EMBED_MODEL=qwen3-embedding-8b`, `EMBED_DIMS=1024`, `TOP_K=6`, `MIN_SCORE=0.35`,
+`RETRIEVE_CANDIDATES=20`, `RRF_K=60`,
+`EMBED_QUERY_INSTRUCTION="Dada uma pergunta sobre legislação brasileira, encontre os artigos de lei que
+a respondem"`, `instruction=on`, `fts=on`, `article_lookup=off`.
+
+**Run:** from `backend/`, through the explicit Git Bash executable and offline Go environment:
+
+```bash
+export EMBED_QUERY_INSTRUCTION="Dada uma pergunta sobre legislação brasileira, encontre os artigos de lei que a respondem"
+make eval
+```
+
+The effective `.env` instruction was empty, so the user approved the public PLAN value as a
+process-only override for both task rounds; `.env` was not inspected or changed. The real-provider eval
+exited 0 against PostgreSQL 19 + pgvector 0.8.7 (8 laws, 4,304 chunks). Output was captured in
+`C:\Users\wakim\AppData\Local\Temp\opencode\task45-20261129-50486be8\eval-hybrid.log`.
+The dataset remained 24 answerable and four no-answer questions.
+
+### Answerable questions
+
+| Metric | Result |
+|---|---:|
+| Hit@1 | 0.6667 (16/24) |
+| Hit@3 | 0.8333 (20/24) |
+| Hit@6 | 1.0000 (24/24) |
+| MRR | 0.7583 |
+
+The Phase 4 target of Hit@6 ≥ 0.8 was met and there were no answerable misses. Printed article ranks
+were 16 at rank 1, four at rank 3, two at rank 4, one at rank 5 and one at rank 6. MRR recomputes as
+`(16 + 4/3 + 2/4 + 1/5 + 1/6) / 24 = 0.7583333`.
+
+CC Art. 389 was retrieved at article rank 5 with `match=vector` and vector score 0.7288, so the
+historical P4.2/P4.4-off miss was not present in either task 4.5 round.
+
+### Questions with no answer in the corpus
+
+All four produced false positives; the vector pre-filter caught none. Hybrid ordering introduced
+FTS-only articles, but did not create an abstention.
+
+| Question | Top retrieved article | Match | Vector score | Behavior |
+|---|---|---|---:|---|
+| Quais documentos são necessários para emitir a carteira nacional de habilitação? | CLT, Art. 326 | both | 0.5634 | False positive |
+| Qual é a pena aplicada pelo Código de Trânsito Brasileiro a quem dirige embriagado? | CP, Art. 92 | both | 0.5587 | False positive |
+| Como solicitar um visto de trabalho para o Brasil? | CLT, Art. 359 | vector | 0.6334 | False positive |
+| Qual é o regulamento da temporada de 2026 do campeonato brasileiro de futebol? | CF, Art. 217 | vector | 0.4983 | False positive |
+
+Summary: **0 abstentions, 4 false positives**. The complete six-article order, match and vector-score
+output for every question is preserved in the captured log and the P4.5 BACKLOG entry. No repeated
+law/article appeared after deduplication; FTS-only rows correctly reported no vector score in the CLI.
+
+### Validation
+
+- `gofmt -l .`, `go vet ./...`, `go build ./...`, `make check`, and `git diff --check`: clean, exit 0.
+- Manual hand calculation, source inspection and real eval output confirmed RRF order, chunk-id
+  deduplication, article-rank deduplication, `TOP_K=6`, both candidate limits and effective stage states.
+- No automated tests, fixtures, goldens, fakes, `go test`, Planalto request, real ingest, migration,
+  database write, chat call, schema/query change, model/dimension/base-URL change, chunking/embed-text/
+  hash change, dependency change or HTTP contract change was made.
+- PostgreSQL was stopped afterward and `rag_pgdata` remained present.
+
+**Decision:** keep hybrid as the requested default for task 4.5 and retain `--no-fts` as its comparison
+switch. Hit@6 remained 1.0000 with zero misses, but Hit@1, Hit@3 and MRR regressed against the same-task
+no-FTS run. Do not tune in this task; carry the regression to 4.7/7.1. The next unchecked task is 4.6.
+
+---
+
+## 2026-11-29 — P4.5 hybrid comparison (`--no-fts`)
+
+**Change evaluated:** the same P4.5 implementation with `--no-fts`, disabling only the full-text
+branch and fusion. Vector candidates still use `RETRIEVE_CANDIDATES=20`, `MIN_SCORE` remains a
+vector-only pre-filter, and `MergeRRF` with an empty FTS list preserves vector order and caps at
+`TOP_K=6`. Query instruction and all corpus/configuration values were unchanged.
+
+**Config:** `EMBED_MODEL=qwen3-embedding-8b`, `EMBED_DIMS=1024`, `TOP_K=6`, `MIN_SCORE=0.35`,
+`RETRIEVE_CANDIDATES=20`, `RRF_K=60`,
+`EMBED_QUERY_INSTRUCTION="Dada uma pergunta sobre legislação brasileira, encontre os artigos de lei que
+a respondem"`, `instruction=on`, `fts=off`, `article_lookup=off`.
+
+**Run:** from `backend/`, through the same explicit Git Bash/offline environment and process-only
+instruction override:
+
+```bash
+export EMBED_QUERY_INSTRUCTION="Dada uma pergunta sobre legislação brasileira, encontre os artigos de lei que a respondem"
+make eval ARGS="--no-fts"
+```
+
+The real-provider eval exited 0 against the same preserved corpus. The runner echoed
+`go run ./cmd/eval --no-fts` and printed all effective stage states. Output was captured in
+`C:\Users\wakim\AppData\Local\Temp\opencode\task45-20261129-50486be8\eval-no-fts.log`.
+
+### Answerable questions
+
+| Metric | Result |
+|---|---:|
+| Hit@1 | 0.9167 (22/24) |
+| Hit@3 | 0.9583 (23/24) |
+| Hit@6 | 1.0000 (24/24) |
+| MRR | 0.9479 |
+
+The Phase 4 target was met with no answerable misses. Printed article ranks were 22 at rank 1, one at
+rank 2 (LGPD Art. 5) and one at rank 4 (CC Art. 389), giving `(22 + 1/2 + 1/4) / 24 = 0.9479167`.
+Every result was marked `vector`, confirming that `--no-fts` disabled the branch and its match labels.
+
+CC Art. 389 was rank 4 with vector score 0.7234. The historical P4.4 instruction-on run scored the
+same article 0.7288 at rank 3, so the small difference from that earlier MRR is provider-score drift;
+the controlled comparison below uses the two task 4.5 rounds.
+
+### Questions with no answer in the corpus
+
+All four again produced false positives and none was caught by `MIN_SCORE`.
+
+| Question | Top retrieved article | Match | Vector score | Behavior |
+|---|---|---|---:|---|
+| Quais documentos são necessários para emitir a carteira nacional de habilitação? | CLT, Art. 329 | vector | 0.6007 | False positive |
+| Qual é a pena aplicada pelo Código de Trânsito Brasileiro a quem dirige embriagado? | CP, Art. 28 | vector | 0.6692 | False positive |
+| Como solicitar um visto de trabalho para o Brasil? | CLT, Art. 359 | vector | 0.6334 | False positive |
+| Qual é o regulamento da temporada de 2026 do campeonato brasileiro de futebol? | CF, Art. 217 | vector | 0.4983 | False positive |
+
+Summary: **0 abstentions, 4 false positives**. Complete six-article sequences are in the captured log
+and P4.5 BACKLOG entry; no duplicate law/article consumed another metric rank.
+
+### Controlled comparison
+
+| Measure | Hybrid | No FTS | Hybrid minus no FTS |
+|---|---:|---:|---:|
+| Hit@1 | 0.6667 | 0.9167 | -0.2500 |
+| Hit@3 | 0.8333 | 0.9583 | -0.1250 |
+| Hit@6 | 1.0000 | 1.0000 | 0.0000 |
+| MRR | 0.7583 | 0.9479 | -0.1896 |
+| Answerable misses | 0 | 0 | 0 |
+| No-answer false positives | 4 | 4 | 0 |
+
+### Validation
+
+- `gofmt -l .`, `go vet ./...`, `go build ./...`, `make check`, and `git diff --check`: clean, exit 0.
+- No automated tests, fixtures, goldens, fakes, `go test`, Planalto request, real ingest, migration,
+  database write, chat call, schema/query change, model/dimension/base-URL change, chunking/embed-text/
+  hash change, dependency change or HTTP contract change was made.
+- PostgreSQL was stopped afterward and `rag_pgdata` remained present.
+
+**Decision:** retain this as the controlled no-FTS comparison. Hybrid is neutral on Hit@6 and misses
+but worse on earlier-rank metrics and no-answer behavior in this 28-question set. Keep the requested
+hybrid default without tuning and record the regression for 4.7/7.1. The next unchecked task is 4.6.
