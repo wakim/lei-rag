@@ -1,6 +1,6 @@
 # Lei RAG — Implementation Backlog
 
-Last updated: **2026-11-29**
+Last updated: **2026-11-30**
 
 This file tracks implementation progress. Architecture, schemas, and API contracts remain in
 [PLAN.md](PLAN.md). Update task status and verification notes here as work lands, and keep the phase
@@ -12,14 +12,14 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 4 retrieval and evaluation underway — task 4.5 hybrid retrieval verified; tasks 4.1–4.5 remain checked
-- **PLAN checklist:** 22 complete, 19 open (41 total)
-- **Next task:** 4.6 Article lookup
+- **Current phase:** Phase 5 API — task 5.2 verified; the existing retrieval-only search handler required no code change
+- **PLAN checklist:** 24 complete, 17 open (41 total)
+- **Next task:** 5.3 Prompt builder
 - **In progress:** None
 - **Blocked:** None
-- **Branch:** `main` (task 4.5 verified; only `main` remains locally and remotely)
+- **Branch:** `phase-5/p51-single-turn-api` (created from `main` at `2269431`; no commit or push)
 - **Container runtime:** Podman 6.1.4
-- **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (left stopped after the 4.5 evals and read-only SQL inspections; `rag_pgdata` preserved)
+- **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (stopped after the P5.2 smoke checks; `rag_pgdata` preserved)
 - **Compose file:** `compose.yaml`
 - **Persistent volume:** `rag_pgdata`
 - **Local tooling:** No system-wide Go install; checks use the portable Go 1.27.4 toolchain at
@@ -102,8 +102,8 @@ The controlled comparison and complete outputs are recorded in `EVAL_LOG.md` and
 
 | ID | Status | Work item | Acceptance / verification |
 |---|---|---|---|
-| P5.1 | Done | Server skeleton | Router, CORS, `/health`, `/api/laws` and the legacy `/api/ask` route are wired. `httptest` coverage includes allowed/disallowed preflights, health failure, law listing and injected ask-handler dispatch. |
-| P5.2 | Done | `POST /api/search` | Retrieval-only JSON endpoint with an explicit `Searcher` dependency. `httptest` coverage includes success, empty results, invalid question, malformed JSON and retrieval failure; asserts the seven-field sources shape and no ask/chat dispatch. Commit `24ce5c3`. |
+| P5.1 | Done | Server skeleton + requested first-turn API reconciliation | Existing router, CORS, `/health`, `/api/laws`, prompt builder, chat streamer and first-turn `/api/ask` were audited against the requested scope; no code change was necessary. Real API/provider smoke passed: allowed/disallowed CORS preflights, health/laws, validation errors, `meta → sources → token… → done` with CDC Art. 49 and usage/latency, no reasoning, not-found without chat, and disconnect cancellation. Independent review: PASS, no blocking findings. The inherited P4.2 `source_url`/`law_url` limitation remains unchanged. |
+| P5.2 | Done | `POST /api/search` | Existing retrieval-only JSON endpoint audited; no code change was required. Real API/provider smoke passed: six results with exactly seven fields and CDC Art. 49, empty `results: []`, invalid/overlong/malformed/multiple-object 400 responses, and a controlled PostgreSQL-down 500 response. A metadata-only proxy observed `/embeddings` and zero `/chat/completions`. Independent review: PASS, no blocking findings. The inherited P4.2 `source_url`/`law_url` limitation remains unchanged. |
 | P5.3 | Done | Prompt builder | `BuildMessages` and four golden-file scenarios are implemented and tested. |
 | P5.4 | Done | Chat streaming client | `ChatStreamer` provides callback streaming and non-streaming completion; tests cover content-only forwarding, usage, headers and the deterministic fake. |
 | P5.5 | Done | Single-turn `/api/ask` | Validation, retrieval, not-found pre-check, SSE ordering, mid-stream errors and cancellation are covered by fake-backed tests. Real `curl -N` checks passed. Commit `5707e4d`. |
@@ -163,6 +163,169 @@ link, and the store follow-up shows the rewritten search question.
 ---
 
 ## Recent progress
+
+- **2026-11-30 — PLAN task 5.2 verification complete (`POST /api/search`):**
+  - **Baseline and scope:** `git status --short --branch` showed only the expected P5.1 modifications to
+    `docs/BACKLOG.md` and `docs/PLAN.md` on `phase-5/p51-single-turn-api`; `git log -1 --oneline`
+    printed `2269431 feat(rag): add hybrid FTS retrieval with RRF`; `git diff --stat` showed only those
+    two files (88 insertions, 9 deletions). No unexpected worktree change was found. P5.1 evidence was
+    preserved, no phase-exit criterion was marked, and no later task was started.
+  - **Implementation delegation:** a `general` subagent using `opencode-go/hy4-flash-free` audited
+    `internal/httpapi/search.go`, `server.go`, `cmd/api/main.go`, the shared `sourceEvent`/JSON helpers,
+    and `internal/rag/retrieve.go`. The existing route, `Searcher` wiring, validation, single-object
+    decoding, seven-field mapping and non-nil empty slice already satisfied P5.2. **No code file was
+    changed.** `laws` remains accepted and ignored; search calls only embedding plus PostgreSQL vector
+    and FTS retrieval.
+  - **Independent review:** a second `general` subagent using `opencode-go/hy4-flash-free` returned
+    **PASS, no blocking findings**. It confirmed every contract point by source inspection, including
+    numeric non-nullable scores, `[]` for empty results, HTTP 400/500 JSON paths and the absence of
+    ask/chat/condensing dispatch. It also confirmed the inherited P4.2 URL limitation described below.
+  - **Static verification:** commands ran from `backend/` with portable Go 1.27.4 at
+    `C:\Users\wakim\AppData\Local\Temp\opencode\gotoolchain\go\bin`.
+
+    | Command | Observed output | Exit code |
+    |---|---|---:|
+    | `gofmt -l .` | no output | 0 |
+    | `go vet ./...` | no output | 0 |
+    | `go build ./...` | no output | 0 |
+    | `git diff --check` | no output | 0 |
+
+  - **Infrastructure:** `podman compose -f ../compose.yaml up -d --wait` exited 0 and reported
+    `rag-postgres-1` healthy. `podman ps --filter name=rag-postgres-1` printed
+    `rag-postgres-1 Up ... (healthy)`. Read-only psql reported PostgreSQL
+    `19.0 (Debian 19.0-1.pgdg13+1)`, pgvector `0.8.7`, eight laws and 4,304 chunks; the command exited
+    0. No migration, ingest or database write ran.
+  - **Smoke setup:** a temporary API binary ran from `backend/` on `127.0.0.1:8080`; a second process
+    on `127.0.0.1:8081` used only a process-level `MIN_SCORE=0.99` override. Both health checks returned
+    HTTP 200 with `{"status":"ok"}` and curl exit code 0. The canonical question was
+    `Qual o prazo para desistir de uma compra feita pela internet?`. `.env` was not edited, and no API
+    key value was read directly, printed or logged.
+  - **Smoke results:** every curl invocation exited 0; the HTTP error statuses below are the expected
+    endpoint responses, not curl failures.
+
+    | Check | HTTP | curl exit | Body / observed result |
+    |---|---:|---:|---|
+    | Valid online-purchase question, `laws: []` | 200 | 0 | Six results; every object had exactly `n,law,article,path,url,score,content`; CDC Art. 49 was present. Raw body: `C:\Users\wakim\AppData\Local\Temp\opencode\p52-search-valid.json`. |
+    | Same question with process-only `MIN_SCORE=0.99` | 200 | 0 | `{"results":[]}` |
+    | Whitespace-only question | 400 | 0 | `{"error":"O campo question não pode ser vazio."}` |
+    | Question with 1,001 characters | 400 | 0 | `{"error":"O campo question deve ter no máximo 1000 caracteres."}` |
+    | Malformed JSON (`{"question":`) | 400 | 0 | `{"error":"Não foi possível interpretar o JSON da requisição."}` |
+    | Two JSON objects in one body | 400 | 0 | `{"error":"O corpo da requisição deve conter apenas um objeto JSON."}` |
+    | Controlled retrieval failure with PostgreSQL stopped after API startup | 500 | 0 | `{"error":"Não foi possível buscar trechos das leis."}` |
+
+    The valid response's article order was CC Art. 445, CC Art. 428, CDC Art. 18, CDC Art. 49,
+    CDC Art. 26 and Lei do Inquilinato Art. 51. The last result was FTS-only and retained the legacy
+    numeric `score: 0`; no `match` field was emitted. The recovered CDC Art. 49 object was:
+
+    ```json
+    {"n":4,"law":"CDC","article":"Art. 49","path":"Título I — Dos Direitos do Consumidor > Capítulo VI — Da Proteção Contratual > Seção I — Disposições Gerais","url":"https://www.planalto.gov.br/ccivil_03/leis/l8078compilado.htm","score":0.8367902983191554,"content":"O consumidor pode desistir do contrato, no prazo de 7 dias a contar de sua assinatura ou do ato de recebimento do produto ou serviço, sempre que a contratação de fornecimento de produtos e serviços ocorrer fora do estabelecimento comercial, especialmente por telefone ou a domicílio.\nParágrafo único. Se o consumidor exercitar o direito de arrependimento previsto neste artigo, os valores eventualmente pagos, a qualquer título, durante o prazo de reflexão, serão devolvidos, de imediato, monetariamente atualizados."}
+    ```
+
+  - **Controlled failure and recovery:** `podman compose -f ../compose.yaml stop postgres` exited 0;
+    the next valid search returned the HTTP 500 JSON shown above. `podman compose up -d --wait` then
+    exited 0 and reported the container healthy again. This exercised the real retriever error path
+    without a fake searcher or schema change.
+  - **Provider metadata and no-chat confirmation:** a temporary local forwarding proxy logged only
+    method, path, `x-opencode-session`, `User-Agent`, status and completion/cancellation metadata. It
+    did not log Authorization, request bodies, response bodies or secrets. The final observed
+    `/api/search` request produced one `POST /inference/go/openai/v1/embeddings` with status 200 and
+    **zero `/chat/completions` requests**. The same log contains one unauthenticated `GET /models`
+    diagnostic used to verify the proxy itself. Evidence is in
+    `C:\Users\wakim\AppData\Local\Temp\opencode\p52-proxy-final.log`. Source inspection independently
+    confirms that `searchHandler` calls only `Searcher.Search`; the chat streamer is wired only into
+    the ask handler. An initial proxy process lacked usable redirected stdio and wrote only its
+    listening line; it was rebuilt from the existing metadata-only source and restarted with explicit
+    stdout/stderr redirection before the final observation.
+  - **Inherited P4.2 limitation:** `internal/rag/retrieve.go` maps `Result.URL` from `row.LawUrl`, and
+    the sqlc search queries select `l.url AS law_url` rather than `c.source_url`. Therefore
+    `results[].url` points to the law page root instead of the article anchor/text fragment. This was
+    reported before validation and left untouched because fixing it requires P4.2/query changes
+    outside P5.2.
+  - **Isolation and shutdown:** no automated test, `go test`, fixture, fake, `httptest`, schema,
+    migration, sqlc query, retrieval tuning, chunking/embed-text change, model/dimension change, CORS
+    change, structured logging, citation post-check, law filter or later-phase feature was added.
+    Temporary API/proxy processes were terminated (`REMAINING_PROCESSES=0`), and
+    `podman compose down` exited 0. No `rag-postgres-1` container remained; `podman volume exists
+    rag_pgdata` exited 0 and the preserved volume was not removed. No commit or push was made.
+  - **Result:** current PLAN task 5.2 is complete with real evidence. The checklist is **24 complete,
+    17 open (41 total)**; the next unchecked task is **5.3 Prompt builder**. The Phase 5 exit criterion
+    remains open.
+
+- **2026-11-30 — PLAN task 5.1 verification complete (server skeleton + requested first-turn API scope):**
+  - **Baseline and scope:** the repository was clean on `main` at `2269431`; the requested
+    `phase-2/fetch-parse` / `2fa0ace` base did not match the checkout. After user approval, work used
+    `2269431` on new branch `phase-5/p51-single-turn-api`. The current PLAN numbers server skeleton as
+    5.1 and prompt/chat/single-turn ask as 5.3–5.5; per instruction, only the 5.1 checkbox and this
+    backlog entry were updated. No phase-exit criterion was marked.
+  - **Implementation delegation:** a `general` subagent using `opencode-go/hy4-flash-free` audited
+    `internal/rag/prompt.go`, `internal/llm/{llm,chat,chat_client}.go`,
+    `internal/httpapi/{ask,server}.go` and `cmd/api/main.go`. The existing implementation already met
+    the requested contract, so no code file was changed. The active `BuildMessages` path uses the
+    exact PLAN §7 system text and context format; the handler passes nil history; `Stream` forwards
+    only `delta.content`; validation, SSE, not-found and context cancellation paths were present.
+  - **Independent review:** a second `general` subagent using `opencode-go/hy4-flash-free` returned
+    **PASS, no blocking findings**. It confirmed the nine requested contract points by source
+    inspection. Two non-blocking notes were recorded: an unused legacy `BuildPrompt` constant has
+    different wording, and cost-only usage without token fields would be discarded. Neither affects
+    the active path or the real provider response.
+  - **Static verification:** commands ran from `backend/` with portable Go 1.27.4 at
+    `C:\Users\wakim\AppData\Local\Temp\opencode\gotoolchain\go\bin`.
+
+    | Command | Observed output | Exit code |
+    |---|---|---:|
+    | `gofmt -l .` | no output | 0 |
+    | `go vet ./...` | no output | 0 |
+    | `go build ./...` | no output | 0 |
+    | `git diff --check` | no output | 0 |
+
+  - **Infrastructure:** `podman compose -f ../compose.yaml up -d --wait` exited 0 and reported
+    `rag-postgres-1` healthy. Read-only psql reported PostgreSQL
+    `19.0 (Debian 19.0-1.pgdg13+1)`, pgvector `0.8.7`, eight laws and 4,304 chunks. CDC Art. 49 was
+    present with its seven-day arrependimento text. No migration, ingest or database write ran.
+  - **Provider metadata:** a temporary forwarding proxy outside the repository logged only method,
+    path, `x-opencode-session`, `User-Agent`, status and stream completion/abort. It never logged
+    Authorization, request bodies, response bodies or secrets. Chat requests showed the supplied
+    conversation UUID and `User-Agent: lei-rag/0.1.0`.
+  - **Main SSE smoke:** `curl -N` with
+    `Qual o prazo para desistir de uma compra feita pela internet?` exited 0. Raw output is in
+    `C:\Users\wakim\AppData\Local\Temp\opencode\p51-ask-online-canonical.sse`. Parsed summary:
+    `events=meta,sources,token×20,done`, six sources with exactly
+    `n,law,article,path,url,score,content`, CDC Art. 49 present, and
+    `done={"usage":{"prompt_tokens":2361,"completion_tokens":2469,"cost":0},"latency_ms":22137,"not_found":false}`.
+    The raw stream contained no `reasoning` field. A first phrasing
+    (`Posso devolver um produto comprado pela internet?`) streamed correctly but hybrid retrieval did
+    not include CDC Art. 49 and the model returned the fixed not-found sentence; no retrieval tuning
+    was made.
+  - **Not-found guard:** a second API process used only a process-level `MIN_SCORE=0.99` override
+    on port 8081; `.env` was not edited. `curl -N` with `Qual é a capital da França?` exited 0 and
+    emitted `meta`, `sources: []`, the exact not-found token, then
+    `done={"usage":{"prompt_tokens":0,"completion_tokens":0},"latency_ms":380,"not_found":true}`.
+    Proxy logs for that request contained only `POST /embeddings`; no `/chat/completions` request
+    occurred.
+  - **Cancellation:** `curl -N --max-time 10` against the main API exited 28 after 8,781 bytes and
+    closed after `meta`/`sources`. The proxy recorded the corresponding `/chat/completions` stream
+    as `downstream_aborted` with `ConnectionAbortedError`, confirming the upstream request was
+    cancelled by the disconnected client context. No `done` or `error` event was written afterward.
+  - **Validation and routes:** empty question, 1,001-character question, invalid UUID, non-empty
+    history and malformed JSON all returned JSON HTTP 400. Non-empty history was rejected with
+    `Perguntas de acompanhamento ainda não estão disponíveis. Envie apenas a primeira pergunta.`
+    `/health` returned `{"status":"ok"}`; `/api/laws` returned all eight laws. Allowed CORS preflight
+    returned HTTP 204 with `Access-Control-Allow-Origin: http://localhost:3000`; disallowed origin
+    returned HTTP 403 with no allow-origin header.
+  - **Inherited P4.2 limitation:** `internal/rag/retrieve.go` maps `Result.URL` from `row.LawUrl`, and
+    the sqlc search queries select `l.url AS law_url` rather than `c.source_url`. Therefore
+    `sources[].url` points to the law page root instead of the article anchor/text fragment. This was
+    reported before any change and left untouched because fixing it requires P4.2/query changes
+    outside P5.1.
+  - **Isolation and shutdown:** no automated test, `go test`, fixture, fake, `httptest`, schema,
+    migration, sqlc query, retrieval tuning, CORS change, structured logging, citation post-check, law
+    filter, memory/condensing, frontend or later-phase feature was added. `.env` and
+    `OPENCODE_API_KEY` values were not edited, printed or logged. No commit or push was made. The
+    temporary API/proxy processes were terminated, `podman compose down` exited 0, no
+    `rag-postgres-1` container remained, and `rag_pgdata` was preserved.
+  - **Result:** current PLAN task 5.1 is complete with real evidence. The checklist is **23 complete,
+    18 open (41 total)**; the next unchecked task is **5.2 `POST /api/search`**. The Phase 5 exit
+    criterion remains open.
 
 - **2026-11-29 — PLAN task 4.5 verification complete (Hybrid FTS + RRF):**
   - **Baseline:** clean `main` and `origin/main` both pointed at

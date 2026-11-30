@@ -4,7 +4,7 @@ A learning project: a Retrieval-Augmented Generation (RAG) assistant that answer
 Brazilian **federal** legislation, citing the exact articles it used.
 
 Status: **legacy backend integrated; reconciliation with the current task plan pending**.
-Last updated: 2026-11-28.
+Last updated: 2026-11-30.
 
 Work is done task by task from §13, following the workflow in `AGENTS.md`.
 
@@ -1068,20 +1068,26 @@ Commands below are written for `backend/` as the working directory unless stated
 
 ### Phase 5 — API with streaming + conversation memory
 
-- [ ] **5.1 Server skeleton.** `internal/httpapi/server.go` (`NewRouter(deps) *gin.Engine`),
+- [x] **5.1 Server skeleton.** `internal/httpapi/server.go` (`NewRouter(deps) *gin.Engine`),
   `cors.go` (§8), `cmd/api/main.go` (`http.Server` settings from §8, graceful shutdown on Ctrl+C).
   Routes `GET /health`, `GET /api/laws` and the legacy `POST /api/ask`.
   *Verify:* start the real API and run both manual `curl` preflight checks in §8 (allowed → 204 plus
   `Access-Control-Allow-Origin`; disallowed → no allow-origin header). Request `/health` and
   `/api/laws`, inspect their status/JSON, and confirm `/api/ask` reaches the wired handler with a real
   request. Record headers/bodies and run `make check`; no fakes or `httptest`.
-- [ ] **5.2 `POST /api/search`.** Body `{"question": "...", "laws": []}`; returns
+  *Reconciliation note (2026-11-30):* the requested P5.1 scope also audited the existing prompt
+  builder, chat streamer and first-turn `/api/ask` path. Real SSE/provider smoke checks passed; the
+  evidence and the inherited P4.2 source-URL limitation are recorded in `BACKLOG.md`.
+- [x] **5.2 `POST /api/search`.** Body `{"question": "...", "laws": []}`; returns
   `{"results": [...same fields as the sources event...]}`. No LLM except the embedding. `laws` is
   accepted but ignored until phase 8.
   *Verify:* with the real API, use `curl` to check success, empty results, an invalid/overlong question,
   malformed JSON, and a controlled retrieval failure. Assert the seven-field JSON shape by inspection
   and confirm from source/logs that search never dispatches the ask/chat handler. Record status/bodies
   and run `make check`; no fake searcher.
+  *Reconciliation note (2026-11-30):* the existing handler already met this contract; no code change
+  was needed. Real API/provider smoke checks and the metadata-only no-chat observation are recorded
+  in `BACKLOG.md`.
 - [ ] **5.3 Prompt builder.** `internal/rag/prompt.go`:
   `BuildMessages(question string, history []Turn, results []Result) []Message` (system, history, user
   with `<contexto>`), exactly the texts in §7.
