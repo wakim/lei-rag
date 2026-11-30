@@ -22,7 +22,7 @@ const (
 	defaultChatModel             = "hy4-flash-free"
 	defaultHistoryTurns          = 4
 	defaultTopK                  = 6
-	defaultMinScore              = 0.35
+	defaultMinScore              = 0.68
 	defaultRetrieveCandidates    = 20
 	defaultRRFK                  = 60
 	defaultAPIAddr               = ":8080"

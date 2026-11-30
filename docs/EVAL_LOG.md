@@ -692,3 +692,181 @@ problems.
 **Decision:** record this as the **before tuning** baseline and make **no tuning** in this task. The
 retrieval baseline did not regress, answer mode separates retrieval misses from generation misses, and
 the Phase 7.3 changes (one at a time) will be compared against these numbers.
+
+---
+
+## 2026-11-30 — Phase 7.3 experiment 1: `MIN_SCORE` 0.35 → 0.68
+
+**Hypothesis:** with hybrid retrieval, a low vector pre-filter leaves irrelevant low-cosine vector
+chunks in the fused list and lets every no-answer question return six chunks. The baseline shows a gap:
+the highest best-vector score among the four no-answer questions is 0.6676 (CP Art. 28) and the lowest
+best-vector score among the 24 answerable questions is 0.7071 (CP Art. 121). A value between them should
+remove all no-answer vector candidates while preserving every answerable question, raising early-rank
+metrics by dropping low-scored fused distractors. `MIN_SCORE` remains a vector-cosine pre-filter; it is
+never compared with RRF scores, and `RRF_K` is unchanged.
+
+**Success criteria:** no regression in Hit@1/Hit@3/Hit@6/MRR for either set, no new answerable miss,
+fewer no-answer false positives, same condense fallback count.
+**Regression criteria:** any expected article disappears, any Hit/MRR value drops, or a new miss appears.
+
+**Config:** `EMBED_MODEL=qwen3-embedding-8b`, `EMBED_DIMS=1024`, `TOP_K=6`, `MIN_SCORE=0.68`
+(process-only override in the experiment), `RETRIEVE_CANDIDATES=20`, `RRF_K=60`, default
+`EMBED_QUERY_INSTRUCTION`, `instruction=on`, `fts=on`, `article_lookup=off`, `condense=on`,
+`HISTORY_TURNS=4`. `CHAT_MODEL=hy4-flash` and `CONDENSE_MODEL=hy4-flash` were process-only overrides
+because the configured `hy4-flash-free` model returns provider HTTP 410. `.env` was not edited.
+
+**Runs:** from `backend/` with portable Go 1.27.4 against the preserved PostgreSQL 19 + pgvector 0.8.7
+corpus (8 laws, 4,304 chunks), real provider, all exit 0:
+
+```bash
+# before (current config), log: p73-baseline.log
+CHAT_MODEL=hy4-flash CONDENSE_MODEL=hy4-flash go run ./cmd/eval
+# after (process-only override), log: p73-minscore-068.log
+CHAT_MODEL=hy4-flash CONDENSE_MODEL=hy4-flash MIN_SCORE=0.68 go run ./cmd/eval
+```
+
+The before run reproduced the 7.2 numbers exactly.
+
+### Best vector score of each single-turn question (calibration for task 4.7)
+
+The temporary calibration tool (deleted after use) embedded each single-turn question with the same
+instruction and asked PostgreSQL for the single best vector chunk, independent of `MIN_SCORE`. The
+best-vector guarantee in `MergeRRF` also keeps this candidate inside the reported top six.
+
+| # | Expected | Best vector score | Top chunk |
+|---:|---|---:|---|
+| 1 | cdc/Art. 49 | 0.8424 | cdc/Art. 49 |
+| 2 | cdc/Art. 6 | 0.8141 | cdc/Art. 6 |
+| 3 | cdc/Art. 42 | 0.7543 | cdc/Art. 42 |
+| 4 | cf/Art. 5 | 0.7759 | cf/Art. 5 |
+| 5 | cf/Art. 6 | 0.8092 | cf/Art. 6 |
+| 6 | cf/Art. 101 | 0.8766 | cf/Art. 101 |
+| 7 | clt/Art. 487 | 0.8373 | clt/Art. 487 |
+| 8 | clt/Art. 58 | 0.8218 | clt/Art. 58 |
+| 9 | clt/Art. 129 | 0.8545 | clt/Art. 129 |
+| 10 | cc/Art. 397 | 0.8920 | cc/Art. 397 |
+| 11 | cc/Art. 927 | 0.8476 | cc/Art. 927 |
+| 12 | cc/Art. 389 | 0.7812 | cc/Art. 391 (expected 389 scored 0.7210) |
+| 13 | cp/Art. 121 | 0.7071 | cp/Art. 121 |
+| 14 | cp/Art. 155 | 0.7122 | cp/Art. 155 |
+| 15 | cp/Art. 25 | 0.8588 | cp/Art. 25 |
+| 16 | lgpd/Art. 5 | 0.7918 | lgpd/Art. 11 (expected 5 scored 0.7754) |
+| 17 | lgpd/Art. 7 | 0.8477 | lgpd/Art. 7 |
+| 18 | lgpd/Art. 18 | 0.8618 | lgpd/Art. 18 |
+| 19 | eca/Art. 2 | 0.8774 | eca/Art. 2 |
+| 20 | eca/Art. 60 | 0.8694 | eca/Art. 60 |
+| 21 | eca/Art. 15 | 0.8723 | eca/Art. 15 |
+| 22 | inquilinato/Art. 3 | 0.8651 | inquilinato/Art. 3 |
+| 23 | inquilinato/Art. 23 | 0.8427 | inquilinato/Art. 23 |
+| 24 | inquilinato/Art. 9 | 0.7795 | inquilinato/Art. 9 |
+| 25 | — (no answer) | 0.6101 | clt/Art. 329 |
+| 26 | — (no answer) | 0.6676 | cp/Art. 28 |
+| 27 | — (no answer) | 0.6321 | clt/Art. 359 |
+| 28 | — (no answer) | 0.4914 | cf/Art. 217 |
+
+Answerable range: **0.7071–0.8920**; no-answer range: **0.4914–0.6676**. The chosen `0.68` is 0.0124
+above the highest no-answer score and 0.0271 below the lowest answerable score. It stays loose enough
+for provider drift (observed around 0.005) while separating the two groups. Every expected article of
+the answerable questions also scores above 0.68 (lowest: CP Art. 121 at 0.7071), so no expected article
+is filtered out.
+
+### Retrieval before → after
+
+| Set / measure | Before (0.35) | After (0.68) | Change |
+|---|---:|---:|---:|
+| single-turn Hit@1 | 0.6667 (16/24) | **0.7917 (19/24)** | +0.1250 |
+| single-turn Hit@3 | 0.8333 (20/24) | **0.9583 (23/24)** | +0.1250 |
+| single-turn Hit@6 | 1.0000 (24/24) | 1.0000 (24/24) | 0 |
+| single-turn MRR | 0.7653 | **0.8764** | +0.1111 |
+| single-turn answerable misses | 0 | 0 | 0 |
+| no-answer abstentions | 0/4 | **4/4** | +4 |
+| no-answer false positives | 4/4 | **0/4** | −4 |
+| follow-up Hit@1 | 0.6000 (3/5) | 0.6000 (3/5) | 0 |
+| follow-up Hit@3 | 0.8000 (4/5) | **1.0000 (5/5)** | +0.2000 |
+| follow-up Hit@6 | 1.0000 (5/5) | 1.0000 (5/5) | 0 |
+| follow-up MRR | 0.7000 | **0.7667** | +0.0667 |
+| follow-up answerable misses | 0 | 0 | 0 |
+| condense fallbacks | 1/5 | 1/5 | 0 |
+
+Rank changes (single-turn): CDC Art. 49 4→1, CDC Art. 42 4→1, CF Art. 101 6→2, CLT Art. 129 3→2,
+ECA Art. 2 3→1. No rank worsened. Follow-ups: CDC Art. 49 6→2; the CF Art. 5 follow-up stayed at rank 3.
+
+**No-answer behavior:** all four questions now have no vector candidate above 0.68. `Retrieve` returns
+an empty result when the vector list is empty, even if full-text matched, so all four abstain and the
+API/eval not-found path runs without a chat call. This is the intended §7 pre-filter behavior, but it
+means the threshold is not only a rank filter: a genuinely answerable question whose best vector score
+falls below `MIN_SCORE` would abstain even with strong full-text matches. For this corpus and eval set
+the gap is wide, but the risk is recorded rather than hidden.
+
+**Decision:** **keep** `MIN_SCORE=0.68`. It improves every retrieval metric except Hit@6 (already 1.0),
+removes all four no-answer false positives, and introduces no miss or fallback regression. Persisted in
+`backend/internal/config/config.go` (`defaultMinScore`), `.env.example` and PLAN §11. The local `.env`
+was not edited.
+
+### Other candidates considered but not run
+
+- `TOP_K`: Hit@6 is already 1.0000 in both sets, so increasing it cannot improve rank metrics; lowering
+  it would drop the expected articles currently at ranks 5–6. No hypothesis for a gain.
+- `RETRIEVE_CANDIDATES`: with `MIN_SCORE` filtering the vector branch, the remaining early-rank
+  distractors come from the top full-text ranks; changing the candidate count would not remove them,
+  and lowering it risks dropping a vector candidate. No clear hypothesis.
+- Query instruction: already compared on/off in P4.4 (on is better); no new text was tested blindly.
+- Embed-text prefix and chunk splitting: both re-embed the whole corpus. Per the task and AGENTS, they
+  were **not** attempted; explicit user approval would be required first.
+
+---
+
+## 2026-11-30 — Phase 7.3 after tuning (answer mode)
+
+**Change evaluated:** final configuration after the single winning experiment. Retrieval, prompt,
+models, embeddings, chunking, schema, SQL, CORS, frontend and `questions.yaml` were not changed;
+only `MIN_SCORE` was persisted (0.35 → 0.68).
+
+**Config:** same as the experiment above with `MIN_SCORE=0.68`; `CHAT_MODEL=hy4-flash` and
+`CONDENSE_MODEL=hy4-flash` process-only overrides (configured `hy4-flash-free` returns HTTP 410).
+
+**Run:** from `backend/`, portable Go 1.27.4, real provider, exit 0:
+
+```bash
+CHAT_MODEL=hy4-flash CONDENSE_MODEL=hy4-flash MIN_SCORE=0.68 go run ./cmd/eval --answers
+```
+
+Log: `C:\Users\wakim\AppData\Local\Temp\opencode\p73-minscore-068-answers.log`.
+
+### Retrieval (same as the experiment)
+
+| Set | n | Hit@1 | Hit@3 | Hit@6 | MRR |
+|---|---:|---:|---:|---:|---:|
+| single-turn | 24 | 0.7917 (19/24) | 0.9583 (23/24) | 1.0000 (24/24) | 0.8764 |
+| follow-ups | 5 | 0.6000 (3/5) | 1.0000 (5/5) | 1.0000 (5/5) | 0.7667 |
+
+Four single-turn no-answer questions abstained; zero false positives. One condense fallback remained
+(CC Art. 927 follow-up).
+
+### Answer metrics, before → after
+
+| Set / measure | Before (7.2, MIN_SCORE=0.35) | After (MIN_SCORE=0.68) |
+|---|---:|---:|
+| single-turn citation validity | 28/28 pairs (1.0000) | 31/31 pairs (1.0000) |
+| single-turn answers without citation | 8/28 | 8/28 |
+| single-turn citation recall | 20/24 (0.8333) | 20/24 (0.8333) |
+| single-turn no-answer correct | 4/4 | 4/4 |
+| single-turn wrongly not-found | 0/24 | 0/24 |
+| follow-up citation validity | 8/8 pairs (1.0000) | 7/7 pairs (1.0000) |
+| follow-up answers without citation | 0/5 | 0/5 |
+| follow-up citation recall | 5/5 (1.0000) | 5/5 (1.0000) |
+| follow-up wrongly not-found | 0/5 | 0/5 |
+
+Usage after tuning: **146,310** prompt and **115,303** completion tokens in 33 answer calls; cost
+**0.0000**, reported by 29 of 33 calls. The before run used 155,621 / 108,872 tokens; chat outputs are
+nondeterministic, so token counts are not a controlled comparison.
+
+The four remaining single-turn recall misses are unchanged and are not retrieval failures:
+LGPD Art. 18 was retrieved at rank 1 but received no extractable citation, and the three Lei do
+Inquilinato answers still cannot match the unchanged citation regex (`Lei do Inquilinato` has spaces).
+No invalid citation was produced, so the invalid-pair path remains unobserved end to end.
+
+**Decision:** the retrieval tuning is kept, and answer quality is neutral on every measured metric
+(validity, no-citation count, recall, not-found) while the four no-answer questions now abstain before
+generation. Phase 7.3 and task 4.7 are complete. Phase 7 is complete; the next task is 4.6 Article
+lookup, which was explicitly out of scope here and has not been started.

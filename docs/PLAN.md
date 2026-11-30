@@ -509,7 +509,10 @@ Example table for manual verification:
 - **Before chat/generation:** if there are no direct article hits and the best *vector* cosine score
   < `MIN_SCORE`, answer "not found" without calling the chat model. RRF scores are ranks, not similarities,
   so they are never compared with `MIN_SCORE`. Calibrate it on the eval's no-answer questions; keep it
-  loose (it is only a cheap filter), because cosine scores from this model cluster in a narrow band.
+  loose enough to preserve every answerable question, because cosine scores from this model cluster in a
+  narrow band. The calibrated value is **0.68** (tasks 4.7/7.3): it sits between the highest no-answer
+  best vector score (0.6676) and the lowest answerable best vector score (0.7071). When no vector
+  candidate passes, retrieval is empty even if full-text returned chunks, so the not-found guard runs.
 - **In the LLM:** the prompt tells the model to answer with a fixed sentence when the context is not
   enough (see the prompt below). The API checks the finished answer for that sentence and sets
   `not_found: true` in the `done` event and in the log. Nothing is buffered; the sentence is shown as is.
@@ -857,7 +860,7 @@ has the default below. Startup fails with a clear message naming the missing/inv
 | `CONDENSE_MODEL` | empty → use `CHAT_MODEL` | Model for follow-up rewriting |
 | `HISTORY_TURNS` | `4` | Max user/assistant pairs kept from history |
 | `TOP_K` | `6` | |
-| `MIN_SCORE` | `0.35` | Calibrate with eval; vector cosine only |
+| `MIN_SCORE` | `0.68` | Calibrated in 4.7/7.3 with the eval; vector cosine only |
 | `RETRIEVE_CANDIDATES` | `20` | k for each of vector and full-text before RRF |
 | `RRF_K` | `60` | RRF constant |
 | `API_ADDR` | `:8080` | Go API listen address |
@@ -1101,9 +1104,12 @@ Commands below are written for `backend/` as the working directory unless stated
 - [ ] **4.6 Article lookup.** `internal/rag/articleref.go` (§7 step 4); manually run every example in
   §7 through `cmd/eval --query`, confirming direct hits first, deduplication, and the `TOP_K` cap.
   Run eval and log it.
-- [ ] **4.7 Calibrate `MIN_SCORE` (first pass).** From the eval output, print the best vector score of
+- [x] **4.7 Calibrate `MIN_SCORE` (first pass).** From the eval output, print the best vector score of
   each answerable and each no-answer question; pick a value that keeps all answerable questions above
   it (loose filter, §7). Write the value in `.env.example` and the reasoning in `EVAL_LOG.md`.
+  *Verified 2026-11-30 during 7.3:* best vector scores were printed for all 24 answerable and 4
+  no-answer single-turn questions (answerable 0.7071–0.8920, no-answer 0.4914–0.6676). `0.68` was
+  persisted in `.env.example` and `config.go`; the full table and reasoning are in `EVAL_LOG.md`.
 - **Done when:** all rows are in `docs/EVAL_LOG.md` and the final setup reaches Hit@6 ≥ 0.8. Keep a step
   only if it helps (or is neutral and needed, like article lookup for exact references). If Hit@6 stays
   below 0.8, stop and report the misses to the user instead of tuning blindly.
@@ -1259,10 +1265,19 @@ complete.**
   produced one real undue not-found, `--query --answers` was rejected with exit 1, and the refactored
   `rag.Citations`/`InvalidCitations` kept the 7.1 behavior in manual pure-function checks. Evidence is
   in `BACKLOG.md` and `EVAL_LOG.md`.
-- [ ] **7.3 Tuning.** Try `MIN_SCORE`, `TOP_K`, `RETRIEVE_CANDIDATES`, embed-text prefix, query
+- [x] **7.3 Tuning.** Try `MIN_SCORE`, `TOP_K`, `RETRIEVE_CANDIDATES`, embed-text prefix, query
   instruction and chunk splitting, **one change at a time**, logging each run. Changing the embed-text
   prefix or chunking re-embeds everything: ask the user first.
+  *Verified 2026-11-30:* one controlled experiment (`MIN_SCORE` 0.35 → 0.68) raised single-turn Hit@1
+  0.6667 → 0.7917, Hit@3 0.8333 → 0.9583 and MRR 0.7653 → 0.8764, raised follow-up Hit@3 0.8000 →
+  1.0000 and MRR 0.7000 → 0.7667, removed all four no-answer false positives and kept Hit@6 1.0000 with
+  zero misses. `TOP_K`, `RETRIEVE_CANDIDATES` and the query instruction were not changed; embed-text
+  prefix and chunk splitting would require a re-embed and were not attempted. Answer-mode metrics before
+  and after are in `EVAL_LOG.md`.
 - **Done when:** answer-mode metrics are recorded in `EVAL_LOG.md` before and after tuning.
+  **Verified 2026-11-30:** both `--answers` runs exited 0; validity was 1.0000 before and after
+  (28/28 → 31/31 single-turn, 8/8 → 7/7 follow-ups), recall stayed 20/24 single-turn and 5/5
+  follow-ups, and not-found stayed 4/4 correct and 0/24 wrong. **Phase 7 is complete.**
 
 ### Phase 8 — Law filters
 

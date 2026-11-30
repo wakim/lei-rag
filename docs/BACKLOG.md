@@ -12,14 +12,14 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 7 in progress; 7.1 Citation post-check and 7.2 eval answer mode complete
-- **PLAN checklist:** 36 complete, 5 open (41 total)
-- **Next task:** Phase 7.3 tuning; do not start until requested
+- **Current phase:** Phase 7 complete (7.1 citation post-check, 7.2 answer mode, 7.3 tuning)
+- **PLAN checklist:** 38 complete, 3 open (41 total: 4.6, 8.1, 8.2)
+- **Next task:** 4.6 Article lookup; not started (explicitly out of scope of 7.3)
 - **In progress:** None
 - **Blocked:** None
-- **Branch:** `phase-7/eval-answer-mode` (created from `main` at `e9bf562`; merged to `main` by fast-forward)
+- **Branch:** `phase-7/tuning` (created from `main` at `8bbeea8`; merged to `main` by fast-forward)
 - **Container runtime:** Podman 6.1.4
-- **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (stopped after the Phase 7.2 eval; `rag_pgdata` preserved)
+- **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (stopped after the Phase 7.3 eval; `rag_pgdata` preserved)
 - **Compose file:** `compose.yaml`
 - **Persistent volume:** `rag_pgdata`
 - **Local tooling:** No system-wide Go install; checks use the portable Go 1.27.4 toolchain at
@@ -94,6 +94,7 @@ fingerprints for ids, content hashes and embedding vectors (see P3.2).
 | P4.2 | Done | Retriever + `cmd/eval` | Reconciled `Retrieve(ctx, question, opts)` with `Options{Instruction, FTS, ArticleLookup}` (all off), added `--query` and the three disabled-step flags, deduplicated metric ranks by law/article using the best part, and printed per-question ranks. Current real-provider eval: Hit@1 0.9167, Hit@3 0.9583, Hit@6 0.9583, MRR 0.9375; target met. One CC Art. 389 miss and four no-answer false positives were recorded without tuning. Portable Go checks and `git diff --check` pass; evidence is in `EVAL_LOG.md`. |
 | P4.4 | Done | Query instruction | `Retrieve` applies the exact config-driven `Instruct: …\nQuery: …` prefix only when requested and non-empty; `Search`, API wiring and default eval enable it, while `--no-instruction` disables it. Controlled real-provider eval: on → Hit@1 0.9167, Hit@3/6 1.0000, MRR 0.9514, zero misses; off → 0.9167/0.9583/0.9583/0.9375, one CC Art. 389 miss. Both rounds retained four no-answer false positives. Empty config was observed to force `instruction=off`; FTS/article lookup stayed off. Static checks pass; full evidence is below and in `EVAL_LOG.md`. |
 | P4.5 | Done | Hybrid (FTS + RRF) | Added pure `MergeRRF`, parallel vector/FTS candidates from config, internal `match`, vector-only `MIN_SCORE`, default hybrid `Search`/eval and effective `--no-fts`. Real-provider hybrid: 0.6667/0.8333/1.0000, MRR 0.7583, zero misses; no-FTS: 0.9167/0.9583/1.0000, MRR 0.9479, zero misses. Both retained four no-answer false positives. Hybrid met Hit@6 but regressed early-rank metrics; no tuning was made. Static checks pass; full evidence is below and in `EVAL_LOG.md`. |
+| P4.7 | Done | Calibrate `MIN_SCORE` | Printed the best vector score of all 24 answerable and 4 no-answer single-turn questions during 7.3: answerable 0.7071–0.8920, no-answer 0.4914–0.6676. Persisted `MIN_SCORE=0.68` in `.env.example` and `config.go`; full table and reasoning in `EVAL_LOG.md`. |
 
 **Phase exit:** Baseline evaluation runs with a target of Hit@6 ≥ 0.8. **Revalidated on 2026-11-29:**
 vector-only Hit@6 was 0.9583 (23/24); query instruction raised it to 1.0000 (24/24), with Hit@1
@@ -150,7 +151,7 @@ console errors. Phase 6 is complete.
 |---|---|---|---|
 | P7.1 | Done | Citation post-check | `internal/rag/citations.go` extracts `[LAW, art./arts. N]`, normalizes law via `short_name` and articles via `lawref`, and returns unmatched original labels. `/api/ask` exposes them in `done.invalid_citations` (omitted when empty) and the `ask request` log. Verified 2026-11-30 with a real valid answer and controlled pure-function cases. |
 | P7.2 | Done | Eval answer mode | `cmd/eval --answers` reports citation validity, citation recall and not-found accuracy; logs a "before tuning" entry. Verified 2026-11-30 with 33 real answers. |
-| P7.3 | Pending | Retrieval and generation tuning | Tune `MIN_SCORE`, `TOP_K`, `RETRIEVE_CANDIDATES`, embed-text prefix, query instruction and chunk splitting one change at a time using eval results. |
+| P7.3 | Done | Retrieval and generation tuning | One controlled experiment (`MIN_SCORE` 0.35 → 0.68) improved single-turn Hit@1 0.6667 → 0.7917, Hit@3 0.8333 → 0.9583, MRR 0.7653 → 0.8764 and follow-up Hit@3 0.8000 → 1.0000, MRR 0.7000 → 0.7667; all four no-answer false positives became abstentions, with Hit@6 1.0000 and zero misses. Answer-mode metrics were recorded before and after (validity 1.0000, recall unchanged, not-found unchanged). |
 
 ---
 
@@ -180,6 +181,71 @@ console errors. Phase 6 is complete.
 ---
 
 ## Recent progress
+
+- **2026-11-30 — PLAN tasks 7.3 (tuning) and 4.7 (MIN_SCORE calibration) verification complete:**
+  - **Baseline and scope:** clean `main` and `origin/main` both pointed at
+    `8bbeea87bfde72cf0519ab2ba80aba469671e385`. Work used the new branch `phase-7/tuning`.
+    Changed files: `backend/internal/config/config.go` (`defaultMinScore` 0.35 → 0.68),
+    `.env.example`, `docs/PLAN.md`, `docs/EVAL_LOG.md` and this file. Prompt, models, `EMBED_MODEL`,
+    `EMBED_DIMS`, embeddings/corpus, chunking, schema, migrations, SQL, CORS, frontend and
+    `backend/eval/questions.yaml` were untouched; `.env` was not edited. Tasks 4.6, 8.1 and 8.2 were
+    not started.
+  - **Hypothesis and calibration:** the baseline's four no-answer questions had best vector scores
+    0.4914–0.6676, while the 24 answerable questions had best vector scores 0.7071–0.8920. A single
+    vector-cosine pre-filter value between the groups should remove the no-answer candidates and drop
+    low-scored fused distractors without losing an expected article. The temporary calibration tool
+    (`go run ./cmd/scoreinspect`, exit 0, deleted before commit) printed every single-turn best score
+    against the real provider/PostgreSQL. `0.68` is 0.0124 above the highest no-answer score and 0.0271
+    below the lowest answerable score; the full table is in `EVAL_LOG.md`.
+  - **Experiment (`MIN_SCORE` 0.35 → 0.68, process-only override):** from `backend/` with portable Go
+    1.27.4 and real provider, both runs exit 0:
+    - `CHAT_MODEL=hy4-flash CONDENSE_MODEL=hy4-flash go run ./cmd/eval` reproduced the 7.2 baseline:
+      single-turn Hit@1 0.6667, Hit@3 0.8333, Hit@6 1.0000, MRR 0.7653; follow-ups
+      0.6000/0.8000/1.0000, MRR 0.7000; four no-answer false positives; one condense fallback.
+      Log: `C:\Users\wakim\AppData\Local\Temp\opencode\p73-baseline.log`.
+    - `CHAT_MODEL=hy4-flash CONDENSE_MODEL=hy4-flash MIN_SCORE=0.68 go run ./cmd/eval` gave
+      single-turn Hit@1 0.7917 (19/24), Hit@3 0.9583 (23/24), Hit@6 1.0000 (24/24), MRR 0.8764;
+      follow-ups 0.6000 (3/5), 1.0000 (5/5), 1.0000 (5/5), MRR 0.7667; **4/4 abstentions and zero
+      false positives**; one condense fallback; zero answerable misses. Every rank improved or stayed
+      the same. Log: `p73-minscore-068.log`.
+    - `CHAT_MODEL=hy4-flash CONDENSE_MODEL=hy4-flash MIN_SCORE=0.68 go run ./cmd/eval --answers`
+      (exit 0) recorded the final answer metrics: single-turn 31/31 valid pairs (1.0000), 8/28 without
+      citation, recall 20/24, not-found 4/4 correct and 0/24 wrong; follow-ups 7/7 valid pairs (1.0000),
+      0/5 without citation, recall 5/5, 0/5 wrong not-found. Usage 146,310 prompt / 115,303 completion
+      tokens in 33 calls, cost 0.0000 reported by 29/33 calls. Log: `p73-minscore-068-answers.log`.
+    - Before/after answer quality is neutral on every measured metric; the four remaining recall misses
+      are the unchanged generation/format cases (LGPD Art. 18 and the three Lei do Inquilinato
+      questions). The retrieval gain comes from removing low-score vector distractors, not from the
+      chat model.
+  - **Decision:** keep `MIN_SCORE=0.68` and persist it in `config.go`, `.env.example` and PLAN §11.
+    `TOP_K` could not improve a Hit@6 already at 1.0000; `RETRIEVE_CANDIDATES` had no clear hypothesis
+    after vector filtering; the query instruction was already compared in P4.4; embed-text prefix and
+    chunk splitting require a full re-embed and were deliberately not attempted. No other experiment
+    was run, per the "one change at a time, no blind tuning" rule.
+  - **Limitations:** the threshold is not just a rank filter. When no vector candidate passes,
+    `Retrieve` returns empty even if full-text matched, so an answerable question whose best vector
+    score fell below 0.68 would abstain. The measured gap is wide for this corpus/eval set, but the risk
+    is recorded. Provider embedding-score drift is small (~0.005) and both margins exceed it; the chat
+    outputs are nondeterministic, so token counts are not comparable. The citation regex still cannot
+    match `Lei do Inquilinato` or uppercase `Art.`, and no invalid citation was observed end to end.
+  - **Static verification:** raw commands plus `make check` through Git Bash's `sh`:
+
+    | Command | Observed output | Exit code |
+    |---|---|---:|
+    | `gofmt -l .` | no output | 0 |
+    | `go vet ./...` | no output | 0 |
+    | `go build ./...` | no output | 0 |
+    | `make check` | `go vet ./...`, `go build ./...` (gofmt silent) | 0 |
+    | `git diff --check` | no output | 0 |
+
+  - **Cleanup and isolation:** PostgreSQL was started with
+    `podman compose -f compose.yaml up -d --wait postgres` (healthy) and stopped afterwards with
+    `podman compose -f compose.yaml down`; the `rag_pgdata` volume was preserved. The temporary
+    calibration command was deleted. No automated test, fixture, golden, mock, `httptest`, `go test`,
+    `make test`, re-embed, migration, retrieval-SQL or dataset change was made.
+  - **Result:** PLAN checklist is now **38 complete, 3 open (41 total)**. Tasks 7.3 and 4.7 are complete
+    and Phase 7 is complete. The next unchecked task is **4.6 Article lookup**, which was explicitly not
+    started.
 
 - **2026-11-30 — PLAN task 7.2 verification complete (eval answer mode):**
   - **Baseline and scope:** clean `main` and `origin/main` both pointed at
