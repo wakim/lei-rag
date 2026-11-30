@@ -12,14 +12,14 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 6 Frontend - 6.1-6.4 complete; phase exit open (canonical CDC Art. 49 question still returns not-found)
+- **Current phase:** Phase 6 Frontend complete; Phase 7 not started
 - **PLAN checklist:** 34 complete, 7 open (41 total)
-- **Next task:** Resolve the Phase 6 exit criterion (canonical CDC Art. 49 answer) before Phase 7.1; do not start until requested
+- **Next task:** Phase 7.1 citation post-check; do not start until requested
 - **In progress:** None
 - **Blocked:** None
-- **Branch:** `phase-6/sources-citations` (created from `main` at `43d6ee7`; merged to `main` by fast-forward)
+- **Branch:** `phase-6/exit-fix` (created from `main` at `b4a6934`; merged to `main` by fast-forward)
 - **Container runtime:** Podman 6.1.4
-- **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (stopped after the 6.4 browser smoke; `rag_pgdata` preserved)
+- **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (stopped after the Phase 6 exit smoke; `rag_pgdata` preserved)
 - **Compose file:** `compose.yaml`
 - **Persistent volume:** `rag_pgdata`
 - **Local tooling:** No system-wide Go install; checks use the portable Go 1.27.4 toolchain at
@@ -136,7 +136,11 @@ carried to the Phase 7 quality pass. Phase 5 is complete.
 | P6.5 | Done | Browser integration checks | No CORS or uncaught JavaScript errors across the 6.2-6.4 browser runs; the preflight `OPTIONS` from `http://localhost:3000` returned `204`. |
 
 **Phase exit:** The online-purchase question streams a cited CDC Art. 49 answer with a working source
-link, and the store follow-up shows the rewritten search question.
+link, and the store follow-up shows the rewritten search question. **Verified on 2026-11-30:** after
+the RRF top-vector guarantee, `/api/ask` returned `not_found:false` with CDC Art. 49 as source 6; the
+UI linked `[CDC, art. 49]` to that source, and the follow-up showed
+`Busca: Posso devolver um produto comprado em uma loja física?`. CORS preflight `204`, no browser
+console errors. Phase 6 is complete.
 
 ---
 
@@ -175,6 +179,40 @@ link, and the store follow-up shows the rewritten search question.
 ---
 
 ## Recent progress
+
+- **2026-11-30 — Phase 6 exit criterion fixed (RRF top-vector guarantee):**
+  - **Baseline and scope:** clean `main` and `origin/main` both pointed at
+    `b4a693447bc3f3be8225dbe92bb0909e1396e0de`. Work used the new branch `phase-6/exit-fix`.
+    The change is confined to `backend/internal/rag/rrf.go` plus documentation; no config, schema, SQL,
+    prompt, model, chunking or API-contract change was made.
+  - **Diagnosis:** `/api/ask` returned not-found for the canonical question because CDC Art. 49 was the
+    best vector hit (cosine 0.7611) but was absent from the fused top six. The hybrid retrieval was
+    `instruction=on, fts=on, TOP_K=6, MIN_SCORE=0.35, RETRIEVE_CANDIDATES=20, RRF_K=60`; the vector-only
+    comparison put Art. 49 at rank 1, while `--no-instruction` hybrid put it at rank 5. RRF favors
+    chunks present in both lists, so a unique vector hit could fall below `TOP_K`.
+  - **Implementation:** `MergeRRF` tracks the first unique vector candidate and, if it is not in the
+    truncated fused list, replaces the last item with it. `TOP_K` and all other settings stay the same;
+    the inserted item keeps its vector cosine score and `Match=vector`.
+  - **Eval (real provider, condense on, `CHAT_MODEL=hy4-flash` / `CONDENSE_MODEL=hy4-flash` because
+    `hy4-flash-free` returns HTTP 410):** `go run ./cmd/eval` exited 0. Single-turn:
+    Hit@1 0.6667, Hit@3 0.8333, Hit@6 1.0000, MRR 0.7653 (P4.5 hybrid was 0.7583). Follow-ups:
+    Hit@1 0.6000, Hit@3 0.8000, Hit@6 1.0000, MRR 0.7000 (P5.8 condense-on was 0.6667, Hit@6 0.8000);
+    `E se eu comprei na loja física?` now retrieves CDC Art. 49 at rank 6. Four single-turn no-answer
+    false positives remain; the follow-up no-answer set had none. Full results are in `EVAL_LOG.md`.
+  - **Canonical end-to-end smoke:** `Posso devolver um produto comprado pela internet?` returned six
+    sources with CDC Art. 49 at rank 6 (score 0.7594) and `not_found:false`; the answer cited
+    `[CDC, art. 49]`. In the browser, clicking the citation opened source 6, expanded it and highlighted
+    it. The follow-up `E se eu comprei na loja física?` was condensed to
+    `Posso devolver um produto comprado em uma loja física?`, returned six sources with Art. 49 at rank
+    6 (score 0.7388), answered in context and showed the `Busca:` line. The API logged
+    `not_found:false`; CORS preflight returned `204` and the console had no errors.
+  - **Static verification (from `backend/`):** `gofmt -l .` printed nothing, `go vet ./...` and
+    `go build ./...` exited 0; `git diff --check` exited 0.
+  - **Cleanup and isolation:** frontend, API and PostgreSQL were stopped (`rag_pgdata` preserved). No
+    automated test, fixture, fake, `go test`, re-embed, schema/migration or API-contract change was made.
+  - **Result:** the Phase 6 exit criterion is met; Phase 6 is complete. PLAN checklist remains
+    **34 complete, 7 open (41 total)** because this was a retrieval fix, not a new checkbox. The next
+    task is **7.1 Citation post-check**, which was not started.
 
 - **2026-11-30 — PLAN task 6.4 verification complete (sources and citations):**
   - **Baseline and scope:** clean `main` and `origin/main` both pointed at
@@ -3513,6 +3551,7 @@ link, and the store follow-up shows the rewritten search question.
 | 2026-11-28 | Superseded: the legacy no-tests policy is retained only as history. Current `AGENTS.md` requires unit/integration tests and `make check` runs `go test ./...`. |
 | 2026-11-28 | Use the seven-field legacy `sources` shape for the current API; `match` and nullable scores require a later explicit contract revision. |
 | 2026-11-28 | Keep CF ADCT articles in the corpus with `-ADCT` suffixes instead of stopping the CF at Art. 250. |
+| 2026-11-30 | In hybrid RRF, guarantee the best vector candidate a `TOP_K` slot; if fusion drops it, it replaces the last item. |
 
 ## Completion rules
 

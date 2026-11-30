@@ -523,3 +523,81 @@ The original Phase 5 Done-when text requires that the follow-up "retrieves CDC a
 specific Art. 49; the stricter Art. 49 reading was introduced in P5.8 and is withdrawn. Phase 5 is
 therefore closed, and the Art. 49 recall miss is carried to the Phase 7 quality pass without retrieval
 tuning here.
+
+---
+
+## 2026-11-30 — Phase 6 exit: RRF top-vector guarantee
+
+**Change evaluated:** `MergeRRF` now guarantees the best vector candidate a place in the fused
+`TOP_K`. RRF favors chunks present in both vector and FTS lists, so a unique top vector hit could be
+ranked below `TOP_K`; when that happens, it now replaces the last fused item. `TOP_K`, `MIN_SCORE`,
+`RETRIEVE_CANDIDATES`, `RRF_K`, the query instruction, corpus, stored embeddings, chunking, embed text,
+schema, SQL and the HTTP source contract are unchanged. The redundant item keeps its vector cosine
+score and `Match=vector`.
+
+**Config:** `EMBED_MODEL=qwen3-embedding-8b`, `EMBED_DIMS=1024`, `TOP_K=6`, `MIN_SCORE=0.35`,
+`RETRIEVE_CANDIDATES=20`, `RRF_K=60`, default `EMBED_QUERY_INSTRUCTION`, `instruction=on`, `fts=on`,
+`article_lookup=off`, `condense=on`. `CHAT_MODEL=hy4-flash` and `CONDENSE_MODEL=hy4-flash` were
+process-only overrides because the configured `hy4-flash-free` model returns provider HTTP 410 (as in
+P5.8); repository configuration was not changed.
+
+**Run:** from `backend/`, with portable Go 1.27.4:
+
+```bash
+CHAT_MODEL=hy4-flash CONDENSE_MODEL=hy4-flash go run ./cmd/eval
+```
+
+The real-provider eval exited 0 against PostgreSQL 19 + pgvector 0.8.7 (8 laws, 4,304 chunks). Output
+was captured in `C:\Users\wakim\AppData\Local\Temp\opencode\p61-exit-eval.log`.
+
+### Answerable questions — single-turn
+
+| Metric | Result |
+|---|---:|
+| Hit@1 | 0.6667 (16/24) |
+| Hit@3 | 0.8333 (20/24) |
+| Hit@6 | 1.0000 (24/24) |
+| MRR | 0.7653 |
+
+No answerable misses. The four no-answer questions remained false positives and none abstained. The
+canonical eval question `Qual o prazo para o consumidor desistir de uma compra feita fora do
+estabelecimento comercial?` retrieved CDC Art. 49 at rank 4.
+
+### Answerable questions — follow-ups (condense on)
+
+| Metric | Result |
+|---|---:|
+| Hit@1 | 0.6000 (3/5) |
+| Hit@3 | 0.8000 (4/5) |
+| Hit@6 | 1.0000 (5/5) |
+| MRR | 0.7000 |
+
+One condense fallback remained. The `E se eu comprei na loja física?` case now retrieved CDC Art. 49
+at rank 6 (vector score 0.7380) instead of missing; the other four followed their previous ranks. The
+five no-answer follow-up cases had no false positives.
+
+### Canonical Phase 6 question, end to end
+
+- Before the change, `Posso devolver um produto comprado pela internet?` had CDC Art. 49 as the best
+  vector hit (0.7611) but the fused top six were Arts. 18, 12, 54-F, 58, 26 and 56; the chat answer
+  was the fixed not-found sentence.
+- After the change, the same question returned six sources with CDC Art. 49 at rank 6 (vector score
+  0.7594). `/api/ask` streamed an answer citing `[CDC, art. 49]` twice and reported
+  `not_found:false`, prompt 2,400 / completion 1,862 tokens, latency 12.1 s.
+- The frontend linked `[CDC, art. 49]` to source 6 and highlighted/expanded it. The follow-up
+  `E se eu comprei na loja física?` was condensed to
+  `Posso devolver um produto comprado em uma loja física?`, retrieved Art. 49 at rank 6 (score 0.7388),
+  answered in context and showed the rewritten `Busca:` line. The API logged `not_found:false`.
+- CORS preflight returned `204` with `Access-Control-Allow-Origin: http://localhost:3000`; the browser
+  console had no errors.
+
+### Validation
+
+- `gofmt -l .` printed nothing; `go vet ./...` and `go build ./...` exited 0.
+- `git diff --check` exited 0.
+- No automated test, fixture, fake, `go test`, schema/migration, API-contract, model/dimension,
+  chunking/embed-text/hash or re-embed change was made.
+
+**Decision:** keep the top-vector guarantee. It fixes the Phase 6 exit query without changing
+`TOP_K`, restores hybrid follow-up recall (Hit@6 1.0000), and slightly improves single-turn MRR
+(0.7653). Phase 6 is complete; Phase 7.1 is next and has not started.

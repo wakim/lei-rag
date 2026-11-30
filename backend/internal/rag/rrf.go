@@ -20,6 +20,12 @@ type rankedResult struct {
 // vector cosine score, and an FTS-only chunk keeps zero because it has no vector
 // score. Match distinguishes that zero from a real vector score. The inputs are
 // not modified.
+//
+// RRF favors chunks present in both lists, so a unique top vector hit can fall
+// outside topK. The best vector candidate is therefore guaranteed a slot: if it
+// is not already in the fused topK, it replaces the last item. This preserves
+// the strongest semantic hit for the answer and the not-found guard without
+// changing TOP_K.
 func MergeRRF(vector, fts []Result, k int, topK int) []Result {
 	if k <= 0 || topK <= 0 {
 		return nil
@@ -27,6 +33,7 @@ func MergeRRF(vector, fts []Result, k int, topK int) []Result {
 
 	byID := make(map[int64]*rankedResult, len(vector)+len(fts))
 	ordered := make([]*rankedResult, 0, len(vector)+len(fts))
+	var topVector *rankedResult
 	for rank, result := range vector {
 		if _, exists := byID[result.ID]; exists {
 			continue
@@ -38,6 +45,9 @@ func MergeRRF(vector, fts []Result, k int, topK int) []Result {
 		}
 		byID[result.ID] = entry
 		ordered = append(ordered, entry)
+		if topVector == nil {
+			topVector = entry
+		}
 	}
 
 	for rank, result := range fts {
@@ -69,6 +79,19 @@ func MergeRRF(vector, fts []Result, k int, topK int) []Result {
 	})
 	if len(ordered) > topK {
 		ordered = ordered[:topK]
+	}
+	if topVector != nil {
+		found := false
+		for _, entry := range ordered {
+			if entry == topVector {
+				found = true
+				break
+			}
+		}
+		if !found && len(ordered) > 0 {
+			// Keep the best semantic hit even if fusion ranked it below topK.
+			ordered[len(ordered)-1] = topVector
+		}
 	}
 
 	merged := make([]Result, len(ordered))

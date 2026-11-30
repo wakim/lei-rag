@@ -475,6 +475,8 @@ piece's effect is visible:
    ordering and are never compared with it. If no vector candidate passes and there are no direct
    article hits, retrieval is empty for the not-found guard. `Result.Score` keeps the vector cosine;
    an FTS-only result uses zero with `Match=fts`, while fused scores remain internal to the merge.
+   Because RRF favors chunks present in both lists, the best vector candidate is guaranteed a slot:
+   if it falls outside `TOP_K` after fusion, it replaces the last item. `TOP_K` is unchanged.
 4. **Article lookup** (`internal/rag/articleref.go`): a regex finds explicit references like
    `art. 49 do CDC`, `artigo 7º da LGPD`, `arts. 5º e 6º da CF`. The law is matched by `slug`,
    `short_name` or `aliases` (case- and accent-insensitive). Each match →
@@ -1210,6 +1212,12 @@ Commands below are written for `backend/` as the working directory unless stated
   `[CDC, art. 49]` with a working source link; the follow-up "E se eu comprei na loja física?" answers
   in context (showing the rewritten search question); the browser console has no CORS errors and
   DevTools → Network shows the `OPTIONS` preflight with `204`.
+
+**Verified on 2026-11-30:** the hybrid RRF step now guarantees the best vector candidate a slot. The
+canonical question streamed an answer citing `[CDC, art. 49]`, the UI linked that citation to source 6
+(`CDC, Art. 49`), the follow-up showed `Busca: Posso devolver um produto comprado em uma loja física?`
+and answered in context, the console had no errors, and the preflight returned `204`. **Phase 6 is
+complete.**
 
 ### Phase 7 — Quality pass
 
