@@ -12,10 +12,10 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 8 complete (8.1 API, 8.2 UI); all PLAN §13 tasks complete
-- **PLAN checklist:** 41 complete, 0 open (41 total)
-- **Next task:** none in PLAN §13; later/optional backlog remains
-- **In progress:** None
+- **Current phase:** Phase 9 (later/optional items, approved 2026-11-30)
+- **PLAN checklist:** Phases 1–8 complete (41/41); Phase 9 in progress
+- **Next task:** see Phase 9 below
+- **In progress:** Phase 9 on `phase-9/later-optional`
 - **Blocked:** None
 - **Branch:** `phase-8/law-filter-ui` (created from `main` at `b776047`; merged to `main` by fast-forward)
 - **Container runtime:** Podman 6.1.4
@@ -169,6 +169,18 @@ console errors. Phase 6 is complete.
 **Phase exit:** filtering by `cdc` only ever returns CDC sources, and still returns `TOP_K` results.
 **Verified 2026-11-30:** `/api/search`, `/api/ask` and the browser UI with `laws:["cdc"]` returned only
 CDC sources and six results. Phase 8 is complete.
+
+---
+
+## Phase 9 — Later/optional items
+
+Runs use the portable Go 1.27.4 / Node 26.13.1 toolchains, the Podman database, and process-only
+`CHAT_MODEL=hy4-flash CONDENSE_MODEL=hy4-flash MIN_SCORE=0.68` (the configured free model returns 410
+and the local `.env` still pins 0.35). Logs live in the session scratchpad.
+
+| ID | Status | Work item | Acceptance / verification |
+|---|---|---|---|
+| P9.1 | Done | History truncation | Bug found by source review: the frontend sent the whole conversation and `validateAsk` rejected more than `2*HISTORY_TURNS` messages, so the 6th question of a conversation got a 400. Now the API reads only the last 40 messages (`recentHistory`; older ones ignored, not validated) and `TruncateHistory` keeps the window; `historyFrom` sends at most 20 messages, each ≤ 4,000 chars. Real API (no chat): 12 messages with invalid last role → `400 history[12].role`; 50 messages with invalid first role + `laws:["xyz"]` → `400 lei não indexada` (old entry ignored, no count rejection); 10 valid messages + `xyz` → same. Real follow-up with 10 messages + `laws:["clt"]` streamed `meta`, `sources`, 11 `token`, `done` (`not_found:false`; condense fell back to `last user + question`, 10.8 s). `make check` exit 0, `npx tsc --noEmit` exit 0. |
 
 ---
 

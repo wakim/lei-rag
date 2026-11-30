@@ -23,8 +23,13 @@ import (
 const (
 	maxQuestionRunes       = 1000
 	maxHistoryContentRunes = 4000
-	maxRequestBytes        = 1 << 20
-	streamErrorText        = "Não foi possível concluir a resposta do modelo."
+	// maxHistoryMessages bounds how many of the most recent history messages
+	// the server reads. Older messages are ignored rather than rejected, so a
+	// long conversation never turns into a 400; TruncateHistory then keeps the
+	// configured HISTORY_TURNS window.
+	maxHistoryMessages = 40
+	maxRequestBytes    = 1 << 20
+	streamErrorText    = "Não foi possível concluir a resposta do modelo."
 )
 
 type askRequest struct {
@@ -123,8 +128,8 @@ type Handler struct {
 }
 
 // NewHandler wires the retrieval and generation dependencies into an API
-// handler. historyTurns is the configured maximum number of user/assistant
-// pairs accepted in request history and kept for follow-up condensing.
+// handler. historyTurns is the configured number of user/assistant pairs kept
+// from request history for condensing and the answer prompt.
 func NewHandler(retriever Searcher, streamer llm.ChatStreamer, historyTurns int) *Handler {
 	return &Handler{retriever: retriever, streamer: streamer, historyTurns: historyTurns}
 }
@@ -162,7 +167,7 @@ func (h *Handler) Ask(c *gin.Context) {
 		return
 	}
 
-	question, problem := validateAsk(req, h.historyTurns)
+	question, problem := validateAsk(req)
 	log.question = question
 	if problem != "" {
 		jsonError(c, http.StatusBadRequest, problem)
@@ -181,9 +186,9 @@ func (h *Handler) Ask(c *gin.Context) {
 	// non-fatal: Condense returns the fallback standalone question with it.
 	var history []rag.Turn
 	var truncated []rag.Turn
-	if len(req.History) > 0 {
-		history = make([]rag.Turn, len(req.History))
-		for i, entry := range req.History {
+	if recent := recentHistory(req.History); len(recent) > 0 {
+		history = make([]rag.Turn, len(recent))
+		for i, entry := range recent {
 			history[i] = rag.Turn{Role: entry.Role, Content: entry.Content}
 		}
 		truncated = rag.TruncateHistory(history, h.historyTurns)
@@ -266,10 +271,20 @@ func (h *Handler) Ask(c *gin.Context) {
 	}
 }
 
+// recentHistory returns the last maxHistoryMessages entries of history. Older
+// entries are ignored, never validated or used.
+func recentHistory(history []askHistoryEntry) []askHistoryEntry {
+	if len(history) <= maxHistoryMessages {
+		return history
+	}
+	return history[len(history)-maxHistoryMessages:]
+}
+
 // validateAsk returns the normalized question and, on failure, a Portuguese
-// message for the client. History is accepted within the configured turn and
-// message-size limits and is used for follow-up handling.
-func validateAsk(req askRequest, historyTurns int) (string, string) {
+// message for the client. Any history length is accepted: only the most recent
+// maxHistoryMessages entries are validated, and Ask truncates them to the
+// configured HISTORY_TURNS window.
+func validateAsk(req askRequest) (string, string) {
 	question := strings.TrimSpace(req.Question)
 	if strings.TrimSpace(req.ConversationID) == "" {
 		return "", "O campo conversation_id é obrigatório."
@@ -284,12 +299,10 @@ func validateAsk(req askRequest, historyTurns int) (string, string) {
 		return "", fmt.Sprintf("O campo question deve ter no máximo %d caracteres.", maxQuestionRunes)
 	}
 
-	maxHistoryMessages := historyTurns * 2
-	if len(req.History) > maxHistoryMessages {
-		return "", fmt.Sprintf("O campo history deve ter no máximo %d turnos (%d mensagens).", historyTurns, maxHistoryMessages)
-	}
-	for i, entry := range req.History {
-		position := i + 1
+	recent := recentHistory(req.History)
+	offset := len(req.History) - len(recent)
+	for i, entry := range recent {
+		position := offset + i + 1
 		if entry.Role != "user" && entry.Role != "assistant" {
 			return "", fmt.Sprintf("O campo history[%d].role deve ser \"user\" ou \"assistant\".", position)
 		}

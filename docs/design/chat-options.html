@@ -1,0 +1,996 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="light" data-option="a">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Lei RAG — opções de design da tela de chat</title>
+<script>
+  // Apply saved theme before paint to avoid a flash.
+  (function () {
+    try {
+      var saved = localStorage.getItem('leirag-preview-theme');
+      if (saved === 'dark' || saved === 'light') {
+        document.documentElement.dataset.theme = saved;
+      } else if (window.matchMedia('(prefers-color-scheme: dark)').matches) {
+        document.documentElement.dataset.theme = 'dark';
+      }
+    } catch (e) {}
+  })();
+</script>
+<style>
+  /* ---------- reset ---------- */
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: #0b0c0e;
+    color: #e8eaee;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+  p { margin: 0; }
+  ol, ul { margin: 0; padding: 0; list-style: none; }
+  a { color: inherit; }
+  input { font: inherit; color: inherit; }
+  html[data-theme="light"] { color-scheme: light; }
+  html[data-theme="dark"] { color-scheme: dark; }
+
+  /* ---------- preview chrome ---------- */
+  .chrome {
+    position: fixed; inset: 0 0 auto 0; height: 56px; z-index: 100;
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    padding: 0 18px;
+    background: #101216;
+    border-bottom: 1px solid #23262d;
+  }
+  .chrome-brand { display: flex; align-items: center; gap: 10px; font-size: 12.5px; letter-spacing: .02em; color: #98a1ae; min-width: 0; }
+  .chrome-brand strong { color: #fff; font-weight: 600; letter-spacing: .01em; }
+  .chrome-mark {
+    width: 22px; height: 22px; border-radius: 4px; display: grid; place-items: center;
+    background: #1d2a24; color: #8ec1a0; border: 1px solid #2d3d34;
+    font-family: Georgia, serif; font-size: 11px; font-weight: 700;
+  }
+  .chrome-sep { color: #3a4048; }
+  .chrome-group { display: flex; align-items: center; gap: 10px; }
+
+  .seg { display: flex; padding: 3px; gap: 2px; border-radius: 9px; background: #191c22; border: 1px solid #262a32; }
+  .seg button {
+    padding: 6px 12px; border-radius: 6px; font-size: 12.5px; color: #98a1ae;
+    white-space: nowrap; transition: background .15s, color .15s;
+  }
+  .seg button:hover { color: #dde2e9; }
+  .seg button[aria-pressed="true"] { background: #2b3038; color: #fff; box-shadow: inset 0 1px 0 rgb(255 255 255 / .06); }
+  .seg .key { color: #6b7482; margin-right: 6px; font-variant-numeric: tabular-nums; }
+  .seg button[aria-pressed="true"] .key { color: #a9b2bf; }
+
+  .theme-toggle { display: flex; align-items: center; gap: 2px; padding: 3px; border-radius: 9px; background: #191c22; border: 1px solid #262a32; }
+  .theme-toggle button { width: 30px; height: 26px; display: grid; place-items: center; border-radius: 6px; color: #8d97a5; transition: background .15s, color .15s; }
+  .theme-toggle button:hover { color: #dde2e9; }
+  .theme-toggle button[aria-pressed="true"] { background: #2b3038; color: #fff; }
+  .theme-toggle svg { width: 15px; height: 15px; }
+
+  .stage { position: fixed; inset: 56px 0 0 0; }
+  .view { display: none; height: 100%; overflow: hidden; }
+  [data-option="a"] .view-a { display: flex; }
+  [data-option="b"] .view-b { display: flex; }
+  [data-option="c"] .view-c { display: flex; }
+
+  /* =====================================================================
+     OPTION A — Editorial / "Diário Oficial"
+     ===================================================================== */
+  .view-a {
+    --bg: #f6f1e8;
+    --surface: #fffdf7;
+    --text: #1d1a15;
+    --muted: #6d6457;
+    --faint: #9c9284;
+    --line: #ddd3c3;
+    --line-strong: #c3b7a3;
+    --accent: #2c5b41;
+    --accent-soft: #e8efe7;
+    --accent-line: #b9cdbb;
+    --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+    flex-direction: column;
+    background: var(--bg);
+    color: var(--text);
+  }
+  [data-theme="dark"] .view-a {
+    --bg: #14130f;
+    --surface: #1b1915;
+    --text: #ece7dc;
+    --muted: #a49a8a;
+    --faint: #7b7265;
+    --line: #322e26;
+    --line-strong: #474033;
+    --accent: #8ec1a0;
+    --accent-soft: #1f2b23;
+    --accent-line: #3f5c49;
+  }
+
+  .a-head { flex: none; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--surface) 62%, transparent); }
+  .a-head-inner { max-width: 1120px; margin: 0 auto; padding: 14px 32px; display: flex; align-items: center; justify-content: space-between; gap: 24px; }
+  .a-brand { display: flex; align-items: center; gap: 12px; }
+  .a-seal {
+    width: 34px; height: 34px; border: 1px solid var(--line-strong); border-radius: 2px;
+    display: grid; place-items: center; font-family: var(--serif); font-size: 13px;
+    color: var(--accent); background: var(--surface);
+  }
+  .a-wordmark { font-family: var(--serif); font-size: 18px; font-weight: 600; letter-spacing: .005em; line-height: 1.1; }
+  .a-tagline { font-size: 11.5px; color: var(--faint); margin-top: 2px; letter-spacing: .01em; }
+  .a-head-actions { display: flex; align-items: center; gap: 18px; }
+  .a-scope { font-size: 11.5px; color: var(--muted); display: none; }
+  .a-scope b { color: var(--text); font-weight: 600; }
+  .a-ghost {
+    font-size: 12.5px; color: var(--muted); padding: 6px 0;
+    border-bottom: 1px solid transparent; transition: color .15s, border-color .15s;
+  }
+  .a-ghost:hover { color: var(--text); border-color: var(--line-strong); }
+
+  .a-body { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+  .a-grid { max-width: 1120px; margin: 0 auto; padding: 44px 32px 56px; display: grid; grid-template-columns: minmax(0, 1fr) 292px; gap: 56px; align-items: start; }
+
+  .a-kicker { font-size: 10.5px; letter-spacing: .16em; text-transform: uppercase; color: var(--faint); }
+  .a-question {
+    font-family: var(--serif); font-size: 30px; line-height: 1.3; font-weight: 600;
+    letter-spacing: -.005em; margin: 10px 0 0; max-width: 24ch; text-wrap: balance;
+  }
+  .a-rule { height: 1px; margin: 24px 0 28px; background: linear-gradient(to right, var(--line-strong), transparent); }
+
+  .a-answer p { font-size: 17px; line-height: 1.75; margin-bottom: 18px; max-width: 62ch; }
+  .a-answer p:last-child { margin-bottom: 0; }
+  .a-answer .cite {
+    font-family: var(--serif); font-size: 11px; font-weight: 700; color: var(--accent);
+    vertical-align: super; line-height: 0; margin-left: 2px; padding: 0 2px; border-radius: 2px;
+    cursor: pointer;
+  }
+  .a-answer .cite:hover { background: var(--accent-soft); }
+  .a-pull {
+    margin: 26px 0; padding: 2px 0 2px 20px; border-left: 2px solid var(--accent-line);
+    font-family: var(--serif); font-size: 15.5px; line-height: 1.65; color: var(--muted); font-style: italic;
+  }
+  .a-meta {
+    margin-top: 32px; padding-top: 14px; border-top: 1px solid var(--line);
+    font-size: 11.5px; color: var(--faint); display: flex; flex-wrap: wrap; gap: 6px 16px;
+  }
+
+  .a-aside { position: sticky; top: 0; padding-left: 26px; border-left: 1px solid var(--line); }
+  .a-aside-title {
+    font-size: 10.5px; letter-spacing: .16em; text-transform: uppercase; color: var(--muted);
+    padding-bottom: 9px; border-bottom: 1px solid var(--line);
+  }
+  .a-source { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 10px; padding: 15px 0; border-bottom: 1px dashed var(--line); }
+  .a-source:last-child { border-bottom: 0; }
+  .a-source-num { font-family: var(--serif); font-size: 13px; font-weight: 700; color: var(--accent); padding-top: 2px; }
+  .a-source-law { font-size: 12.5px; font-weight: 600; letter-spacing: .012em; }
+  .a-source-meta { font-size: 10.5px; color: var(--faint); margin-top: 3px; font-variant-numeric: tabular-nums; }
+  .a-source-text { font-family: var(--serif); font-size: 13px; line-height: 1.6; color: var(--muted); margin-top: 7px; }
+  .a-source-text em { color: var(--faint); }
+  .a-source-link {
+    display: inline-block; margin-top: 7px; font-size: 11px; text-decoration: none;
+    color: var(--accent); border-bottom: 1px solid var(--accent-line); padding-bottom: 1px;
+  }
+
+  .a-foot { flex: none; border-top: 1px solid var(--line); background: var(--surface); }
+  .a-foot-inner { max-width: 1120px; margin: 0 auto; padding: 16px 32px 12px; }
+  .a-compose { display: flex; align-items: flex-end; gap: 14px; }
+  .a-field {
+    flex: 1; display: flex; align-items: center; gap: 12px; min-width: 0;
+    border-bottom: 1px solid var(--line-strong); padding: 9px 2px 10px;
+    transition: border-color .15s;
+  }
+  .a-field:focus-within { border-color: var(--accent); }
+  .a-field input {
+    flex: 1; min-width: 0; border: 0; outline: 0; background: transparent;
+    font-size: 15px; color: var(--text);
+  }
+  .a-field input::placeholder { color: var(--faint); font-family: var(--serif); font-size: 15.5px; }
+  .a-kbd {
+    font-size: 10.5px; color: var(--faint); border: 1px solid var(--line);
+    border-radius: 3px; padding: 1px 5px; letter-spacing: .04em;
+  }
+  .a-send {
+    flex: none; background: var(--accent); color: var(--surface);
+    font-size: 13px; font-weight: 600; letter-spacing: .01em;
+    padding: 10px 20px; border-radius: 3px; transition: filter .15s;
+  }
+  .a-send:hover { filter: brightness(1.08); }
+  .a-note { text-align: center; font-size: 10.5px; color: var(--faint); margin-top: 10px; letter-spacing: .015em; }
+
+  /* =====================================================================
+     OPTION B — Workspace / "Mesa de consulta"
+     ===================================================================== */
+  .view-b {
+    --bg: #eef2f5;
+    --surface: #ffffff;
+    --rail: #f7f9fb;
+    --text: #16202a;
+    --muted: #5c6c7a;
+    --faint: #8fa0ae;
+    --line: #e2e8ee;
+    --line-2: #d3dae1;
+    --accent: #0f6e8c;
+    --accent-soft: #e3f1f6;
+    --accent-ink: #0a4c61;
+    background: var(--bg);
+    color: var(--text);
+  }
+  [data-theme="dark"] .view-b {
+    --bg: #0e1216;
+    --surface: #151a1f;
+    --rail: #11161b;
+    --text: #e6ebf0;
+    --muted: #93a1ae;
+    --faint: #6d7b88;
+    --line: #222a32;
+    --line-2: #2b343d;
+    --accent: #63c3da;
+    --accent-soft: #16323a;
+    --accent-ink: #a7dded;
+  }
+
+  .b-shell { flex: 1; display: grid; grid-template-columns: 248px minmax(0, 1fr) 300px; min-width: 0; height: 100%; }
+
+  /* rail */
+  .b-rail {
+    display: flex; flex-direction: column; gap: 18px; min-height: 0; overflow-y: auto;
+    background: var(--rail); border-right: 1px solid var(--line); padding: 16px 14px 18px;
+    scrollbar-width: thin;
+  }
+  .b-brand { display: flex; align-items: center; gap: 9px; padding: 2px 4px 0; }
+  .b-mark {
+    width: 24px; height: 24px; border-radius: 6px; display: grid; place-items: center;
+    background: var(--accent); color: var(--surface); font-size: 10px; font-weight: 700; letter-spacing: .02em;
+  }
+  .b-brand-name { font-size: 13.5px; font-weight: 600; letter-spacing: .01em; }
+  .b-brand-sub { font-size: 10.5px; color: var(--faint); margin-top: 1px; }
+  .b-new {
+    display: flex; align-items: center; justify-content: center; gap: 7px;
+    background: var(--accent); color: var(--surface); font-size: 12.5px; font-weight: 600;
+    padding: 8px 12px; border-radius: 7px;
+  }
+  .b-new svg { width: 13px; height: 13px; }
+  .b-new:hover { filter: brightness(1.06); }
+
+  .b-label {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    font-size: 10px; letter-spacing: .13em; text-transform: uppercase; color: var(--faint);
+    padding: 0 4px;
+  }
+  .b-label b { color: var(--muted); font-weight: 600; letter-spacing: .02em; text-transform: none; font-size: 10.5px; }
+
+  .b-convos { display: flex; flex-direction: column; gap: 2px; }
+  .b-convo {
+    display: block; width: 100%; text-align: left; font-size: 12.5px; color: var(--muted);
+    padding: 7px 9px; border-radius: 6px; line-height: 1.35; border: 1px solid transparent;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .b-convo:hover { background: color-mix(in srgb, var(--surface) 60%, transparent); color: var(--text); }
+  .b-convo[aria-current="true"] {
+    background: var(--surface); border-color: var(--line-2); color: var(--text); font-weight: 500;
+    box-shadow: 0 1px 2px rgb(16 32 42 / .04);
+  }
+
+  .b-laws { display: flex; flex-direction: column; gap: 1px; }
+  .b-law {
+    display: flex; align-items: center; gap: 8px; width: 100%; text-align: left;
+    font-size: 12.5px; color: var(--text); padding: 5px 5px; border-radius: 5px;
+  }
+  .b-law:hover { background: color-mix(in srgb, var(--surface) 60%, transparent); }
+  .b-box {
+    width: 14px; height: 14px; flex: none; border-radius: 3px; border: 1px solid var(--line-2);
+    display: grid; place-items: center; background: transparent; color: transparent;
+  }
+  .b-law[aria-checked="true"] .b-box { background: var(--accent); border-color: var(--accent); color: var(--surface); }
+  .b-law[aria-checked="true"] .b-box svg { width: 9px; height: 9px; }
+  .b-law-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .b-law[aria-checked="false"] { color: var(--faint); }
+  .b-count { font-size: 10.5px; color: var(--faint); font-variant-numeric: tabular-nums; }
+
+  /* chat column */
+  .b-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
+  .b-topbar {
+    flex: none; display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    padding: 12px 26px; background: var(--surface); border-bottom: 1px solid var(--line);
+  }
+  .b-title { font-size: 13.5px; font-weight: 600; letter-spacing: .005em; }
+  .b-sub { font-size: 11px; color: var(--faint); margin-top: 2px; }
+  .b-top-meta { display: flex; align-items: center; gap: 14px; font-size: 11.5px; color: var(--muted); }
+  .b-top-meta .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); display: inline-block; margin-right: 6px; vertical-align: 1px; }
+
+  .b-thread { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; padding: 26px 0 10px; }
+  .b-thread-inner { max-width: 720px; margin: 0 auto; padding: 0 26px; display: flex; flex-direction: column; gap: 22px; }
+
+  .b-msg { display: flex; gap: 10px; align-items: flex-start; }
+  .b-msg-user { justify-content: flex-end; }
+  .b-avatar {
+    flex: none; width: 24px; height: 24px; margin-top: 2px; border-radius: 6px;
+    display: grid; place-items: center; background: var(--accent-soft); color: var(--accent-ink);
+    font-size: 9px; font-weight: 700; letter-spacing: .03em;
+  }
+  .b-body { min-width: 0; max-width: 100%; }
+  .b-who { font-size: 11px; color: var(--faint); margin-bottom: 5px; }
+  .b-who b { color: var(--muted); font-weight: 600; }
+  .b-bubble {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
+    padding: 12px 14px; font-size: 14.5px; line-height: 1.65;
+  }
+  .b-msg-user .b-bubble {
+    background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 22%, transparent);
+    color: var(--text); border-bottom-right-radius: 4px; max-width: 460px;
+  }
+  .b-msg-assistant .b-bubble { border-bottom-left-radius: 4px; }
+  .b-bubble p + p { margin-top: 10px; }
+  .b-bubble strong { font-weight: 600; }
+
+  .chip-cite {
+    display: inline-flex; align-items: baseline; gap: 4px; vertical-align: baseline;
+    background: var(--accent-soft); color: var(--accent-ink); border: 1px solid color-mix(in srgb, var(--accent) 20%, transparent);
+    border-radius: 4px; padding: 0 5px; margin: 0 1px; font-size: 11.5px; font-weight: 600;
+    line-height: 1.5; white-space: nowrap;
+  }
+  .chip-cite:hover { border-color: var(--accent); }
+
+  .b-callout {
+    margin-top: 12px; padding: 10px 12px; border-radius: 8px;
+    background: color-mix(in srgb, var(--accent-soft) 55%, transparent);
+    border: 1px solid color-mix(in srgb, var(--accent) 16%, transparent);
+    font-size: 12.5px; line-height: 1.55; color: var(--muted);
+  }
+  .b-callout b { color: var(--text); font-weight: 600; }
+
+  .b-src-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .b-src {
+    display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted);
+    border: 1px solid var(--line-2); border-radius: 999px; padding: 3px 9px 3px 4px; background: var(--surface);
+  }
+  .b-src:hover { border-color: var(--accent); color: var(--text); }
+  .b-src-n {
+    width: 15px; height: 15px; border-radius: 50%; background: var(--accent-soft); color: var(--accent-ink);
+    display: grid; place-items: center; font-size: 9.5px; font-weight: 700; font-variant-numeric: tabular-nums;
+  }
+  .b-meta-line { margin-top: 8px; font-size: 10.5px; color: var(--faint); }
+
+  .b-compose-wrap { flex: none; padding: 8px 26px 16px; background: linear-gradient(to top, var(--bg) 62%, transparent); }
+  .b-compose-inner { max-width: 720px; margin: 0 auto; }
+  .b-compose-meta { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 7px; font-size: 10.5px; color: var(--faint); }
+  .b-compose-meta b { color: var(--muted); font-weight: 600; }
+  .b-box-input {
+    display: flex; align-items: flex-end; gap: 10px; background: var(--surface);
+    border: 1px solid var(--line-2); border-radius: 10px; padding: 8px 8px 8px 12px;
+    box-shadow: 0 2px 6px rgb(16 32 42 / .05); transition: border-color .15s;
+  }
+  .b-box-input:focus-within { border-color: var(--accent); }
+  .b-box-input input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font-size: 13.5px; padding: 4px 0; color: var(--text); }
+  .b-box-input input::placeholder { color: var(--faint); }
+  .b-icon-btn {
+    flex: none; width: 32px; height: 32px; border-radius: 7px; display: grid; place-items: center;
+    background: var(--accent); color: var(--surface);
+  }
+  .b-icon-btn svg { width: 15px; height: 15px; }
+
+  /* inspector */
+  .b-inspector {
+    display: flex; flex-direction: column; gap: 14px; min-height: 0; overflow-y: auto;
+    background: var(--surface); border-left: 1px solid var(--line); padding: 16px 16px 20px;
+    scrollbar-width: thin;
+  }
+  .b-insp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .b-insp-label { font-size: 10px; letter-spacing: .13em; text-transform: uppercase; color: var(--faint); }
+  .b-tag {
+    font-size: 10px; color: var(--accent-ink); background: var(--accent-soft);
+    border-radius: 4px; padding: 2px 6px; font-weight: 600; letter-spacing: .02em;
+  }
+  .b-insp-title { font-family: Georgia, "Times New Roman", serif; font-size: 17px; font-weight: 600; line-height: 1.25; }
+  .b-insp-sub { font-size: 11px; color: var(--faint); margin-top: 3px; }
+  .b-excerpt {
+    font-size: 13px; line-height: 1.66; color: var(--muted); padding: 12px;
+    border: 1px solid var(--line); border-radius: 8px; background: color-mix(in srgb, var(--bg) 55%, transparent);
+  }
+  .b-excerpt b { color: var(--text); font-weight: 600; }
+  .b-insp-link {
+    align-self: flex-start; font-size: 11.5px; color: var(--accent); text-decoration: none;
+    border-bottom: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); padding-bottom: 1px;
+  }
+  .b-insp-sep { height: 1px; background: var(--line); margin: 2px 0; }
+  .b-other { display: flex; flex-direction: column; gap: 2px; }
+  .b-other-item {
+    display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 6px;
+    font-size: 12px; color: var(--muted); text-align: left;
+  }
+  .b-other-item:hover { background: var(--bg); color: var(--text); }
+  .b-other-n {
+    flex: none; width: 18px; height: 18px; border-radius: 4px; background: var(--bg); border: 1px solid var(--line);
+    display: grid; place-items: center; font-size: 10px; font-weight: 600; font-variant-numeric: tabular-nums;
+  }
+
+  /* =====================================================================
+     OPTION C — Foco / "Página em branco"
+     ===================================================================== */
+  .view-c {
+    --bg: #ffffff;
+    --text: #161616;
+    --muted: #616161;
+    --faint: #8f8f8f;
+    --line: #ececec;
+    --accent: #2f6b5e;
+    --accent-soft: #eef4f2;
+    --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+    flex-direction: column;
+    background: var(--bg);
+    color: var(--text);
+  }
+  [data-theme="dark"] .view-c {
+    --bg: #0c0c0e;
+    --text: #ececec;
+    --muted: #a0a0a0;
+    --faint: #6f6f6f;
+    --line: #232326;
+    --accent: #7fc0ae;
+    --accent-soft: #17231f;
+  }
+
+  .c-head { flex: none; }
+  .c-head-inner { max-width: 760px; margin: 0 auto; padding: 20px 28px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+  .c-brand { font-size: 11px; letter-spacing: .18em; text-transform: uppercase; color: var(--text); font-weight: 600; }
+  .c-head-actions { display: flex; align-items: center; gap: 16px; }
+  .c-soft-btn { font-size: 12px; color: var(--faint); transition: color .15s; }
+  .c-soft-btn:hover { color: var(--text); }
+  .c-filter-btn {
+    display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted);
+    border: 1px solid var(--line); border-radius: 999px; padding: 4px 10px;
+  }
+  .c-filter-btn:hover { border-color: var(--faint); color: var(--text); }
+  .c-filter-btn .n { color: var(--faint); font-variant-numeric: tabular-nums; }
+
+  .c-scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+  .c-col { max-width: 700px; margin: 0 auto; padding: 26px 28px 150px; }
+
+  .c-turn + .c-turn { margin-top: 40px; }
+  .c-label { font-size: 10px; letter-spacing: .16em; text-transform: uppercase; color: var(--faint); margin-bottom: 10px; }
+  .c-question { font-size: 21px; line-height: 1.5; font-weight: 500; letter-spacing: -.005em; color: var(--text); max-width: 46ch; }
+
+  .c-answer { font-size: 16.5px; line-height: 1.8; color: var(--text); max-width: 64ch; }
+  .c-answer p + p { margin-top: 16px; }
+  .c-answer .n {
+    font-family: var(--serif); font-size: 10.5px; color: var(--accent); font-weight: 700;
+    vertical-align: super; line-height: 0; margin-left: 1px; cursor: pointer;
+  }
+  .c-answer .n:hover { background: var(--accent-soft); }
+
+  .c-notes { margin-top: 32px; border-top: 1px solid var(--line); padding-top: 14px; }
+  .c-notes-label { font-size: 10px; letter-spacing: .16em; text-transform: uppercase; color: var(--faint); margin-bottom: 6px; }
+  .c-note { border-bottom: 1px solid var(--line); }
+  .c-note:last-child { border-bottom: 0; }
+  .c-note-head {
+    display: flex; align-items: center; gap: 10px; width: 100%; text-align: left;
+    padding: 10px 0; font-size: 12.5px; color: var(--muted);
+  }
+  .c-note-head:hover { color: var(--text); }
+  .c-num {
+    flex: none; width: 18px; font-size: 10.5px; color: var(--accent); font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .c-note-law { color: var(--text); font-weight: 500; }
+  .c-note-meta { color: var(--faint); font-size: 11px; margin-left: auto; font-variant-numeric: tabular-nums; }
+  .c-chev { flex: none; width: 12px; height: 12px; color: var(--faint); transition: transform .18s; }
+  .c-note[data-open="true"] .c-chev { transform: rotate(180deg); }
+  .c-note-text { display: none; padding: 0 0 14px 28px; font-size: 13.5px; line-height: 1.7; color: var(--muted); }
+  .c-note[data-open="true"] .c-note-text { display: block; }
+  .c-note-text a { color: var(--accent); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); }
+
+  .c-compose-wrap {
+    position: absolute; left: 0; right: 0; bottom: 0; padding: 34px 24px 14px;
+    background: linear-gradient(to top, var(--bg) 55%, transparent);
+    display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none;
+  }
+  .view-c { position: relative; }
+  .c-pill {
+    pointer-events: auto;
+    width: min(660px, 100%); display: flex; align-items: center; gap: 10px;
+    background: color-mix(in srgb, var(--bg) 88%, var(--text) 2%);
+    border: 1px solid var(--line); border-radius: 999px;
+    padding: 7px 7px 7px 20px;
+    box-shadow: 0 1px 2px rgb(0 0 0 / .04), 0 12px 32px -12px rgb(0 0 0 / .16);
+  }
+  .c-pill input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font-size: 14px; padding: 6px 0; color: var(--text); }
+  .c-pill input::placeholder { color: var(--faint); }
+  .c-round {
+    flex: none; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center;
+    background: var(--accent); color: var(--bg);
+  }
+  .c-round svg { width: 15px; height: 15px; }
+  .c-hint { font-size: 10.5px; color: var(--faint); letter-spacing: .01em; }
+  .c-hint kbd { font-family: inherit; border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; font-size: 10px; }
+
+  /* ---------- responsive ---------- */
+  @media (min-width: 900px) { .a-scope { display: inline; } }
+
+  @media (max-width: 1080px) {
+    .a-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
+    .a-aside { display: none; }
+    .b-shell { grid-template-columns: 232px minmax(0, 1fr); }
+    .b-inspector { display: none; }
+  }
+  @media (max-width: 820px) {
+    .b-shell { grid-template-columns: minmax(0, 1fr); }
+    .b-rail { display: none; }
+    .seg .word { display: none; }
+    .chrome-brand .ctx { display: none; }
+    .a-question { font-size: 25px; }
+  }
+  @media (max-width: 560px) {
+    .chrome { padding: 0 10px; }
+    .seg button { padding: 6px 9px; }
+    .a-head-inner, .a-foot-inner { padding-left: 20px; padding-right: 20px; }
+    .a-grid { padding: 28px 20px 40px; }
+    .c-head-inner { padding: 16px 20px; }
+    .c-col { padding: 20px 20px 150px; }
+    .c-question { font-size: 19px; }
+    .b-compose-wrap, .b-thread-inner, .b-topbar { padding-left: 16px; padding-right: 16px; }
+  }
+</style>
+</head>
+<body>
+
+<div class="chrome">
+  <div class="chrome-brand">
+    <span class="chrome-mark">LR</span>
+    <strong>Lei RAG</strong>
+    <span class="chrome-sep">/</span>
+    <span class="ctx">opções de design · tela de chat</span>
+  </div>
+  <div class="chrome-group">
+    <div class="seg" role="group" aria-label="Escolher opção de design">
+      <button type="button" data-pick="a" aria-pressed="true"><span class="key">A</span><span class="word">Editorial</span></button>
+      <button type="button" data-pick="b" aria-pressed="false"><span class="key">B</span><span class="word">Workspace</span></button>
+      <button type="button" data-pick="c" aria-pressed="false"><span class="key">C</span><span class="word">Foco</span></button>
+    </div>
+    <div class="theme-toggle" role="group" aria-label="Tema">
+      <button type="button" data-theme-pick="light" aria-pressed="true" title="Tema claro" aria-label="Tema claro">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+          <circle cx="12" cy="12" r="4.2"></circle>
+          <path d="M12 2.5v2.2M12 19.3v2.2M4.6 4.6l1.6 1.6M17.8 17.8l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.6 19.4l1.6-1.6M17.8 6.2l1.6-1.6"></path>
+        </svg>
+      </button>
+      <button type="button" data-theme-pick="dark" aria-pressed="false" title="Tema escuro" aria-label="Tema escuro">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20 14.5A8.2 8.2 0 0 1 9.5 4a8.4 8.4 0 1 0 10.5 10.5Z"></path>
+        </svg>
+      </button>
+    </div>
+  </div>
+</div>
+
+<main class="stage">
+
+  <!-- ============================ OPTION A ============================ -->
+  <section class="view view-a" aria-label="Opção A: Editorial">
+    <header class="a-head">
+      <div class="a-head-inner">
+        <div class="a-brand">
+          <div class="a-seal">LR</div>
+          <div>
+            <p class="a-wordmark">Lei RAG</p>
+            <p class="a-tagline">Consulta de legislação federal</p>
+          </div>
+        </div>
+        <div class="a-head-actions">
+          <span class="a-scope"><b>9</b> leis no escopo</span>
+          <button type="button" class="a-ghost">Nova consulta</button>
+        </div>
+      </div>
+    </header>
+
+    <div class="a-body">
+      <div class="a-grid">
+        <article class="a-doc">
+          <p class="a-kicker">Consulta · 30 de novembro de 2026</p>
+          <h2 class="a-question">Comprei um sofá numa loja online e me arrependi no dia seguinte. Posso devolver?</h2>
+          <div class="a-rule"></div>
+
+          <div class="a-answer">
+            <p>
+              Sim. A compra pela internet é contratação fora do estabelecimento comercial, e o
+              art. 49 do Código de Defesa do Consumidor garante o direito de desistir em até
+              7 dias corridos, contados do recebimento do produto.<span class="cite">1</span>
+            </p>
+            <p>
+              A devolução deve ser acompanhada da restituição integral dos valores pagos,
+              inclusive o frete. O fornecedor não pode cobrar taxa de cancelamento nem exigir
+              que a mercadoria esteja na embalagem original — basta que o produto não tenha
+              sido usado além do necessário para verificar suas características.<span class="cite">1</span>
+            </p>
+            <div class="a-pull">
+              O exercício do direito de arrependimento não depende de justificativa: o
+              consumidor não precisa explicar o motivo da desistência.
+            </div>
+            <p>
+              Se, em vez de arrependimento, houver vício no produto, aplica-se o art. 18 do
+              CDC: o fornecedor tem 30 dias para sanar o defeito e, esgotado o prazo, o
+              consumidor escolhe entre substituição, devolução ou abatimento no preço.<span class="cite">2</span>
+            </p>
+          </div>
+
+          <div class="a-meta">
+            <span>3 dispositivos citados</span>
+            <span>CDC · CF/88</span>
+            <span>Resposta informativa</span>
+          </div>
+        </article>
+
+        <aside class="a-aside">
+          <p class="a-aside-title">Dispositivos citados</p>
+          <ol>
+            <li class="a-source">
+              <span class="a-source-num">1</span>
+              <div>
+                <p class="a-source-law">CDC · art. 49</p>
+                <p class="a-source-meta">relevância 0,842</p>
+                <p class="a-source-text">
+                  “O consumidor pode desistir do contrato, no prazo de 7 dias a contar de seu
+                  recebimento ou da conclusão do serviço, sempre que a contratação de
+                  fornecimento de produtos e serviços ocorrer fora do estabelecimento
+                  comercial…”</p>
+                <a class="a-source-link" href="#">Abrir no Planalto</a>
+              </div>
+            </li>
+            <li class="a-source">
+              <span class="a-source-num">2</span>
+              <div>
+                <p class="a-source-law">CDC · art. 18</p>
+                <p class="a-source-meta">relevância 0,771</p>
+                <p class="a-source-text">
+                  “Os fornecedores de produtos de consumo duráveis ou não duráveis respondem
+                  solidariamente pelos vícios de qualidade ou quantidade que os tornem
+                  impróprios ou inadequados ao consumo…”</p>
+                <a class="a-source-link" href="#">Abrir no Planalto</a>
+              </div>
+            </li>
+            <li class="a-source">
+              <span class="a-source-num">3</span>
+              <div>
+                <p class="a-source-law">CF/88 · art. 5º, XXXII</p>
+                <p class="a-source-meta">relevância 0,688</p>
+                <p class="a-source-text">
+                  “O Estado promoverá, na forma da lei, a defesa do consumidor.”</p>
+                <a class="a-source-link" href="#">Abrir no Planalto</a>
+              </div>
+            </li>
+          </ol>
+        </aside>
+      </div>
+    </div>
+
+    <footer class="a-foot">
+      <div class="a-foot-inner">
+        <div class="a-compose">
+          <div class="a-field">
+            <input type="text" placeholder="Pergunte sobre as leis…" aria-label="Sua pergunta" />
+            <span class="a-kbd">↵</span>
+          </div>
+          <button type="button" class="a-send">Consultar</button>
+        </div>
+        <p class="a-note">Respostas informativas; não substituem orientação jurídica.</p>
+      </div>
+    </footer>
+  </section>
+
+  <!-- ============================ OPTION B ============================ -->
+  <section class="view view-b" aria-label="Opção B: Workspace">
+    <div class="b-shell">
+
+      <aside class="b-rail">
+        <div class="b-brand">
+          <span class="b-mark">LR</span>
+          <div>
+            <p class="b-brand-name">Lei RAG</p>
+            <p class="b-brand-sub">Legislação federal</p>
+          </div>
+        </div>
+
+        <button type="button" class="b-new">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg>
+          Nova consulta
+        </button>
+
+        <div>
+          <p class="b-label">Hoje</p>
+          <div class="b-convos" style="margin-top: 7px;">
+            <button type="button" class="b-convo" aria-current="true">Devolução de compra online</button>
+            <button type="button" class="b-convo">Horas extras e banco de horas</button>
+            <button type="button" class="b-convo">Multa de condomínio</button>
+          </div>
+        </div>
+        <div>
+          <p class="b-label">Ontem</p>
+          <div class="b-convos" style="margin-top: 7px;">
+            <button type="button" class="b-convo">Rescisão indireta</button>
+            <button type="button" class="b-convo">Prazo para contestar</button>
+          </div>
+        </div>
+
+        <div style="margin-top: auto;">
+          <p class="b-label" style="margin-bottom: 7px;">Leis <b>8 de 9</b></p>
+          <div class="b-laws">
+            <button type="button" class="b-law" aria-checked="true"><span class="b-box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5L20 6"></path></svg></span><span class="b-law-name">Constituição Federal</span><span class="b-count">8</span></button>
+            <button type="button" class="b-law" aria-checked="true"><span class="b-box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5L20 6"></path></svg></span><span class="b-law-name">CDC</span><span class="b-count">12</span></button>
+            <button type="button" class="b-law" aria-checked="true"><span class="b-box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5L20 6"></path></svg></span><span class="b-law-name">CLT</span><span class="b-count">20</span></button>
+            <button type="button" class="b-law" aria-checked="true"><span class="b-box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5L20 6"></path></svg></span><span class="b-law-name">Código Civil</span><span class="b-count">15</span></button>
+            <button type="button" class="b-law" aria-checked="true"><span class="b-box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5L20 6"></path></svg></span><span class="b-law-name">Código Penal</span><span class="b-count">9</span></button>
+            <button type="button" class="b-law" aria-checked="true"><span class="b-box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5L20 6"></path></svg></span><span class="b-law-name">LGPD</span><span class="b-count">11</span></button>
+            <button type="button" class="b-law" aria-checked="true"><span class="b-box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5L20 6"></path></svg></span><span class="b-law-name">ECA</span><span class="b-count">7</span></button>
+            <button type="button" class="b-law" aria-checked="true"><span class="b-box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5L20 6"></path></svg></span><span class="b-law-name">Lei do Inquilinato</span><span class="b-count">5</span></button>
+            <button type="button" class="b-law" aria-checked="false"><span class="b-box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5L20 6"></path></svg></span><span class="b-law-name">Código Tributário</span><span class="b-count">0</span></button>
+          </div>
+        </div>
+      </aside>
+
+      <main class="b-main">
+        <header class="b-topbar">
+          <div>
+            <p class="b-title">Devolução de compra online</p>
+            <p class="b-sub">3 turnos · 3 fontes consultadas</p>
+          </div>
+          <div class="b-top-meta">
+            <span><span class="dot"></span>8 de 9 leis</span>
+            <button type="button" class="c-soft-btn">Compartilhar</button>
+          </div>
+        </header>
+
+        <div class="b-thread">
+          <div class="b-thread-inner">
+
+            <div class="b-msg b-msg-user">
+              <div class="b-body">
+                <p class="b-who" style="text-align: right;">Você</p>
+                <div class="b-bubble">
+                  Comprei um sofá numa loja online e me arrependi no dia seguinte. Posso
+                  devolver e receber o dinheiro de volta?
+                </div>
+              </div>
+            </div>
+
+            <div class="b-msg b-msg-assistant">
+              <div class="b-avatar">LR</div>
+              <div class="b-body">
+                <p class="b-who"><b>Lei RAG</b> · buscou em 3 dispositivos</p>
+                <div class="b-bubble">
+                  <p>
+                    Sim. Compra pela internet é contratação fora do estabelecimento comercial,
+                    então o
+                    <button type="button" class="chip-cite">CDC art. 49</button>
+                    garante 7 dias corridos para desistir, contados do recebimento.
+                  </p>
+                  <p>
+                    A devolução inclui a restituição integral dos valores, inclusive o frete, e
+                    o fornecedor não pode cobrar taxa de cancelamento nem exigir a embalagem
+                    original.
+                  </p>
+                  <p>
+                    Se o problema for vício do produto, aplica-se o
+                    <button type="button" class="chip-cite">CDC art. 18</button>:
+                    30 dias para conserto e, esgotado o prazo, o consumidor escolhe entre
+                    troca, devolução ou abatimento.
+                  </p>
+                  <div class="b-callout">
+                    <b>Em resumo:</b> você tem direito à devolução em até 7 dias, com o valor
+                    total de volta. Guarde o protocolo do pedido de cancelamento.
+                  </div>
+                  <div class="b-meta-line">Resposta informativa · não substitui orientação jurídica</div>
+                </div>
+                <div class="b-src-row">
+                  <button type="button" class="b-src"><span class="b-src-n">1</span>CDC art. 49</button>
+                  <button type="button" class="b-src"><span class="b-src-n">2</span>CDC art. 18</button>
+                  <button type="button" class="b-src"><span class="b-src-n">3</span>CF art. 5º, XXXII</button>
+                </div>
+              </div>
+            </div>
+
+          </div>
+        </div>
+
+        <div class="b-compose-wrap">
+          <div class="b-compose-inner">
+            <div class="b-compose-meta">
+              <span>Escopo: <b>8 de 9 leis</b></span>
+              <span>Enter envia · Shift+Enter quebra linha</span>
+            </div>
+            <div class="b-box-input">
+              <input type="text" placeholder="Pergunte sobre as leis…" aria-label="Sua pergunta" />
+              <button type="button" class="b-icon-btn" aria-label="Enviar">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"></path></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <aside class="b-inspector">
+        <div class="b-insp-head">
+          <span class="b-insp-label">Fonte ativa</span>
+          <span class="b-tag">relevância 0,842</span>
+        </div>
+        <div>
+          <p class="b-insp-title">CDC · art. 49</p>
+          <p class="b-insp-sub">Código de Defesa do Consumidor · Lei 8.078/1990</p>
+        </div>
+        <p class="b-excerpt">
+          “O consumidor pode desistir do contrato, no prazo de <b>7 dias</b> a contar de seu
+          recebimento ou da conclusão do serviço, sempre que a contratação de fornecimento de
+          produtos e serviços ocorrer fora do estabelecimento comercial, especialmente por
+          telefone ou a domicílio.”
+        </p>
+        <a class="b-insp-link" href="#">Abrir no Planalto ↗</a>
+
+        <div class="b-insp-sep"></div>
+
+        <div>
+          <p class="b-insp-label" style="margin-bottom: 7px;">Outras fontes</p>
+          <div class="b-other">
+            <button type="button" class="b-other-item"><span class="b-other-n">2</span>CDC · art. 18</button>
+            <button type="button" class="b-other-item"><span class="b-other-n">3</span>CF/88 · art. 5º, XXXII</button>
+          </div>
+        </div>
+      </aside>
+
+    </div>
+  </section>
+
+  <!-- ============================ OPTION C ============================ -->
+  <section class="view view-c" aria-label="Opção C: Foco">
+    <header class="c-head">
+      <div class="c-head-inner">
+        <span class="c-brand">Lei RAG</span>
+        <div class="c-head-actions">
+          <button type="button" class="c-filter-btn">Filtrar leis <span class="n">8</span></button>
+          <button type="button" class="c-soft-btn">Nova conversa</button>
+        </div>
+      </div>
+    </header>
+
+    <div class="c-scroll">
+      <div class="c-col">
+
+        <div class="c-turn c-turn-user">
+          <p class="c-label">Você</p>
+          <p class="c-question">
+            Comprei um sofá numa loja online e me arrependi no dia seguinte. Posso devolver e
+            receber o dinheiro de volta?
+          </p>
+        </div>
+
+        <div class="c-turn c-turn-bot">
+          <p class="c-label">Lei RAG</p>
+          <div class="c-answer">
+            <p>
+              Sim. Compra pela internet é contratação fora do estabelecimento comercial, e o
+              art. 49 do CDC garante o direito de desistir em até 7 dias corridos a contar do
+              recebimento do produto.<span class="n">1</span>
+            </p>
+            <p>
+              A devolução deve vir com a restituição integral dos valores pagos, inclusive o
+              frete. O fornecedor não pode cobrar taxa de cancelamento nem exigir a embalagem
+              original. Se o produto tiver defeito, vale o art. 18 do CDC: 30 dias para
+              conserto e, depois disso, troca, devolução ou abatimento no preço.<span class="n">2</span>
+            </p>
+          </div>
+
+          <div class="c-notes">
+            <p class="c-notes-label">Fontes</p>
+
+            <div class="c-note" data-open="true">
+              <button type="button" class="c-note-head" aria-expanded="true">
+                <span class="c-num">1</span>
+                <span class="c-note-law">CDC · art. 49</span>
+                <span class="c-note-meta">0,842</span>
+                <svg class="c-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg>
+              </button>
+              <div class="c-note-text">
+                “O consumidor pode desistir do contrato, no prazo de 7 dias a contar de seu
+                recebimento ou da conclusão do serviço, sempre que a contratação de
+                fornecimento de produtos e serviços ocorrer fora do estabelecimento
+                comercial…”<br />
+                <a href="#">Abrir no Planalto</a>
+              </div>
+            </div>
+
+            <div class="c-note" data-open="false">
+              <button type="button" class="c-note-head" aria-expanded="false">
+                <span class="c-num">2</span>
+                <span class="c-note-law">CDC · art. 18</span>
+                <span class="c-note-meta">0,771</span>
+                <svg class="c-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg>
+              </button>
+              <div class="c-note-text">
+                “Os fornecedores de produtos de consumo duráveis ou não duráveis respondem
+                solidariamente pelos vícios de qualidade ou quantidade…”<br />
+                <a href="#">Abrir no Planalto</a>
+              </div>
+            </div>
+
+            <div class="c-note" data-open="false">
+              <button type="button" class="c-note-head" aria-expanded="false">
+                <span class="c-num">3</span>
+                <span class="c-note-law">CF/88 · art. 5º, XXXII</span>
+                <span class="c-note-meta">0,688</span>
+                <svg class="c-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg>
+              </button>
+              <div class="c-note-text">
+                “O Estado promoverá, na forma da lei, a defesa do consumidor.”<br />
+                <a href="#">Abrir no Planalto</a>
+              </div>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <div class="c-compose-wrap">
+      <div class="c-pill">
+        <input type="text" placeholder="Pergunte sobre as leis…" aria-label="Sua pergunta" />
+        <button type="button" class="c-round" aria-label="Enviar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"></path></svg>
+        </button>
+      </div>
+      <p class="c-hint"><kbd>Enter</kbd> envia · <kbd>Shift</kbd>+<kbd>Enter</kbd> quebra linha</p>
+    </div>
+  </section>
+
+</main>
+
+<script>
+  (function () {
+    var root = document.documentElement;
+
+    function setOption(name) {
+      root.dataset.option = name;
+      document.querySelectorAll('[data-pick]').forEach(function (button) {
+        button.setAttribute('aria-pressed', String(button.dataset.pick === name));
+      });
+    }
+
+    function setTheme(name) {
+      root.dataset.theme = name;
+      document.querySelectorAll('[data-theme-pick]').forEach(function (button) {
+        button.setAttribute('aria-pressed', String(button.dataset.themePick === name));
+      });
+      try { localStorage.setItem('leirag-preview-theme', name); } catch (e) {}
+    }
+
+    document.querySelectorAll('[data-pick]').forEach(function (button) {
+      button.addEventListener('click', function () { setOption(button.dataset.pick); });
+    });
+
+    document.querySelectorAll('[data-theme-pick]').forEach(function (button) {
+      button.addEventListener('click', function () { setTheme(button.dataset.themePick); });
+    });
+
+    document.addEventListener('keydown', function (event) {
+      if (event.target && /input|textarea/i.test(event.target.tagName)) return;
+      if (event.key === '1') setOption('a');
+      if (event.key === '2') setOption('b');
+      if (event.key === '3') setOption('c');
+      if (event.key === 't' || event.key === 'T') {
+        setTheme(root.dataset.theme === 'dark' ? 'light' : 'dark');
+      }
+    });
+
+    // Option C: expand/collapse a source note.
+    document.querySelectorAll('.c-note-head').forEach(function (head) {
+      head.addEventListener('click', function () {
+        var note = head.parentElement;
+        var open = note.dataset.open === 'true';
+        note.dataset.open = String(!open);
+        head.setAttribute('aria-expanded', String(!open));
+      });
+    });
+
+    // Sync initial button states with the theme applied in <head>.
+    setOption(root.dataset.option || 'a');
+    setTheme(root.dataset.theme || 'light');
+  })();
+</script>
+</body>
+</html>

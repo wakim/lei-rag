@@ -147,7 +147,8 @@ All model names, dimensions and URLs live in config (`.env`), never hard-coded.
 ```
 
 ### Request flow (`POST /api/ask`)
-1. Validate input (question non-empty, ≤ 1000 chars; history ≤ `HISTORY_TURNS` turns, each ≤ 4000 chars).
+1. Validate input (question non-empty, ≤ 1000 chars; only the last 40 history messages are read and
+   each must be ≤ 4000 chars; older messages are ignored, never rejected).
 2. **Condense** (only if history is non-empty): rewrite the follow-up into a standalone question
    using the history (non-streaming LLM call). See §7 "Conversation memory".
 3. **Article lookup:** if the standalone question names an article and a law ("art. 7º da LGPD"),
@@ -607,6 +608,9 @@ request; the server is stateless. Reload = new conversation. (Server-side tables
 `conversations`/`messages` are a later option.)
 
 Window: the server truncates to the last `HISTORY_TURNS` pairs regardless of what the client sends.
+Any history length is accepted: the server reads at most the last 40 messages (older ones are ignored
+without validation) and keeps the `HISTORY_TURNS` window. The frontend sends at most the last 20
+non-empty messages, each cut to 4,000 characters, so a long conversation never produces a 400.
 
 ### Chat call
 - `POST {OPENCODE_BASE_URL}/chat/completions`, `model=CHAT_MODEL`, `stream: true`,
@@ -1355,16 +1359,48 @@ complete.**
   *Verified 2026-11-30:* `/api/search`, `/api/ask` and the browser UI with `laws:["cdc"]` returned
   only CDC sources and six results. **Phase 8 is complete.**
 
-### Later / optional
-- Reranking (LLM-based or cross-encoder).
-- Server-side conversation storage (`conversations` / `messages` tables), history list in the UI.
-- Summarizing older turns instead of a fixed window.
-- Neighbor expansion (include adjacent articles via `GetNeighbors`).
-- Move ADCT articles to a separate `adct` law entry instead of the current `-ADCT` suffixes.
-- Accent-insensitive full-text search (`unaccent` extension + custom text search config).
-- Expanding article ranges in questions (`arts. 5 a 7`).
+### Phase 9 — Later/optional items (approved 2026-11-30)
+
+Decisions taken with the user on 2026-11-30: provider-paid verification (`make eval` and `--answers`)
+is approved for these tasks; ADCT gets a query-side alias instead of a separate law; conversations are
+kept in the browser (`localStorage`), not in server tables; rate limiting, container images, an ingest
+deletion guard and older-turn summarization are in scope. New retrieval stages are opt-in through
+config and default to off, so the default `/api/ask` behavior and eval baseline stay unchanged.
+
+- [x] **9.1 History truncation.** The API reads only the last 40 history messages (older ones ignored,
+  not validated) and keeps the `HISTORY_TURNS` window instead of returning 400 for long
+  conversations; the frontend sends at most the last 20 non-empty messages, each cut to 4,000
+  characters. *Verify:* real API: 12 messages with an invalid last role → 400 naming `history[12]`;
+  50 messages with an invalid first role plus `laws:["xyz"]` → the law 400 (old entry ignored);
+  10-message follow-up streams `meta`/`sources`/`token`/`done`. `make check`, `tsc` exit 0.
+- [ ] **9.2 Citation post-check coverage.** `citationRE` accepts multi-word short names (`Lei do
+  Inquilinato`) and `Art.`/`Arts.` in any case; article lists accept ranges (`5º a 7º`). Mirror in
+  `frontend/src/lib/citations.ts`.
+- [ ] **9.3 Accent-insensitive full-text.** Migration `00003`: `unaccent` + `pt_unaccent` config,
+  `chunks.tsv` regenerated with it; FTS queries use `pt_unaccent`. No re-embed.
+- [ ] **9.4 Article ranges.** `arts. 5 a 7 da LGPD` expands by ordinal through
+  `GetChunksByOrdinalRange`, capped at `TOP_K` articles.
+- [ ] **9.5 ADCT query alias.** `do ADCT` / `ato das disposições constitucionais transitórias` resolve
+  to CF ids with the `-ADCT` suffix.
+- [ ] **9.6 Neighbor expansion (opt-in).** `NEIGHBOR_RADIUS` (default 0) adds adjacent articles of the
+  top results through `GetNeighbors`.
+- [ ] **9.7 LLM reranking (opt-in).** `RERANK_ENABLED` (default false) reorders RRF candidates with one
+  non-streaming chat call; fallback to RRF order on failure.
+- [ ] **9.8 Browser conversation list.** Conversations persisted in `localStorage`, with a list to
+  reopen or delete them.
+- [ ] **9.9 Older-turn summarization (opt-in).** `HISTORY_SUMMARY_ENABLED` (default false) folds
+  messages beyond the window into a rolling summary carried by the client.
+- [ ] **9.10 Rate limiting (opt-in).** Per-IP token bucket on `/api/ask` and `/api/search`
+  (`RATE_LIMIT_PER_MINUTE`, default 0 = off).
+- [ ] **9.11 Ingest deletion guard.** `ingest` aborts a law whose sync would delete more than
+  `--max-delete-ratio` of its stored chunks.
+- [ ] **9.12 Container images.** Containerfiles for the API and frontend and Compose services.
+
+### Later / optional (not scheduled)
+- Cross-encoder reranking (needs a reranker endpoint or a local runtime outside PLAN §2).
+- Server-side conversation storage (`conversations` / `messages` tables); needs authentication first.
+- Move ADCT articles to a separate `adct` law entry (re-embeds every ADCT chunk).
 - More laws via Senado Dados Abertos API; scheduled re-ingest.
-- Rate limiting; container images for API and frontend.
 
 ---
 
