@@ -3,9 +3,10 @@ package rag
 import "sort"
 
 const (
-	MatchVector = "vector"
-	MatchFTS    = "fts"
-	MatchBoth   = "both"
+	MatchVector  = "vector"
+	MatchFTS     = "fts"
+	MatchBoth    = "both"
+	MatchArticle = "article"
 )
 
 type rankedResult struct {
@@ -18,8 +19,8 @@ type rankedResult struct {
 // Each input is already in rank order and a chunk contributes at most once per
 // ranking. Fused scores determine ordering only: Result.Score remains the
 // vector cosine score, and an FTS-only chunk keeps zero because it has no vector
-// score. Match distinguishes that zero from a real vector score. The inputs are
-// not modified.
+// score. Match distinguishes that zero from a real vector score (MatchFTS and
+// MatchArticle). The inputs are not modified.
 //
 // RRF favors chunks present in both lists, so a unique top vector hit can fall
 // outside topK. The best vector candidate is therefore guaranteed a slot: if it

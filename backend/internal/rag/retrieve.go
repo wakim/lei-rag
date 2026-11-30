@@ -12,8 +12,8 @@ import (
 	pgvector "github.com/pgvector/pgvector-go"
 )
 
-// Options selects the optional retrieval stages. Instruction and FTS are
-// implemented; ArticleLookup remains off until its later task lands.
+// Options selects the optional retrieval stages. ArticleLookup resolves
+// explicit references such as "art. 49 do CDC" directly from the database.
 type Options struct {
 	Instruction   bool
 	FTS           bool
@@ -40,10 +40,12 @@ type Result struct {
 // Retriever embeds a question and retrieves candidate chunks with the sqlc
 // SearchChunks and SearchChunksFTS queries. MinScore filters vector candidates
 // only; reciprocal rank fusion orders the hybrid result without comparing its
-// rank scores to MinScore.
+// rank scores to MinScore. Laws is the article-lookup catalog built at startup
+// from the database rows plus the project catalog's aliases.
 type Retriever struct {
 	embedder           llm.Embedder
 	queries            *store.Queries
+	laws               []LawRef
 	topK               int
 	minScore           float64
 	queryInstruction   string
@@ -62,6 +64,7 @@ func NewRetriever(
 	queryInstruction string,
 	retrieveCandidates int,
 	rrfK int,
+	laws []LawRef,
 ) (*Retriever, error) {
 	if embedder == nil {
 		return nil, fmt.Errorf("embedder is nil")
@@ -84,6 +87,7 @@ func NewRetriever(
 	return &Retriever{
 		embedder:           embedder,
 		queries:            queries,
+		laws:               laws,
 		topK:               topK,
 		minScore:           minScore,
 		queryInstruction:   queryInstruction,
@@ -92,20 +96,27 @@ func NewRetriever(
 	}, nil
 }
 
-// Retrieve embeds question and retrieves chunks. With FTS enabled, vector and
-// full-text searches run in parallel with RetrieveCandidates rows each, then
-// MergeRRF caps the result at TopK. MinScore applies only to vector candidates.
-// If no vector candidate passes and there are no direct article hits (article
-// lookup is still off), the empty result triggers the planned not-found guard.
-// An empty question is an error; ArticleLookup is rejected rather than ignored.
+// Retrieve embeds question and retrieves chunks. With ArticleLookup enabled,
+// explicit article references are fetched first and bypass MinScore. With FTS
+// enabled, vector and full-text searches run in parallel with
+// RetrieveCandidates rows each, then MergeRRF caps the result at TopK.
+// MinScore applies only to vector candidates. The not-found guard triggers only
+// when there is no direct article hit and no vector candidate passes. An empty
+// question is an error.
 func (r *Retriever) Retrieve(ctx context.Context, question string, opts Options) ([]Result, error) {
-	if opts.ArticleLookup {
-		return nil, fmt.Errorf("article lookup ainda não implementado")
-	}
-
 	question = strings.TrimSpace(question)
 	if question == "" {
 		return nil, fmt.Errorf("pergunta vazia")
+	}
+
+	var direct []Result
+	if opts.ArticleLookup {
+		refs := FindArticleRefs(question, r.laws)
+		var err error
+		direct, err = r.lookupArticles(ctx, refs)
+		if err != nil {
+			return nil, fmt.Errorf("consulta direta de artigos: %w", err)
+		}
 	}
 
 	embeddingInput := question
@@ -118,10 +129,11 @@ func (r *Retriever) Retrieve(ctx context.Context, question string, opts Options)
 		if err != nil {
 			return nil, fmt.Errorf("recuperação vetorial: %w", err)
 		}
-		if len(results) == 0 {
+		if len(results) == 0 && len(direct) == 0 {
 			return []Result{}, nil
 		}
-		return MergeRRF(results, nil, r.rrfK, r.topK), nil
+		fused := MergeRRF(results, nil, r.rrfK, r.topK)
+		return mergeDirectHits(direct, fused, r.topK), nil
 	}
 
 	type searchOutcome struct {
@@ -147,10 +159,89 @@ func (r *Retriever) Retrieve(ctx context.Context, question string, opts Options)
 	if ftsOutcome.err != nil {
 		return nil, fmt.Errorf("recuperação full-text: %w", ftsOutcome.err)
 	}
-	if len(vectorOutcome.results) == 0 {
+	if len(vectorOutcome.results) == 0 && len(direct) == 0 {
 		return []Result{}, nil
 	}
-	return MergeRRF(vectorOutcome.results, ftsOutcome.results, r.rrfK, r.topK), nil
+	fused := MergeRRF(vectorOutcome.results, ftsOutcome.results, r.rrfK, r.topK)
+	return mergeDirectHits(direct, fused, r.topK), nil
+}
+
+// lookupArticles fetches every part of each directly referenced article. A
+// direct hit has no vector score, so it keeps zero and MatchArticle marks the
+// absence of a cosine score, following the FTS-only precedent.
+func (r *Retriever) lookupArticles(ctx context.Context, refs []ArticleRef) ([]Result, error) {
+	if len(refs) == 0 {
+		return nil, nil
+	}
+	results := make([]Result, 0, len(refs))
+	seen := make(map[int64]struct{}, len(refs))
+	for _, ref := range refs {
+		rows, err := r.queries.GetChunksByArticle(ctx, store.GetChunksByArticleParams{
+			LawID:   ref.LawID,
+			Article: ref.Article,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("buscar %s/%s: %w", ref.LawSlug, ref.Article, err)
+		}
+		for _, row := range rows {
+			if _, duplicate := seen[row.ID]; duplicate {
+				continue
+			}
+			seen[row.ID] = struct{}{}
+			results = append(results, Result{
+				ID:           row.ID,
+				LawSlug:      ref.LawSlug,
+				LawShortName: ref.LawShortName,
+				Article:      row.Article,
+				Part:         row.Part,
+				Path:         row.Path,
+				Score:        0,
+				Content:      row.Content,
+				URL:          ref.LawURL,
+				Match:        MatchArticle,
+			})
+		}
+	}
+	return results, nil
+}
+
+// mergeDirectHits puts direct article hits ahead of the fused list, keeps one
+// entry per chunk, and caps the total at topK. When a direct hit also appears in
+// the fused list, the fused entry wins so its vector score and match survive.
+func mergeDirectHits(direct, fused []Result, topK int) []Result {
+	if len(direct) == 0 {
+		return fused
+	}
+	fusedByID := make(map[int64]Result, len(fused))
+	for _, result := range fused {
+		fusedByID[result.ID] = result
+	}
+	merged := make([]Result, 0, topK)
+	seen := make(map[int64]struct{}, len(direct)+len(fused))
+	for _, result := range direct {
+		if _, duplicate := seen[result.ID]; duplicate {
+			continue
+		}
+		seen[result.ID] = struct{}{}
+		if enriched, ok := fusedByID[result.ID]; ok {
+			result = enriched
+		}
+		merged = append(merged, result)
+		if len(merged) == topK {
+			return merged
+		}
+	}
+	for _, result := range fused {
+		if _, duplicate := seen[result.ID]; duplicate {
+			continue
+		}
+		seen[result.ID] = struct{}{}
+		merged = append(merged, result)
+		if len(merged) == topK {
+			break
+		}
+	}
+	return merged
 }
 
 func (r *Retriever) searchVector(ctx context.Context, embeddingInput string) ([]Result, error) {
@@ -219,8 +310,8 @@ func (r *Retriever) searchFTS(ctx context.Context, question string) ([]Result, e
 }
 
 // Search preserves the interface used by the existing API and search command,
-// enabling query instruction and hybrid retrieval by default. Call Retrieve
-// with explicit Options when comparing retrieval stages.
+// enabling query instruction, hybrid retrieval and article lookup by default.
+// Call Retrieve with explicit Options when comparing retrieval stages.
 func (r *Retriever) Search(ctx context.Context, question string) ([]Result, error) {
-	return r.Retrieve(ctx, question, Options{Instruction: true, FTS: true})
+	return r.Retrieve(ctx, question, Options{Instruction: true, FTS: true, ArticleLookup: true})
 }

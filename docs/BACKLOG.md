@@ -12,14 +12,14 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 7 complete (7.1 citation post-check, 7.2 answer mode, 7.3 tuning)
-- **PLAN checklist:** 38 complete, 3 open (41 total: 4.6, 8.1, 8.2)
-- **Next task:** 4.6 Article lookup; not started (explicitly out of scope of 7.3)
+- **Current phase:** Phase 4 complete (4.6 article lookup); Phase 7 complete
+- **PLAN checklist:** 39 complete, 2 open (41 total: 8.1, 8.2)
+- **Next task:** 8.1 API law filters; not started
 - **In progress:** None
 - **Blocked:** None
-- **Branch:** `phase-7/tuning` (created from `main` at `8bbeea8`; merged to `main` by fast-forward)
+- **Branch:** `phase-4/article-lookup` (created from `main` at `5ba3d53`; merged to `main` by fast-forward)
 - **Container runtime:** Podman 6.1.4
-- **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (stopped after the Phase 7.3 eval; `rag_pgdata` preserved)
+- **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (stopped after the P4.6 eval; `rag_pgdata` preserved)
 - **Compose file:** `compose.yaml`
 - **Persistent volume:** `rag_pgdata`
 - **Local tooling:** No system-wide Go install; checks use the portable Go 1.27.4 toolchain at
@@ -94,6 +94,7 @@ fingerprints for ids, content hashes and embedding vectors (see P3.2).
 | P4.2 | Done | Retriever + `cmd/eval` | Reconciled `Retrieve(ctx, question, opts)` with `Options{Instruction, FTS, ArticleLookup}` (all off), added `--query` and the three disabled-step flags, deduplicated metric ranks by law/article using the best part, and printed per-question ranks. Current real-provider eval: Hit@1 0.9167, Hit@3 0.9583, Hit@6 0.9583, MRR 0.9375; target met. One CC Art. 389 miss and four no-answer false positives were recorded without tuning. Portable Go checks and `git diff --check` pass; evidence is in `EVAL_LOG.md`. |
 | P4.4 | Done | Query instruction | `Retrieve` applies the exact config-driven `Instruct: …\nQuery: …` prefix only when requested and non-empty; `Search`, API wiring and default eval enable it, while `--no-instruction` disables it. Controlled real-provider eval: on → Hit@1 0.9167, Hit@3/6 1.0000, MRR 0.9514, zero misses; off → 0.9167/0.9583/0.9583/0.9375, one CC Art. 389 miss. Both rounds retained four no-answer false positives. Empty config was observed to force `instruction=off`; FTS/article lookup stayed off. Static checks pass; full evidence is below and in `EVAL_LOG.md`. |
 | P4.5 | Done | Hybrid (FTS + RRF) | Added pure `MergeRRF`, parallel vector/FTS candidates from config, internal `match`, vector-only `MIN_SCORE`, default hybrid `Search`/eval and effective `--no-fts`. Real-provider hybrid: 0.6667/0.8333/1.0000, MRR 0.7583, zero misses; no-FTS: 0.9167/0.9583/1.0000, MRR 0.9479, zero misses. Both retained four no-answer false positives. Hybrid met Hit@6 but regressed early-rank metrics; no tuning was made. Static checks pass; full evidence is below and in `EVAL_LOG.md`. |
+| P4.6 | Done | Article lookup | `internal/rag/articleref.go` recognizes explicit references, matches the law by slug/short name/alias (longest, case- and accent-insensitive), normalizes numbers with `lawref`, and fetches `GetChunksByArticle` results first, deduplicated and capped at `TOP_K`. Lookup on vs off: single-turn Hit@1 0.7917 → 0.8333, Hit@3 0.9583 → 1.0000, Hit@6 1.0000, MRR 0.8764 → 0.9097; follow-ups unchanged; 4/4 abstentions, one fallback both times; only CC Art. 389 changed rank (5 → 1). All seven §7 examples verified through `cmd/eval --query`; `MIN_SCORE=0.99` proved direct hits bypass the filter and `--no-article-lookup` disables them. Details in `EVAL_LOG.md`. |
 | P4.7 | Done | Calibrate `MIN_SCORE` | Printed the best vector score of all 24 answerable and 4 no-answer single-turn questions during 7.3: answerable 0.7071–0.8920, no-answer 0.4914–0.6676. Persisted `MIN_SCORE=0.68` in `.env.example` and `config.go`; full table and reasoning in `EVAL_LOG.md`. |
 
 **Phase exit:** Baseline evaluation runs with a target of Hit@6 ≥ 0.8. **Revalidated on 2026-11-29:**
@@ -102,6 +103,9 @@ vector-only Hit@6 was 0.9583 (23/24); query instruction raised it to 1.0000 (24/
 misses, but lowered Hit@1 to 0.6667, Hit@3 to 0.8333 and MRR to 0.7583; the same-task no-FTS run
 scored 0.9167/0.9583/1.0000 with MRR 0.9479. Both rounds retained four no-answer false positives.
 The controlled comparison and complete outputs are recorded in `EVAL_LOG.md` and below.
+**Revalidated on 2026-11-30 after 4.6:** the final setup (instruction + hybrid + lookup,
+`MIN_SCORE=0.68`) reaches Hit@6 1.0000 and Hit@3 1.0000 on single-turn questions and Hit@6 1.0000 on
+follow-ups. Phase 4 is complete.
 
 ---
 
@@ -181,6 +185,76 @@ console errors. Phase 6 is complete.
 ---
 
 ## Recent progress
+
+- **2026-11-30 — PLAN task 4.6 verification complete (article lookup):**
+  - **Baseline and scope:** clean `main` and `origin/main` both pointed at
+    `5ba3d53db11b4df4d4139091c1b3fa888aa204d5`. Work used the new branch `phase-4/article-lookup`.
+    Added `backend/internal/rag/articleref.go`; changed `backend/internal/rag/retrieve.go`,
+    `backend/internal/rag/rrf.go`, `backend/cmd/api/main.go`, `backend/cmd/eval/main.go`,
+    `backend/cmd/eval/answers.go`, `backend/cmd/search/main.go` and the three documentation files.
+    Prompt, models, `EMBED_MODEL`, `EMBED_DIMS`, embed text/chunking, schema, migrations, SQL, CORS,
+    frontend, `backend/eval/questions.yaml`, `backend/data/laws.yaml`, `TOP_K`, `MIN_SCORE`,
+    `RETRIEVE_CANDIDATES` and `RRF_K` were untouched, and `.env` was not edited. Tasks 7.x, 8.1 and
+    8.2 were not started.
+  - **Implementation:** the pure `FindArticleRefs` lowercases and removes accents, finds
+    `art.`/`arts.`/`artigo`/`artigos` plus one or more numbers (`,` or ` e ` separators, optional
+    `º`/`o`/`°` and `-x` suffix), requires a law right after the numbers through `do|da|de|na|no`, and
+    takes the longest of every slug, short name and alias. Each number goes through
+    `lawref.NormalizeArticle`; references without a recognized law are ignored. `Retrieve` runs the
+    lookup on the standalone question before embedding, fetches every part with `GetChunksByArticle`,
+    and puts those chunks ahead of the RRF list, deduplicated by chunk id and capped at `TOP_K`.
+    Direct hits bypass `MIN_SCORE` and count as retrieval; the not-found guard still needs no direct
+    hit and an empty vector list. A direct-only result uses `score=0` and the internal
+    `match=article` (the FTS-only precedent); the seven-field `sources` contract is unchanged.
+    `Search` enables lookup, and `cmd/api`, `cmd/eval` and `cmd/search` load `ListLaws` at startup.
+    `cmd/eval` enables lookup by default, `--no-article-lookup` disables it, and the `Etapas:` line
+    prints the effective state.
+  - **Unexpected data state and decision:** the local `.env` still pins `MIN_SCORE=0.35` (not edited),
+    so the literal baseline command printed the old 0.3500 configuration and its 7.2-era metrics. The
+    stated baseline was reproduced with a process-only `MIN_SCORE=0.68` override. Also, the database's
+    `laws.aliases` column is empty because `UpsertLaw` writes only identity fields, so `ListLaws` alone
+    could not match `constituição` or `código civil`. Per the task's no-SQL rule, the commands keep
+    `ListLaws` for law ids/slugs and merge aliases and the law page URL from the existing
+    `data/laws.yaml` by slug; no alias was invented and the file was not edited. This reconciliation is
+    recorded in PLAN §5/§7/§15.
+  - **Runs (real provider, PostgreSQL 19 + pgvector 0.8.7, 8 laws, 4,304 chunks):** from `backend/`
+    with portable Go 1.27.4 and process-only `CHAT_MODEL=hy4-flash` / `CONDENSE_MODEL=hy4-flash`
+    because the configured `hy4-flash-free` still returns HTTP 410. Logs are under
+    `C:\Users\wakim\AppData\Local\Temp\opencode\` (`p46-baseline-068.log`, `p46-lookup-on.log`,
+    `p46-lookup-off.log`, `p46-examples-2.log`, `p46-lookup-bypass.log`, `p46-dedup.log`,
+    `p46-search.log`, `p46-api.log`).
+
+    | Command | Observed | Exit |
+    |---|---|---:|
+    | `MIN_SCORE=0.68 go run ./cmd/eval` (baseline / lookup off) | single 0,7917 / 0,9583 / 1,0000, MRR 0,8764; follow 0,6000 / 1,0000 / 1,0000, MRR 0,7667; 4/4 abstentions; 1 fallback | 0 |
+    | `MIN_SCORE=0.68 go run ./cmd/eval` (lookup on) | single 0,8333 / 1,0000 / 1,0000, MRR 0,9097; follow 0,6000 / 1,0000 / 1,0000, MRR 0,7667; 4/4 abstentions; 1 fallback; only Q12 CC Art. 389 5 → 1 | 0 |
+    | `go run ./cmd/eval --query "<7 §7 examples>"` | direct hits first, deduplicated, ≤ 6 entries; `o art. 5 fala de quê?` no direct; `art. 49 da lei xyz` empty | 0 each |
+    | `MIN_SCORE=0.99 go run ./cmd/eval --query "artigo 7º da LGPD"` | LGPD Art. 7 first as `match=article` despite no vector candidate | 0 |
+    | `MIN_SCORE=0.99 go run ./cmd/eval --no-article-lookup --query "artigo 7º da LGPD"` | empty retrieval (`article_lookup=off`) | 0 |
+    | `go run ./cmd/search "o que diz o art. 49 do CDC?"` | CDC Art. 49 first with `match=article` and the law page URL | 0 |
+    | `POST /api/search` (process on `:8089`) with the same question | HTTP 200; six seven-field results; CDC Art. 49 first with `score: 0` and the law page URL | 0 |
+
+  - **Static verification:** from `backend/` with portable Go 1.27.4 and GNU Make 4.4.1:
+
+    | Command | Observed output | Exit code |
+    |---|---|---:|
+    | `gofmt -l .` | no output | 0 |
+    | `go vet ./...` | no output | 0 |
+    | `go build ./...` | no output | 0 |
+    | `make check` | `go vet ./...`, `go build ./...` (gofmt silent) | 0 |
+    | `git diff --check` | no output | 0 |
+
+  - **Limitations:** ranges such as `arts. 5 a 7` are not expanded, and because the law name is not
+    adjacent to the listed number the whole reference is ignored. Aliases must be contiguous, so
+    `art. 9º da Lei nº 8.245/1991` does not match `lei 8.245` (that question was already rank 1). A
+    direct-only source points to the law page, not an article anchor, matching the inherited
+    `source_url` limitation. `laws.aliases` remains empty in the database until an ingest/query change
+    is approved. `--answers` was not run, per the task's cost rule.
+  - **Cleanup and isolation:** PostgreSQL was stopped with `podman compose -f compose.yaml down`;
+    `rag_pgdata` was preserved. No automated test, fixture, fake, `go test`, `make test`, re-embed,
+    migration, schema/SQL change, prompt/model change or `--answers` run was made.
+  - **Result:** PLAN checklist is **39 complete, 2 open (41 total)**. Task 4.6 is complete and Phase 4
+    is complete. The next unchecked task is **8.1 API law filters**, which was not started.
 
 - **2026-11-30 — PLAN tasks 7.3 (tuning) and 4.7 (MIN_SCORE calibration) verification complete:**
   - **Baseline and scope:** clean `main` and `origin/main` both pointed at

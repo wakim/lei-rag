@@ -22,18 +22,14 @@ type citationPair struct {
 // citation short name (as used in answers and in Result.LawShortName).
 type lawCatalog map[string]string
 
-// loadLawCatalog reads the project law catalog; answer mode uses it to resolve
-// the eval dataset's slugs without creating aliases.
-func loadLawCatalog(path string) (lawCatalog, error) {
-	laws, err := planalto.LoadLaws(path)
-	if err != nil {
-		return nil, err
-	}
+// newLawCatalog maps catalog slugs to citation short names; answer mode uses it
+// to resolve the eval dataset's expectations without creating aliases.
+func newLawCatalog(laws []planalto.Law) lawCatalog {
 	catalog := make(lawCatalog, len(laws))
 	for _, law := range laws {
 		catalog[strings.ToLower(strings.TrimSpace(law.Slug))] = law.ShortName
 	}
-	return catalog, nil
+	return catalog
 }
 
 // validateExpectedLaws rejects an eval question whose law slug is not in the

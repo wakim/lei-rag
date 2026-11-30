@@ -870,3 +870,90 @@ No invalid citation was produced, so the invalid-pair path remains unobserved en
 (validity, no-citation count, recall, not-found) while the four no-answer questions now abstain before
 generation. Phase 7.3 and task 4.7 are complete. Phase 7 is complete; the next task is 4.6 Article
 lookup, which was explicitly out of scope here and has not been started.
+
+---
+
+## 2026-11-30 — P4.6 article lookup
+
+**Change evaluated:** implemented §7 step 4. `FindArticleRefs` recognizes explicit article
+references (`art.`/`arts.`/`artigo`/`artigos` + one or more numbers, optional ordinal and letter
+suffix) and resolves the named law by slug, short name or alias, lowercased and unaccented, taking the
+longest match. Each reference is fetched with `GetChunksByArticle`, normalized through
+`lawref.NormalizeArticle`, put ahead of the RRF list, deduplicated by chunk id and capped at `TOP_K`.
+A direct hit bypasses `MIN_SCORE`; the not-found guard still requires no direct hit **and** an empty
+vector list. Direct-only chunks use `score=0` and the internal `match=article`, following the FTS-only
+precedent; the seven-field HTTP source shape is unchanged. Prompt, models, `EMBED_MODEL`,
+`EMBED_DIMS`, embed text/chunking, schema, migrations, SQL, CORS, frontend, `questions.yaml`, `laws.yaml`,
+`TOP_K`, `MIN_SCORE`, `RETRIEVE_CANDIDATES` and `RRF_K` were not changed.
+
+**Reconciliation:** `laws.aliases` is empty in the database because ingest only writes law identity
+fields. The commands keep using `ListLaws` for law ids/slugs and complete aliases (and the law page URL)
+from the existing project catalog by slug. No alias was invented and `laws.yaml` was not edited.
+`cmd/eval` enables lookup by default and `--no-article-lookup` disables it; the printed stage line shows
+the effective state.
+
+**Config:** `EMBED_MODEL=qwen3-embedding-8b`, `EMBED_DIMS=1024`, `TOP_K=6`, `MIN_SCORE=0.68`,
+`RETRIEVE_CANDIDATES=20`, `RRF_K=60`, instruction on, FTS on, condense on; `CHAT_MODEL=hy4-flash` and
+`CONDENSE_MODEL=hy4-flash` process-only overrides (configured `hy4-flash-free` returns HTTP 410). The
+local `.env` still pins `MIN_SCORE=0.35`; it was not edited, so 0.68 was passed as a process-only
+override to reproduce the committed baseline.
+
+**Runs:** from `backend/`, portable Go 1.27.4, real provider, PostgreSQL 19 + pgvector 0.8.7 (8 laws,
+4,304 chunks), all exit 0:
+
+```bash
+CHAT_MODEL=hy4-flash CONDENSE_MODEL=hy4-flash MIN_SCORE=0.68 go run ./cmd/eval
+CHAT_MODEL=hy4-flash CONDENSE_MODEL=hy4-flash MIN_SCORE=0.68 go run ./cmd/eval --no-article-lookup
+```
+
+Logs: `p46-lookup-on.log` and `p46-lookup-off.log` under
+`C:\Users\wakim\AppData\Local\Temp\opencode\`.
+
+### Lookup on vs off
+
+| Set / measure | lookup off | lookup on |
+|---|---:|---:|
+| single-turn Hit@1 | 0.7917 (19/24) | **0.8333 (20/24)** |
+| single-turn Hit@3 | 0.9583 (23/24) | **1.0000 (24/24)** |
+| single-turn Hit@6 | 1.0000 (24/24) | 1.0000 (24/24) |
+| single-turn MRR | 0.8764 | **0.9097** |
+| single-turn no-answer abstentions | 4/4 | 4/4 |
+| single-turn no-answer false positives | 0/4 | 0/4 |
+| follow-up Hit@1 | 0.6000 (3/5) | 0.6000 (3/5) |
+| follow-up Hit@3 | 1.0000 (5/5) | 1.0000 (5/5) |
+| follow-up Hit@6 | 1.0000 (5/5) | 1.0000 (5/5) |
+| follow-up MRR | 0.7667 | 0.7667 |
+| answerable misses | 0 | 0 |
+| condense fallbacks | 1/5 | 1/5 |
+
+Only one rank changed in the whole set: `O que o art. 389 do Código Civil prevê para quem não cumpre a
+obrigação?` moved from rank 5 to rank 1, because the explicit reference now resolves `cc / Art. 389`
+directly. The other explicit-reference questions were already at rank 1 (CDC Art. 6, CP Art. 121) or did
+not name a recognizable law adjacent to the numbers (`art. 5º` after "Constituição Federal", and
+`Lei nº 8.245/1991`, whose alias `lei 8.245` is not contiguous because of `nº`). No metric regressed.
+All four no-answer questions contain no explicit reference, so lookup does not change their behavior.
+
+### §7 example table (manual `cmd/eval --query`, real provider)
+
+| Input | Observed |
+|---|---|
+| `o que diz o art. 49 do CDC?` | CDC Art. 49 first (`match=article`), then 5 fused results; 6 total |
+| `artigo 7º da LGPD` | LGPD Art. 7 at rank 1. Its vector cosine also passed `MIN_SCORE`, so the merged entry kept `match=vector`; with `MIN_SCORE=0.99` it still appears first as `match=article` |
+| `arts. 5º e 6º da Constituição` | CF Art. 5 parts 1–3 and CF Art. 6 first (all `match=article`), then 2 FTS results; 6 total |
+| `art. 1.228 do código civil` | CC Art. 1228 first (`match=article`) |
+| `art. 59-A da CLT` | CLT Art. 59-A first (`match=article`) |
+| `o art. 5 fala de quê?` | no law named → no direct hit; ordinary vector result CF Art. 5 |
+| `art. 49 da lei xyz` | unknown law → no direct hit and empty retrieval with `MIN_SCORE=0.68` (not-found) |
+
+The `MIN_SCORE=0.99` check confirmed that a direct hit counts even when no vector candidate passes:
+lookup on returned LGPD Art. 7 first as `match=article`; the same question with `--no-article-lookup`
+returned an empty list. A repeated reference (`art. 49 do CDC, art. 49 do CDC`) returned CDC Art. 49
+once, confirming chunk-id deduplication. `cmd/search` also returned CDC Art. 49 first with its law-page URL, and the
+multi-article case produced exactly `TOP_K=6` entries with no duplicate chunk id.
+
+**Decision:** keep article lookup enabled by default (`Search` and `cmd/eval`), with
+`--no-article-lookup` as the comparison switch. It fixes the only relevant explicit-reference miss and
+is neutral elsewhere. Limitations recorded: ranges such as `arts. 5 a 7` are not expanded (the law name
+is not adjacent, so the reference is ignored); aliases must be contiguous (`Lei nº 8.245/1991` does not
+match `lei 8.245`); and `laws.aliases` remains unpopulated in the database until an ingest/query change
+is approved.

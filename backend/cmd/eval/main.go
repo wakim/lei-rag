@@ -13,6 +13,7 @@ import (
 	"leirag/internal/config"
 	"leirag/internal/lawref"
 	"leirag/internal/llm"
+	"leirag/internal/planalto"
 	"leirag/internal/rag"
 	"leirag/internal/store"
 
@@ -68,13 +69,14 @@ type articleKey struct {
 }
 
 type runOptions struct {
-	questionsPath string
-	query         string
-	queryMode     bool
-	noInstruction bool
-	noFTS         bool
-	noCondense    bool
-	answers       bool
+	questionsPath   string
+	query           string
+	queryMode       bool
+	noInstruction   bool
+	noFTS           bool
+	noArticleLookup bool
+	noCondense      bool
+	answers         bool
 }
 
 func main() {
@@ -83,11 +85,9 @@ func main() {
 	flag.StringVar(&opts.query, "query", "", "inspeciona os chunks recuperados para uma pergunta")
 	flag.BoolVar(&opts.noInstruction, "no-instruction", false, "desativa a instrução nas embeddings da pergunta")
 	flag.BoolVar(&opts.noFTS, "no-fts", false, "desativa a busca full-text e a fusão híbrida")
+	flag.BoolVar(&opts.noArticleLookup, "no-article-lookup", false, "desativa a consulta direta de referências explícitas a artigos")
 	flag.BoolVar(&opts.noCondense, "no-condense", false, "follow-ups: recupera com a pergunta original, sem reescrever")
 	flag.BoolVar(&opts.answers, "answers", false, "gera respostas com o chat e reporta validade das citações, recall e not-found")
-	// Article lookup remains accepted as a compatibility flag but stays off
-	// until its later task is implemented.
-	flag.Bool("no-article-lookup", false, "article lookup permanece off (etapa ainda não implementada)")
 	flag.Usage = func() {
 		fmt.Fprintln(os.Stderr, "Uso: eval [opções]")
 		flag.PrintDefaults()
@@ -134,14 +134,17 @@ func run(ctx context.Context, opts runOptions) error {
 		}
 	}
 
-	// Answer mode resolves the dataset's law slugs through the project catalog
-	// before any provider call, so a typo cannot skew citation recall.
+	// The project catalog supplies article-lookup aliases and the law page URL;
+	// law ids and slugs come from the database. In answer mode it also resolves
+	// the dataset's law slugs before any provider call, so a typo cannot skew
+	// citation recall.
+	catalogLaws, err := planalto.LoadLaws(cfg.LawsFile)
+	if err != nil {
+		return err
+	}
 	var catalog lawCatalog
 	if opts.answers {
-		catalog, err = loadLawCatalog(cfg.LawsFile)
-		if err != nil {
-			return err
-		}
+		catalog = newLawCatalog(catalogLaws)
 		if err := validateExpectedLaws(questions, catalog); err != nil {
 			return err
 		}
@@ -160,17 +163,26 @@ func run(ctx context.Context, opts runOptions) error {
 	if err != nil {
 		return err
 	}
+	queries := store.New(pool)
+	lawRows, err := queries.ListLaws(ctx)
+	if err != nil {
+		return fmt.Errorf("carregar catálogo de leis: %w", err)
+	}
 	retriever, err := rag.NewRetriever(
-		embedder, store.New(pool), cfg.TopK, cfg.MinScore, cfg.EmbedQueryInstruction,
-		cfg.RetrieveCandidates, cfg.RRFK,
+		embedder, queries, cfg.TopK, cfg.MinScore, cfg.EmbedQueryInstruction,
+		cfg.RetrieveCandidates, cfg.RRFK, rag.LawRefs(lawRows, catalogLaws),
 	)
 	if err != nil {
 		return err
 	}
-	retrievalOptions := rag.Options{Instruction: !opts.noInstruction, FTS: !opts.noFTS}
+	retrievalOptions := rag.Options{
+		Instruction:   !opts.noInstruction,
+		FTS:           !opts.noFTS,
+		ArticleLookup: !opts.noArticleLookup,
+	}
 	instructionEnabled := retrievalOptions.Instruction && strings.TrimSpace(cfg.EmbedQueryInstruction) != ""
 	condenseEnabled := !opts.noCondense
-	printRetrievalConfig(cfg, instructionEnabled, retrievalOptions.FTS, condenseEnabled)
+	printRetrievalConfig(cfg, instructionEnabled, retrievalOptions.FTS, retrievalOptions.ArticleLookup, condenseEnabled)
 	if opts.answers {
 		fmt.Printf("Respostas: CHAT_MODEL=%s, CONDENSE_MODEL=%s, prompt e histórico do /api/ask, HISTORY_TURNS=%d\n\n",
 			cfg.ChatModel, cfg.CondenseModel, cfg.HistoryTurns)
@@ -259,7 +271,7 @@ func run(ctx context.Context, opts runOptions) error {
 	return nil
 }
 
-func printRetrievalConfig(cfg config.Config, instructionEnabled, ftsEnabled, condenseEnabled bool) {
+func printRetrievalConfig(cfg config.Config, instructionEnabled, ftsEnabled, lookupEnabled, condenseEnabled bool) {
 	fmt.Printf("Configuração: EMBED_MODEL=%s, EMBED_DIMS=%d, TOP_K=%d, MIN_SCORE=%s, RETRIEVE_CANDIDATES=%d, RRF_K=%d\n",
 		cfg.EmbedModel, cfg.EmbedDims, cfg.TopK, decimal(cfg.MinScore), cfg.RetrieveCandidates, cfg.RRFK)
 	instruction := "off"
@@ -270,11 +282,15 @@ func printRetrievalConfig(cfg config.Config, instructionEnabled, ftsEnabled, con
 	if ftsEnabled {
 		fts = "on"
 	}
+	lookup := "off"
+	if lookupEnabled {
+		lookup = "on"
+	}
 	condense := "off"
 	if condenseEnabled {
 		condense = "on"
 	}
-	fmt.Printf("Etapas: instruction=%s, fts=%s, article_lookup=off, condense=%s\n", instruction, fts, condense)
+	fmt.Printf("Etapas: instruction=%s, fts=%s, article_lookup=%s, condense=%s\n", instruction, fts, lookup, condense)
 	fmt.Println()
 }
 
@@ -567,9 +583,10 @@ func preview(content string) string {
 	return string(runes[:previewRunes]) + "…"
 }
 
-// vectorScore makes the absence of a vector score explicit for FTS-only hits.
+// vectorScore makes the absence of a vector score explicit for FTS-only and
+// direct article hits.
 func vectorScore(score float64, match string) string {
-	if match == rag.MatchFTS {
+	if match == rag.MatchFTS || match == rag.MatchArticle {
 		return "não disponível"
 	}
 	return decimal(score)

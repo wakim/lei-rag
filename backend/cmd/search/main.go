@@ -11,6 +11,7 @@ import (
 
 	"leirag/internal/config"
 	"leirag/internal/llm"
+	"leirag/internal/planalto"
 	"leirag/internal/rag"
 	"leirag/internal/store"
 )
@@ -66,9 +67,18 @@ func run(ctx context.Context, question string) error {
 	if err != nil {
 		return err
 	}
+	queries := store.New(pool)
+	lawRows, err := queries.ListLaws(ctx)
+	if err != nil {
+		return fmt.Errorf("carregar catálogo de leis: %w", err)
+	}
+	catalog, err := planalto.LoadLaws(cfg.LawsFile)
+	if err != nil {
+		return fmt.Errorf("carregar catálogo de leis: %w", err)
+	}
 	retriever, err := rag.NewRetriever(
-		embedder, store.New(pool), cfg.TopK, cfg.MinScore, cfg.EmbedQueryInstruction,
-		cfg.RetrieveCandidates, cfg.RRFK,
+		embedder, queries, cfg.TopK, cfg.MinScore, cfg.EmbedQueryInstruction,
+		cfg.RetrieveCandidates, cfg.RRFK, rag.LawRefs(lawRows, catalog),
 	)
 	if err != nil {
 		return err
@@ -103,9 +113,10 @@ func printResults(question string, results []rag.Result) {
 	}
 }
 
-// vectorScore makes the absence of a vector score explicit for FTS-only hits.
+// vectorScore makes the absence of a vector score explicit for FTS-only and
+// direct article hits.
 func vectorScore(score float64, match string) string {
-	if match == rag.MatchFTS {
+	if match == rag.MatchFTS || match == rag.MatchArticle {
 		return "não disponível"
 	}
 	return portugueseScore(score)

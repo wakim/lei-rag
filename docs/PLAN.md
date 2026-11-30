@@ -316,9 +316,15 @@ produce the same byte sequence.
 - `SearchChunksFTS(query text, k)` — OR-query over the question's words (see note below), rank with
   `ts_rank_cd`, filter `tsv @@ query`.
 - `GetChunksByArticle(law_id, article)` — all parts of one article, ordered by `part`.
-- `ListLaws` — id, slug, short_name, aliases (loaded at API startup for article lookup).
+- `ListLaws` — id, slug, short_name, aliases (loaded at API startup for article lookup; see the alias
+  note below).
 - `CountChunksByLaw` — slug, short_name, title, chunk count (for `GET /api/laws`).
 - `GetNeighbors(law_id, ordinal, radius)` — adjacent articles (optional context expansion).
+
+**Alias note (P4.6).** `UpsertLaw` writes only slug, title, short_name and url, so ingested laws have
+an empty `aliases` array and `ListLaws` returns it empty. Until an ingest/query change is approved, the
+API, eval and search commands merge each law's aliases and page URL from `data/laws.yaml` by slug; law
+ids and names still come from `ListLaws`, and nothing is hard-coded.
 
 **Full-text query note.** `websearch_to_tsquery` and `plainto_tsquery` **AND** every word, so a natural
 question ("Quanto tempo dura o aviso prévio?") almost never matches any article. Build an **OR** query
@@ -483,12 +489,18 @@ piece's effect is visible:
    `GetChunksByArticle`; these chunks go **first**, ahead of the RRF list, deduplicated, and the total
    is still capped at `TOP_K`. References without a recognizable law are ignored (no guessing).
    Pure function; exercise the phrasings below manually through `cmd/eval --query` and inspect direct
-   hits before the merged results.
+   hits before the merged results. Direct hits bypass `MIN_SCORE` and count as retrieval; the not-found
+   guard still requires no direct hit **and** an empty vector list. A direct-only chunk has no cosine,
+   so it keeps `score: 0` with the internal `match=article` (the FTS-only zero-score precedent) and its
+   `url` is the law page from the catalog; the public seven-field `sources` shape is unchanged.
+   `laws.aliases` is not persisted by ingest yet, so the commands merge the aliases and the law URL
+   from `data/laws.yaml` into the `ListLaws` rows by slug at startup.
 
 Article lookup matching (run on the question after lowercasing and removing accents):
 1. Find `art`, `art.`, `arts.`, `artigo` or `artigos` followed by one or more article numbers
    (`\d{1,3}(?:\.\d{3})*`, optional `º`/`o`/`°`, optional `-x` suffix) separated by `,` or ` e `.
-   Ranges (`arts. 5 a 7`) are not expanded in v1: only the listed numbers count.
+   Ranges (`arts. 5 a 7`) are not expanded in v1: the law name is not adjacent to the listed number,
+   so the reference is ignored rather than guessed.
 2. Right after the numbers, look for `do|da|de|na|no` + a law name. Compare against every law's slug,
    short_name and aliases (also lowercased and unaccented); take the **longest** match.
 3. No law found → ignore the reference. Normalize each number with `lawref.NormalizeArticle`.
@@ -641,8 +653,9 @@ data: {"message":"..."}
 The current v1 `sources` shape has seven fields: `n`, `law`, `article`, `path`, `url`, `score` and
 `content`. The shape is unchanged in the hybrid phase and `score` remains the vector cosine
 similarity. Internal `match` metadata is not emitted; an FTS-only source has no vector score and uses
-zero in the legacy numeric field. Nullable scores or an emitted `match` still require an explicit
-later contract revision.
+zero in the legacy numeric field, and the same zero applies to a source that only came from a direct
+article lookup. Nullable scores or an emitted `match` still require an explicit later contract
+revision.
 
 `done.invalid_citations` is optional and lists the answer citations that do not match the retrieved
 article set, using the original bracketed labels. It is omitted when every citation is valid (and in
@@ -793,8 +806,9 @@ Styling: keep minimal (Tailwind or plain CSS). No component library needed.
   Report follow-up metrics separately, and also with condensing disabled, to see what it adds.
 - `go run ./cmd/eval` reports **Hit@1, Hit@3, Hit@6, MRR**, and lists misses with retrieved articles.
   For no-answer questions it reports how many the `MIN_SCORE` filter caught.
-- Flags to compare retrieval steps (§7): `--no-instruction`, `--no-fts`, `--no-article-lookup`,
-  `--no-condense` (follow-ups only).
+- Flags to compare retrieval steps (§7): `--no-instruction`, `--no-fts`, `--no-article-lookup`
+  (each stage is on by default), `--no-condense` (follow-ups only). The printed `Etapas:` line shows
+  the effective state of all four.
 - **Answer mode** (`--answers`, uses chat tokens): also generates each answer and reports
   - *citation validity*: share of cited articles that were in the retrieved context (the phase 7
     post-check, reused);
@@ -1101,9 +1115,15 @@ Commands below are written for `backend/` as the working directory unless stated
   `MergeRRF(vector, fts []Result, k int, topK int) []Result` setting `match` (`vector`/`fts`/`both`) and
   keeping the vector score. Inspect a hand-computed merge example in source review, then compare manual
   `--no-fts`/hybrid eval output for ordering, deduplication, and `match`. Run eval and log it.
-- [ ] **4.6 Article lookup.** `internal/rag/articleref.go` (§7 step 4); manually run every example in
+- [x] **4.6 Article lookup.** `internal/rag/articleref.go` (§7 step 4); manually run every example in
   §7 through `cmd/eval --query`, confirming direct hits first, deduplication, and the `TOP_K` cap.
   Run eval and log it.
+  *Verified 2026-11-30:* lookup on vs off moved single-turn Hit@1 0.7917 → 0.8333, Hit@3 0.9583 →
+  1.0000 (Hit@6 1.0000) and MRR 0.8764 → 0.9097; follow-ups stayed 0.6000/1.0000/1.0000 with MRR
+  0.7667; 4/4 no-answer questions abstained and the single condense fallback remained in both runs.
+  Only CC Art. 389 changed rank (5 → 1). All seven §7 examples were run through `cmd/eval --query`;
+  a `MIN_SCORE=0.99` run proved direct hits bypass the pre-filter, and `--no-article-lookup` disabled
+  them. Output and limitations are in `EVAL_LOG.md`.
 - [x] **4.7 Calibrate `MIN_SCORE` (first pass).** From the eval output, print the best vector score of
   each answerable and each no-answer question; pick a value that keeps all answerable questions above
   it (loose filter, §7). Write the value in `.env.example` and the reasoning in `EVAL_LOG.md`.
@@ -1113,6 +1133,9 @@ Commands below are written for `backend/` as the working directory unless stated
 - **Done when:** all rows are in `docs/EVAL_LOG.md` and the final setup reaches Hit@6 ≥ 0.8. Keep a step
   only if it helps (or is neutral and needed, like article lookup for exact references). If Hit@6 stays
   below 0.8, stop and report the misses to the user instead of tuning blindly.
+  *Revalidated 2026-11-30 after 4.6:* the final setup (instruction + hybrid + lookup, `MIN_SCORE=0.68`)
+  reaches Hit@6 1.0000 and Hit@3 1.0000 on single-turn questions and Hit@6 1.0000 on follow-ups.
+  **Phase 4 is complete.**
 
 ### Phase 5 — API with streaming + conversation memory
 
@@ -1344,6 +1367,7 @@ implementations, `httptest` cases, frontend test runners, `go test`, or Makefile
 | Client-side history can be tampered with | Acceptable (no auth, no per-user data); server enforces size/turn limits |
 | No ORM | sqlc + pgx: SQL stays explicit, which is the point for learning |
 | Vector search misses article numbers / exact terms | Direct article lookup + full-text search merged with RRF, from phase 4 |
+| `laws.aliases` is not persisted by ingest | `ListLaws` supplies ids and names; the commands merge aliases and law page URLs from `data/laws.yaml` until an approved ingest/query change populates the column |
 | Planalto has no reliable per-article anchors | Store `source_url` per chunk: real anchor if found, else a `#:~:text=` fragment |
 | Fixed `MIN_SCORE` too strict or too loose | Keep it loose as a pre-filter; the LLM's fixed not-found sentence is the second layer, both measured by eval |
 | Good retrieval, bad answer goes unnoticed | Eval answer mode measures citation validity/recall separately from Hit@k |
