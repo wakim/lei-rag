@@ -6,9 +6,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -37,6 +39,7 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	configureLogging(cfg.LogLevel)
 	if err := cfg.RequireDB(); err != nil {
 		return err
 	}
@@ -109,6 +112,33 @@ func run(ctx context.Context) error {
 		return shutdown(server)
 	case <-signals:
 		return shutdown(server)
+	}
+}
+
+// configureLogging installs the process-wide JSON logger. Only the configured
+// level is read; no configuration values, bodies or credentials are logged.
+func configureLogging(level string) {
+	parsed, ok := parseLogLevel(level)
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: parsed})))
+	if !ok {
+		slog.Warn("invalid LOG_LEVEL, using info")
+	}
+}
+
+// parseLogLevel accepts the four documented slog levels. Anything else falls
+// back to info without echoing the unrecognized value.
+func parseLogLevel(raw string) (slog.Level, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "debug":
+		return slog.LevelDebug, true
+	case "info":
+		return slog.LevelInfo, true
+	case "warn":
+		return slog.LevelWarn, true
+	case "error":
+		return slog.LevelError, true
+	default:
+		return slog.LevelInfo, false
 	}
 }
 

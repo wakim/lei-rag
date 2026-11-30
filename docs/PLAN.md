@@ -1137,11 +1137,15 @@ Commands below are written for `backend/` as the working directory unless stated
   window, so over-window truncation was verified by source inspection and a direct manual call; real
   API requests confirmed the window, condense ordering and both fallback paths. Evidence and the
   independent review are recorded in `BACKLOG.md`.
-- [ ] **5.7 Logging.** One `slog` record per request with the fields in §3 step 10. Never log the API key
+- [x] **5.7 Logging.** One `slog` record per request with the fields in §3 step 10. Never log the API key
   or full history.
   *Verify:* inspect the log call and manually exercise success, validation failure, retrieval failure,
   and not-found requests. Confirm one structured record per request, the planned fields, and absence of
   secrets/full history; record redacted samples and run `make check`.
+  *Reconciliation note (2026-11-30):* the API now installs a JSON `slog` handler from `LOG_LEVEL` and
+  emits exactly one `ask request` record per request with the §3 fields. Real smokes covered success,
+  validation failure, retrieval failure, not-found and a follow-up; no history array, Authorization or
+  API key was logged. Redacted samples and independent review are recorded in `BACKLOG.md`.
 - [ ] **5.8 Follow-up eval.** Add the 4–5 follow-up cases (§10); `make eval` reports them with and
   without condensing (`--no-condense`). Log in `EVAL_LOG.md`.
 - **Done when:** `curl -N -X POST localhost:8080/api/ask -H "Content-Type: application/json"

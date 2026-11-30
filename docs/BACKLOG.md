@@ -12,14 +12,14 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 5 API — task 5.6 verified; conversation memory and fallback were implemented
-- **PLAN checklist:** 28 complete, 13 open (41 total)
-- **Next task:** 5.7 Structured request logging
+- **Current phase:** Phase 5 API — task 5.7 verified; one structured request record was implemented
+- **PLAN checklist:** 29 complete, 12 open (41 total)
+- **Next task:** 5.8 Follow-up evaluation
 - **In progress:** None
 - **Blocked:** None
-- **Branch:** `phase-5/p56-conversation-memory` (created from `main` at `3f125ee`; P5.6 verified)
+- **Branch:** `phase-5/p57-structured-logging` (created from `main` at `3f3d3d2`; P5.7 verified)
 - **Container runtime:** Podman 6.1.4
-- **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (stopped after the P5.6 smoke checks; `rag_pgdata` preserved)
+- **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (stopped after the P5.7 smoke checks; `rag_pgdata` preserved)
 - **Compose file:** `compose.yaml`
 - **Persistent volume:** `rag_pgdata`
 - **Local tooling:** No system-wide Go install; checks use the portable Go 1.27.4 toolchain at
@@ -108,7 +108,7 @@ The controlled comparison and complete outputs are recorded in `EVAL_LOG.md` and
 | P5.4 | Done | Chat streaming client | Existing `ChatStreamer` audited with no code change: exact `Stream`/`Complete` signatures, config-driven models with condense fallback, both provider headers, content-only streaming/completion and usage handling. Deliberate real-provider calls passed: Stream returned 8 content tokens and usage with zero reasoning deltas; Complete returned only content and usage with no reasoning field. Sanitized proxy metadata confirmed `hy4-flash-free`, session header and `lei-rag/0.1.0` on both calls. Independent review: PASS, no blocking findings. No tests or fakes were created. |
 | P5.5 | Done | Single-turn `/api/ask` | Existing handler audited with no code change. Real API/provider smokes covered eight JSON validation failures, success with exact `meta → sources → 26 tokens → done`, seven-field sources, escaped-newline framing, not-found without chat, disconnect cancellation, controlled database failure and an SSE `error` event from a real provider 401. Sanitized proxy metadata confirmed no secrets were logged. Independent review: PASS, no blocking findings. |
 | P5.6 | Done | Conversation memory | Added `TruncateHistory` and `Condense` with the exact §7 prompt and 5 s timeout; `/api/ask` now accepts history, condenses before retrieval, emits the standalone question in `meta`, and resends the truncated window in the answer prompt. Real smokes confirmed no condense on empty history, condense ordering, 401 and timeout fallbacks, and the configured window. Independent review: PASS, no blocking findings. |
-| P5.7 | Pending | Structured request logging | One `slog` record per request with the planned fields and no secrets/full history. |
+| P5.7 | Done | Structured request logging | API installs a JSON `slog` handler from `LOG_LEVEL` and emits exactly one `ask request` record per request with `question`, `standalone_question`, `chunk_ids`, `scores`, `latency_ms`, `prompt_tokens`, `completion_tokens`, `not_found`, safe status and optional cost. Real smokes covered success, validation failure, retrieval failure, not-found and follow-up; no history array, Authorization or API key was logged. Independent review: PASS, no blocking findings. |
 | P5.8 | Pending | Follow-up evaluation | Add follow-up cases and compare condensing on/off. |
 
 **Phase exit:** A manual `/api/ask` request streams `meta → sources → token… → done`; off-topic input
@@ -163,6 +163,71 @@ link, and the store follow-up shows the rewritten search question.
 ---
 
 ## Recent progress
+
+- **2026-11-30 — PLAN task 5.7 verification complete (Structured request logging):**
+  - **Baseline and scope:** clean `main` and `origin/main` both pointed at
+    `3f3d3d2a12a7f1e0763288d778df05704fed14ab`. Work used the requested new branch
+    `phase-5/p57-structured-logging`. P5.1–P5.6 records were preserved, P5.8 was not started, and the
+    Phase 5 exit criterion remained open.
+  - **Implementation delegation:** a `general` subagent using the available `opencode/hy4-flash-free`
+    model changed `backend/cmd/api/main.go` and `backend/internal/httpapi/ask.go`. The API now installs
+    a JSON `slog` handler on stdout using `cfg.LogLevel`; accepted levels are `debug/info/warn/error`,
+    with a generic warning and `info` fallback for invalid values, without echoing the bad value.
+    `Ask` has one deferred `slog.Info("ask request", …)` covering every return path. Fields are
+    `status`, `question`, `standalone_question`, `chunk_ids`, `scores`, `latency_ms`, `prompt_tokens`,
+    `completion_tokens`, `not_found`, plus `cost` only when the provider reported it. Only chunk IDs and
+    vector scores are copied from results; no history, headers, answer text or source content is stored.
+  - **Independent review:** a second `general` subagent using `opencode/hy4-flash-free` returned
+    **PASS, no blocking findings**. It confirmed the JSON handler, single deferred record, exact key set,
+    absence of history/Authorization/API-key/content fields and unchanged P5.1–P5.6 HTTP behavior.
+  - **Static verification:** commands ran from `backend/` with portable Go 1.27.4 at
+    `C:\Users\wakim\AppData\Local\Temp\opencode\gotoolchain\go\bin`.
+
+    | Command | Observed output | Exit code |
+    |---|---|---:|
+    | `gofmt -l .` | no output | 0 |
+    | `go vet ./...` | no output | 0 |
+    | `go build ./...` | no output | 0 |
+    | `git diff --check` | no output | 0 |
+
+  - **Infrastructure:** an initial `podman compose up` failed because a stale `gvproxy` still owned port
+    5432. After a clean Podman machine stop/start cycle (exited 0), `podman compose -f ../compose.yaml
+    up -d --wait` exited 0 and reported `rag-postgres-1` healthy. Read-only psql exited 0 with PostgreSQL
+    `19.0 (Debian 19.0-1.pgdg13+1)`, pgvector `0.8.7`, eight laws and 4,304 chunks. A metadata-only
+    forwarding proxy ran on port 18088; API processes ran on ports 8080 and 8081. Provider logs were not
+    used to inspect secrets. `.env` was not edited and `OPENCODE_API_KEY` was not read directly, printed
+    or logged.
+  - **Validation failure:** an empty-question request returned HTTP 400 with curl exit 0 and exactly one
+    new record: `status=invalid_request`, empty question/standalone and empty chunk arrays. Evidence:
+    `p57-api.stdout.log` and `p57-invalid.json`.
+  - **Success:** the configured `hy4-flash-free` returned provider HTTP 410 and two other tested free
+    models returned HTTP 400. With the user's approval, a process-only `CHAT_MODEL=hy4-flash` override
+    produced a real successful stream: HTTP 200, curl 0, exactly one new record with
+    `status=ok`, `chunk_ids=[1841,1824,448,480,456,3229]`, six scores, `prompt_tokens=2361`,
+    `completion_tokens=2182`, `cost=0` and `not_found=false`. The repository configuration and `.env`
+    were unchanged. Evidence: `p57-api-success3.stdout.log`, `p57-success4.sse` and `p57-proxy.log`.
+  - **Not-found:** the port-8081 process used only a process-level `MIN_SCORE=0.99` override. An off-topic
+    question returned HTTP 200/curl 0 with exactly one record:
+    `status=not_found`, empty chunk arrays, zero tokens and `not_found=true`; the proxy observed only an
+    embeddings request. Evidence: `p57-notfound-api.stdout.log` and `p57-notfound.sse`.
+  - **Retrieval failure:** `podman compose -f ../compose.yaml stop postgres` exited 0; the next valid
+    request returned HTTP 500 with curl 0 and exactly one record: `status=retrieval_failed`, empty chunk
+    arrays and zero tokens. `podman compose up -d --wait postgres` then exited 0. Evidence:
+    `p57-api-success3.stdout.log` and `p57-dbdown.json`.
+  - **Follow-up and leak check:** a request with distinct user/assistant marker text produced exactly one
+    `status=ok` record. Checks found zero `history` keys, zero assistant-marker hits and zero
+    Authorization/API-key fields. The user marker appeared only inside `standalone_question` because the
+    condensing fallback combines the last user turn with the original question; the full history array
+    and assistant message were not logged. Evidence: `p57-api-success3.stdout.log` and
+    `p57-log-summary.txt`.
+  - **Isolation and shutdown:** no automated test, `go test`, fixture, golden, fake, `httptest`, schema,
+    migration, sqlc query, retrieval tuning, chunking/embed-text change, model/dimension change,
+    `TOP_K`/`MIN_SCORE` change, CORS change, citation post-check, law filter, P5.8 or later-phase feature
+    was added. Temporary API/proxy processes were stopped and verified absent.
+    `podman compose -f ../compose.yaml down` exited 0, no `rag-postgres-1` container remained, and
+    `podman volume exists rag_pgdata` exited 0 with the volume preserved.
+  - **Result:** PLAN task 5.7 is complete with current evidence. The checklist is **29 complete, 12 open
+    (41 total)**; the next task is **5.8 Follow-up evaluation**. The Phase 5 exit criterion remains open.
 
 - **2026-11-30 — PLAN task 5.6 verification complete (Conversation memory):**
   - **Baseline and scope:** clean `main` and `origin/main` both pointed at

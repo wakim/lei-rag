@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -71,6 +72,49 @@ type errorEvent struct {
 	Message string `json:"message"`
 }
 
+// askLog accumulates the safe fields of the single structured record emitted
+// for every /api/ask request. It never holds history, headers or answer text.
+type askLog struct {
+	status             string
+	question           string
+	standaloneQuestion string
+	chunkIDs           []int64
+	scores             []float64
+	usage              llm.Usage
+	notFound           bool
+	started            time.Time
+}
+
+// attrs builds the planned fields. Cost appears only when the provider sent one.
+func (l *askLog) attrs() []any {
+	attrs := []any{
+		"status", l.status,
+		"question", l.question,
+		"standalone_question", l.standaloneQuestion,
+		"chunk_ids", l.chunkIDs,
+		"scores", l.scores,
+		"latency_ms", time.Since(l.started).Milliseconds(),
+		"prompt_tokens", l.usage.PromptTokens,
+		"completion_tokens", l.usage.CompletionTokens,
+		"not_found", l.notFound,
+	}
+	if l.usage.Cost != nil {
+		attrs = append(attrs, "cost", *l.usage.Cost)
+	}
+	return attrs
+}
+
+// chunkLogFields extracts only the ids and scores of retrieved chunks.
+func chunkLogFields(results []rag.Result) ([]int64, []float64) {
+	ids := make([]int64, 0, len(results))
+	scores := make([]float64, 0, len(results))
+	for _, result := range results {
+		ids = append(ids, result.ID)
+		scores = append(scores, result.Score)
+	}
+	return ids, scores
+}
+
 // Handler serves POST /api/ask with the already wired retrieval and chat
 // dependencies. It holds no request state: history is client-side.
 type Handler struct {
@@ -91,6 +135,20 @@ func NewHandler(retriever Searcher, streamer llm.ChatStreamer, historyTurns int)
 // reported as error events.
 func (h *Handler) Ask(c *gin.Context) {
 	ctx := c.Request.Context()
+	log := askLog{
+		status:   "invalid_request",
+		started:  time.Now(),
+		chunkIDs: []int64{},
+		scores:   []float64{},
+	}
+	defer func() {
+		// A disconnected client cancels ctx, so an upstream failure seen at
+		// that point is a cancellation rather than a server error.
+		if ctx.Err() != nil && (log.status == "retrieval_failed" || log.status == "stream_failed") {
+			log.status = "cancelled"
+		}
+		slog.Info("ask request", log.attrs()...)
+	}()
 
 	var req askRequest
 	decoder := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, maxRequestBytes))
@@ -105,6 +163,7 @@ func (h *Handler) Ask(c *gin.Context) {
 	}
 
 	question, problem := validateAsk(req, h.historyTurns)
+	log.question = question
 	if problem != "" {
 		jsonError(c, http.StatusBadRequest, problem)
 		return
@@ -126,18 +185,24 @@ func (h *Handler) Ask(c *gin.Context) {
 	if len(history) > 0 {
 		standaloneQuestion, _ = rag.Condense(ctx, question, truncated, h.historyTurns, h.streamer, req.ConversationID)
 	}
+	log.standaloneQuestion = standaloneQuestion
 
 	started := time.Now()
 	results, err := h.retriever.Search(ctx, standaloneQuestion)
 	if err != nil {
+		log.status = "retrieval_failed"
 		jsonError(c, http.StatusInternalServerError, "Não foi possível buscar trechos das leis.")
 		return
 	}
+	log.chunkIDs, log.scores = chunkLogFields(results)
 	meta := metaEvent{StandaloneQuestion: standaloneQuestion}
 	if len(results) == 0 {
+		log.status = "not_found"
+		log.notFound = true
 		h.writeNotFound(ctx, c, meta, started)
 		return
 	}
+	log.status = "stream_failed"
 	sources := sourceEvents(results)
 
 	setSSEHeaders(c)
@@ -167,6 +232,7 @@ func (h *Handler) Ask(c *gin.Context) {
 		tokenWriteErr = writeActiveEvent(ctx, c.Writer, "token", tokenEvent{Text: text})
 		return tokenWriteErr
 	})
+	log.usage = usage
 	// A disconnected client cancels ctx, so an upstream error at that point is
 	// expected and must not produce a misleading error event.
 	if tokenWriteErr != nil || ctx.Err() != nil {
@@ -181,10 +247,13 @@ func (h *Handler) Ask(c *gin.Context) {
 		LatencyMS: time.Since(started).Milliseconds(),
 		NotFound:  isNotFoundAnswer(answer.String()),
 	}
+	log.notFound = done.NotFound
 	if usage.PromptTokens > 0 || usage.CompletionTokens > 0 || usage.Cost != nil {
 		done.Usage = &usage
 	}
-	_ = writeActiveEvent(ctx, c.Writer, "done", done)
+	if err := writeActiveEvent(ctx, c.Writer, "done", done); err == nil {
+		log.status = "ok"
+	}
 }
 
 // validateAsk returns the normalized question and, on failure, a Portuguese
