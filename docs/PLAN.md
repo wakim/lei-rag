@@ -727,6 +727,15 @@ Data flow:
   (EventSource can't POST). Use `fetch(..., { mode: "cors", signal })` and no `credentials`.
 - `GET /api/laws` can also be called from the browser (e.g. to show which laws are indexed).
 
+SSE client (`src/lib/ask.ts`, phase 6.2):
+- `ask(request, handlers, signal)` POSTs the JSON request and dispatches `meta`, `sources`, `token`,
+  `done` and `error` to optional handlers with those names.
+- It keeps a text buffer, extracts complete `event:`/`data:` frames (LF, CRLF or CR separators) and
+  decodes bytes with a streaming `TextDecoder`, so frames and UTF-8 sequences may split across chunks.
+  Unknown events are ignored; `done` and a handled `error` are terminal.
+- HTTP/network/malformed-stream failures reject with `AskError` (with `status` for HTTP errors).
+  Cancelling the signal rejects with the original `AbortError`.
+
 Styling: keep minimal (Tailwind or plain CSS). No component library needed.
 
 ---
@@ -1173,7 +1182,7 @@ Commands below are written for `backend/` as the working directory unless stated
   extra add-ons), bumped to the versions in §2. Dev server on port 3000. `frontend/.env.example` with
   `VITE_API_URL=http://localhost:8080`. TypeScript 7 check from §2; record the outcome there.
   *Verify:* `npm run build` and `npx tsc --noEmit` pass; `npm run dev` shows the page.
-- [ ] **6.2 SSE client.** `frontend/src/lib/ask.ts`: `ask(req, handlers, signal)` using `fetch` +
+- [x] **6.2 SSE client.** `frontend/src/lib/ask.ts`: `ask(req, handlers, signal)` using `fetch` +
   `ReadableStream` (§9), parsing `event:`/`data:` frames that may be split across chunks.
   *Verify:* inspect the frame buffer and UTF-8 decoder, then verify in the browser with DevTools network
   throttling: `event:`/`data:` frames split across chunks, multi-byte Portuguese text, stop/cancel, and

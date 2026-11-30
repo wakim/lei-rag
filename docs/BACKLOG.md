@@ -12,14 +12,14 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 6 Frontend - 6.1 scaffold complete; 6.2 not started
-- **PLAN checklist:** 31 complete, 10 open (41 total)
-- **Next task:** Phase 6.2 SSE client; do not start until requested
+- **Current phase:** Phase 6 Frontend - 6.2 SSE client complete; 6.3 not started
+- **PLAN checklist:** 32 complete, 9 open (41 total)
+- **Next task:** Phase 6.3 chat UI; do not start until requested
 - **In progress:** None
 - **Blocked:** None
-- **Branch:** `phase-6/scaffold` (created from `main` at `e99978e`; merged to `main` by fast-forward)
+- **Branch:** `phase-6/sse-client` (created from `main` at `1d78e49`; merged to `main` by fast-forward)
 - **Container runtime:** Podman 6.1.4
-- **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (stopped after the exit-review smoke; `rag_pgdata` preserved)
+- **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (stopped after the 6.2 browser smoke; `rag_pgdata` preserved)
 - **Compose file:** `compose.yaml`
 - **Persistent volume:** `rag_pgdata`
 - **Local tooling:** No system-wide Go install; checks use the portable Go 1.27.4 toolchain at
@@ -28,9 +28,9 @@ checklist in `PLAN.md` §13 aligned.
   No system-wide Node.js install: Phase 6 uses the portable Node.js **26.13.1** / npm **11.20.0**
   from `C:\Users\wakim\AppData\Local\Temp\opencode\node-v26.13.1-win-x64`, added to the session PATH.
 
-- **External commit:** `compose.yaml` was edited outside this task at 2026-11-30 17:18 (PostgreSQL
-  port now `127.0.0.1:5432:5432`) and committed externally as `067fb18` on this branch. It is not part
-  of the frontend commit.
+- **External commit:** `compose.yaml` was edited outside task 6.1 at 2026-11-30 17:18 (PostgreSQL
+  port now `127.0.0.1:5432:5432`) and committed externally as `067fb18` before the frontend commit. It
+  is not part of either frontend task commit.
 
 Status values: **Done**, **In progress**, **Pending**, **Blocked**, **Removed**.
 
@@ -130,7 +130,10 @@ carried to the Phase 7 quality pass. Phase 5 is complete.
 | ID | Status | Work item | Acceptance / verification |
 |---|---|---|---|
 | P6.1 | Done | TanStack Start scaffold | Official TanStack Start template (React, TypeScript, Tailwind, no extra add-ons) pinned to PLAN §2 versions, strict mode, minimal Portuguese home page and `frontend/.env.example` with `VITE_API_URL=http://localhost:8080`. TypeScript 7.0.2 works, so no 6.x fallback. `npm run build` and `npx tsc --noEmit` exited 0; the dev server on port 3000 returned HTTP 200 with the `Lei RAG` page. No chat, SSE, sources panel or API call yet. |
-| P6.2 | Pending | Browser integration checks | No CORS errors appear; preflight `OPTIONS` returns `204` in DevTools. |
+| P6.2 | Done | SSE client | `frontend/src/lib/ask.ts` exports `ask(request, handlers, signal)`, `AskError` and the wire types; it POSTs JSON to `${VITE_API_URL}/api/ask`, parses split `event:`/`data:` frames from a buffered streaming `TextDecoder`, dispatches `meta`/`sources`/`token`/`done`/`error`, ignores unknown events, treats `done`/handled `error` as terminal and preserves `AbortError`. Real API/browser smoke covered token streaming, accented Portuguese, abort after the first token (API logged `cancelled`), HTTP 400 (`AskError`, status 400) and a real provider `error` event. `npm run build` and `npx tsc --noEmit` exited 0. No chat UI, sources panel or automated test/mock was added. |
+| P6.3 | Pending | Chat UI | Route `/` implements PLAN §9 messages, streaming Markdown, Parar, Nova conversa, history, `conversation_id`, disclaimer and the "Busca:" line. |
+| P6.4 | Pending | Sources and citations | Per-message sources panel; `[CDC, art. 49]` links to the matching normalized source (TS port of `lawref`). |
+| P6.5 | Pending | Browser integration checks | No CORS errors appear; preflight `OPTIONS` returns `204` in DevTools. |
 
 **Phase exit:** The online-purchase question streams a cited CDC Art. 49 answer with a working source
 link, and the store follow-up shows the rewritten search question.
@@ -172,6 +175,60 @@ link, and the store follow-up shows the rewritten search question.
 ---
 
 ## Recent progress
+
+- **2026-11-30 — PLAN task 6.2 verification complete (SSE client):**
+  - **Baseline and scope:** clean `main` and `origin/main` both pointed at
+    `1d78e4930516ce0ab3282111090a66161d7cbfc1`. Work used the new branch `phase-6/sse-client`.
+    Only `frontend/src/lib/ask.ts`, `frontend/src/vite-env.d.ts` and the two documentation files were
+    changed; no backend, API contract, CORS, schema or retrieval setting was touched. Task 6.3 was not
+    started.
+  - **Implementation:** `ask(request, handlers, signal)` POSTs JSON to
+    `${VITE_API_URL}/api/ask` with `mode: "cors"`, no credentials and the caller's signal. The response
+    is read with `ReadableStreamDefaultReader`; a streaming `TextDecoder` keeps incomplete UTF-8
+    sequences, and a text buffer extracts complete `event:`/`data:` frames using LF, CRLF or CR
+    separators. `meta`, `sources`, `token`, `done` and `error` map to optional handlers; unknown events
+    are ignored; `done` and a handled `error` are terminal. HTTP, network and malformed-stream failures
+    reject with `AskError` (`status` is set for HTTP errors), while cancellation preserves the original
+    `AbortError`. `frontend/src/vite-env.d.ts` types `VITE_API_URL`.
+  - **Static verification (from `frontend/`):**
+
+    | Command | Observed output | Exit code |
+    |---|---|---:|
+    | `npx tsc --noEmit` | no output | 0 |
+    | `npm run build` | Vite 8.4.0; 140 client modules and 54 SSR modules; built in 159 ms and 79 ms | 0 |
+    | `git diff --check` | no output | 0 |
+
+    The production build currently tree-shakes `ask.ts` because no route imports it yet; TypeScript
+    checks the module in strict mode. Phase 6.3 will import it.
+  - **Real infrastructure:** `podman compose -f compose.yaml up -d --wait` exited 0 with
+    `rag-postgres-1` healthy. The API ran from `backend/` with portable Go 1.27.4 and the repository
+    `.env`; `GET /health` returned HTTP 200 `{"status":"ok"}`. A CORS preflight from
+    `http://localhost:3000` returned HTTP 204 with `Access-Control-Allow-Origin:
+    http://localhost:3000`, `Access-Control-Allow-Headers: Content-Type`, `Access-Control-Allow-Methods:
+    GET,POST,OPTIONS` and `Vary: Origin`.
+  - **Real browser/API smoke:** the frontend ran on port 3000 with process-only
+    `VITE_API_URL=http://localhost:8080`; `ask` was imported from `/src/lib/ask.ts` in the page.
+
+    | Scenario | Observed behavior |
+    |---|---|
+    | First call with repository config | `meta` → `sources` (6) → real provider `error` event after 11.1 s; `onError` received `Não foi possível concluir a resposta do modelo.` and `ask` resolved. |
+    | Retry with process-only `CHAT_MODEL=hy4-flash` / `CONDENSE_MODEL=hy4-flash` | `meta` → `sources` (6) → 3 `token` events → `done`; 44-character answer with accented Portuguese, `not_found: true` (known retrieval miss for that question). |
+    | Abort after the first token | `AbortController` produced the original `AbortError`; the API logged `"status":"cancelled"` for that request. |
+    | Empty question | HTTP 400 body message surfaced as `AskError` with `status: 400`: `O campo question não pode ser vazio.` |
+    | Throttled stream (Edge CDP `Network.emulateNetworkConditions`, 400 B/s, 150 ms latency) | 14 reads with chunk sizes `[1488,2365,1500×11,688]`; 13 reads ended with a partial frame, proving frames split across chunks; accented output decoded correctly. No read happened to split a UTF-8 code point, so that boundary is covered by source inspection of `TextDecoder(..., { stream: true })`. |
+
+    Browser console showed only the expected HTTP 400 resource error; there were no CORS or uncaught
+    JavaScript errors. After the final read-error refactor, the real call was repeated:
+    `meta → sources:6 → 3 token events → done`, 44-character accented answer, 23.9 s.
+  - **Error-path note:** malformed SSE JSON was not exercised with a mock endpoint, per the no-mocks
+    rule; the `AskError` path was inspected in source, and a real provider `error` event exercised the
+    `onError` delivery. The first repository-config stream failure was not investigated further because
+    the backend and `.env` were out of scope; the phase-5 model override streamed normally.
+  - **Cleanup and isolation:** frontend, API and PostgreSQL were stopped (`rag_pgdata` preserved); the
+    temporary CDP verification script lived outside the repository and was deleted. No automated test,
+    Vitest/Jest/Playwright/Cypress, fixture, mock or `go test` was created or run.
+  - **Result:** PLAN checklist is now **32 complete, 9 open (41 total)**. Task 6.2 is complete; the
+    next checkbox is **6.3 Chat UI**, which was not started.
 
 - **2026-11-30 — PLAN task 6.1 verification complete (frontend scaffold):**
   - **Baseline and scope:** clean `main` and `origin/main` both pointed at
