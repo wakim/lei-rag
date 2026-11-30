@@ -12,14 +12,14 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 6 Frontend - 6.3 chat UI complete; 6.4 not started
-- **PLAN checklist:** 33 complete, 8 open (41 total)
-- **Next task:** Phase 6.4 sources and citations; do not start until requested
+- **Current phase:** Phase 6 Frontend - 6.1-6.4 complete; phase exit open (canonical CDC Art. 49 question still returns not-found)
+- **PLAN checklist:** 34 complete, 7 open (41 total)
+- **Next task:** Resolve the Phase 6 exit criterion (canonical CDC Art. 49 answer) before Phase 7.1; do not start until requested
 - **In progress:** None
 - **Blocked:** None
-- **Branch:** `phase-6/chat-ui` (created from `main` at `6512bee`; merged to `main` by fast-forward)
+- **Branch:** `phase-6/sources-citations` (created from `main` at `43d6ee7`; merged to `main` by fast-forward)
 - **Container runtime:** Podman 6.1.4
-- **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (stopped after the 6.3 browser smoke; `rag_pgdata` preserved)
+- **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (stopped after the 6.4 browser smoke; `rag_pgdata` preserved)
 - **Compose file:** `compose.yaml`
 - **Persistent volume:** `rag_pgdata`
 - **Local tooling:** No system-wide Go install; checks use the portable Go 1.27.4 toolchain at
@@ -132,8 +132,8 @@ carried to the Phase 7 quality pass. Phase 5 is complete.
 | P6.1 | Done | TanStack Start scaffold | Official TanStack Start template (React, TypeScript, Tailwind, no extra add-ons) pinned to PLAN §2 versions, strict mode, minimal Portuguese home page and `frontend/.env.example` with `VITE_API_URL=http://localhost:8080`. TypeScript 7.0.2 works, so no 6.x fallback. `npm run build` and `npx tsc --noEmit` exited 0; the dev server on port 3000 returned HTTP 200 with the `Lei RAG` page. No chat, SSE, sources panel or API call yet. |
 | P6.2 | Done | SSE client | `frontend/src/lib/ask.ts` exports `ask(request, handlers, signal)`, `AskError` and the wire types; it POSTs JSON to `${VITE_API_URL}/api/ask`, parses split `event:`/`data:` frames from a buffered streaming `TextDecoder`, dispatches `meta`/`sources`/`token`/`done`/`error`, ignores unknown events, treats `done`/handled `error` as terminal and preserves `AbortError`. Real API/browser smoke covered token streaming, accented Portuguese, abort after the first token (API logged `cancelled`), HTTP 400 (`AskError`, status 400) and a real provider `error` event. `npm run build` and `npx tsc --noEmit` exited 0. No chat UI, sources panel or automated test/mock was added. |
 | P6.3 | Done | Chat UI | Route `/` now has user/assistant bubbles, `react-markdown@10.1.0` rendering tokens as they arrive, Enter to send and Shift+Enter for a newline, disabled Enviar while streaming, a Parar button in the streaming answer, Nova conversa (new `conversation_id`), client-side history, the muted "Busca:" line on follow-ups and the footer disclaimer. Stopped answers keep their partial content and are marked "Resposta interrompida." Real browser smoke covered first-turn and follow-up streaming, Markdown bold/lists, a condense rewrite, stop/cancel, Shift+Enter and conversation reset. No sources panel or citation links yet (6.4). |
-| P6.4 | Pending | Sources and citations | Per-message sources panel; `[CDC, art. 49]` links to the matching normalized source (TS port of `lawref`). |
-| P6.5 | Pending | Browser integration checks | No CORS errors appear; preflight `OPTIONS` returns `204` in DevTools. |
+| P6.4 | Done | Sources and citations | Added `frontend/src/lib/lawref.ts` (TS port of `NormalizeArticle`), `frontend/src/lib/citations.ts` and a per-message `SourcesPanel`. Each source shows law, article, path, score, expandable text and the Planalto link. Matching `[LAW, art. N]` citations become links that open/expand/scroll to/highlight the normalized source; unmatched citations stay plain. Real browser smoke covered two messages with independent panels, CLT/CF citations, manual text expansion, panel open/close and both unique Planalto URLs. No backend change. |
+| P6.5 | Done | Browser integration checks | No CORS or uncaught JavaScript errors across the 6.2-6.4 browser runs; the preflight `OPTIONS` from `http://localhost:3000` returned `204`. |
 
 **Phase exit:** The online-purchase question streams a cited CDC Art. 49 answer with a working source
 link, and the store follow-up shows the rewritten search question.
@@ -175,6 +175,69 @@ link, and the store follow-up shows the rewritten search question.
 ---
 
 ## Recent progress
+
+- **2026-11-30 — PLAN task 6.4 verification complete (sources and citations):**
+  - **Baseline and scope:** clean `main` and `origin/main` both pointed at
+    `43d6ee7d5c3d7176bdb25aa147ef3f7e711dfb34`. Work used the new branch
+    `phase-6/sources-citations`. Only `frontend/` and the two documentation files changed; no backend,
+    API contract, CORS, schema, retrieval setting or prompt was touched.
+  - **Implementation:** `frontend/src/lib/lawref.ts` ports `lawref.NormalizeArticle`; invalid labels
+    produce an empty string, canonical ids round-trip, thousands dots and ordinal marks are removed and
+    suffixes are uppercased. `frontend/src/lib/citations.ts` builds a normalized law + article index
+    and rewrites only matching `[LAW, art. N]` citations into Markdown links to `#fonte-N`; ordinary
+    Markdown links, images and unmatched citations are left alone. `SourcesPanel` renders each
+    assistant message's own sources with number, law, article, path, score, expandable text and the
+    Planalto URL. A citation click opens the panel, expands, scrolls to and highlights the matching
+    source. Per-message component state keeps panels independent.
+  - **Normalization spot checks (browser import of `lawref.ts`):**
+
+    | Input | `normalizeArticle` |
+    |---|---|
+    | `Art. 1º`, `Art. 1o`, `Art. 1°` | `Art. 1` |
+    | `Art. 10.` | `Art. 10` |
+    | `Art. 1.000` | `Art. 1000` |
+    | `Art. 7º-A` | `Art. 7-A` |
+    | `art. 59-a` | `Art. 59-A` |
+    | `artigo 49` | `Art. 49` |
+    | `Art. 1000`, `Art. 18-A-ADCT` | unchanged |
+    | `cido` | empty string |
+
+    `linkCitations` turned `[CC, art. 1.000]` into `#fonte-4` and `[CLT, art. 59-a]` into `#fonte-5`
+    against a matching source index, while an unmatched `[CDC, art. 49]` stayed plain.
+  - **Static verification (from `frontend/`):**
+
+    | Command | Observed output | Exit code |
+    |---|---|---:|
+    | `npx tsc --noEmit` | no output | 0 |
+    | `npm run build` | 304 client and 61 SSR modules; `routes-*.js` 129.60 kB; built in 207 ms and 99 ms | 0 |
+    | `git diff --check` | no output | 0 |
+
+  - **Real browser/API smoke:** PostgreSQL was started with Podman Compose; the API ran from
+    `backend/` with portable Go 1.27.4 and process-only `CHAT_MODEL=hy4-flash` /
+    `CONDENSE_MODEL=hy4-flash`; the frontend ran on port 3000 with process-only
+    `VITE_API_URL=http://localhost:8080`.
+
+    | Interaction | Observed behavior |
+    |---|---|
+    | `Quanto tempo dura o aviso prévio?` | Six sources; answer contained link-styled `[CLT, art. 487]` and `[CF, art. 7]` citations with brackets preserved. |
+    | Click `[CLT, art. 487]` | Panel opened, source 1 (`CLT, Art. 487`) expanded and received the emerald active highlight; no console error. |
+    | Click `[CF, art. 7]` | Source 2 (`CF, Art. 7`) became active and expanded; source 1 remained expanded. |
+    | Manual `Ver trecho` on source 3 | `CLT, Art. 488` expanded; `Ocultar trecho` appeared. |
+    | `Ocultar fontes` / `Mostrar fontes (6)` | Source list removed and restored; expanded state persisted. |
+    | Follow-up `E o que diz o art. 488 da CLT?` | Second message had its own six-source panel; `Busca: O que o art. 488 da CLT estabelece sobre o aviso prévio?`; clicking `[CLT, art. 488]` selected source 3 in that message while the first message kept its own active source. |
+    | Planalto links | The six links point to two unique URLs (CLT and CF); both were opened and loaded — `Del5452compilado` (660,545 characters) and `Constituição` (888,792 characters). |
+    | Console | No uncaught JavaScript or CORS errors. |
+
+  - **Phase 6 exit status:** the canonical question `Posso devolver um produto comprado pela internet?`
+    still returns the fixed not-found answer (the known 6.3 retrieval/answer limitation), so the Phase 6
+    Done-when criterion remains open even though 6.1-6.4 are complete. The source/citation behavior was
+    verified with the aviso-prévio answer, which produced six sources and two matching citations. This
+    is not a 6.4 defect; resolving it belongs to retrieval/answer quality work.
+  - **Cleanup and isolation:** frontend, API and PostgreSQL were stopped (`rag_pgdata` preserved); no
+    screenshot or browser artifact was committed. No automated test, Vitest/Jest/Playwright/Cypress,
+    fixture, mock or `go test` was created or run. No dependency was added in 6.4.
+  - **Result:** PLAN checklist is now **34 complete, 7 open (41 total)**. Task 6.4 is complete; the
+    Phase 6 exit criterion is still open. The next task must not start until requested.
 
 - **2026-11-30 — PLAN task 6.3 verification complete (chat UI):**
   - **Baseline and scope:** clean `main` and `origin/main` both pointed at

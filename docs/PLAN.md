@@ -736,6 +736,14 @@ SSE client (`src/lib/ask.ts`, phase 6.2):
 - HTTP/network/malformed-stream failures reject with `AskError` (with `status` for HTTP errors).
   Cancelling the signal rejects with the original `AbortError`.
 
+Sources and citations (`src/lib/lawref.ts`, `src/lib/citations.ts`, phase 6.4):
+- Each assistant message keeps its own `sources` array from the `sources` event. The panel shows number,
+  law, article, path, score, expandable article text and a Planalto link.
+- `lawref.ts` ports `NormalizeArticle` with the same canonical rules (ordinal removal, thousands dot
+  removal, uppercase suffix, canonical round-trip). `citations.ts` indexes sources by normalized
+  law + article and turns a matching `[LAW, art. N]` into an in-page link. Clicking it opens the panel,
+  expands and scrolls to that source and highlights it. Unmatched citations stay plain text.
+
 Styling: keep minimal (Tailwind or plain CSS). No component library needed.
 
 ---
@@ -1192,7 +1200,7 @@ Commands below are written for `backend/` as the working directory unless stated
   conversa, history, `conversation_id`, disclaimer, "Busca:" line).
   *Verify:* run `npm run build`, then exercise every interaction manually in the browser, including
   stop/new conversation and a follow-up; record the observed UI behavior and console output.
-- [ ] **6.4 Sources and citations.** Per-message sources panel; `[CDC, art. 49]` in the answer links to
+- [x] **6.4 Sources and citations.** Per-message sources panel; `[CDC, art. 49]` in the answer links to
   the matching source (match with the same normalization as `lawref`, ported to TS in
   `frontend/src/lib/lawref.ts`).
   *Verify:* manually ask questions that produce multiple sources and citations, expand source text,

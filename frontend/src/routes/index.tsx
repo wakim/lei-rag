@@ -83,6 +83,11 @@ function Home() {
               ...message,
               standaloneQuestion: meta.standalone_question,
             })),
+          onSources: (sources) =>
+            patchMessage(assistantId, (message) => ({
+              ...message,
+              sources,
+            })),
           onToken: (text) =>
             patchMessage(assistantId, (message) => ({
               ...message,

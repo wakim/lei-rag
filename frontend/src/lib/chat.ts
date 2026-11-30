@@ -1,4 +1,4 @@
-import type { AskHistoryEntry } from './ask'
+import type { AskHistoryEntry, AskSource } from './ask'
 
 export interface ChatMessage {
   id: string
@@ -8,6 +8,7 @@ export interface ChatMessage {
   isFollowUp?: boolean
   stopped?: boolean
   error?: string
+  sources?: AskSource[]
 }
 
 export function historyFrom(messages: ChatMessage[]): AskHistoryEntry[] {
