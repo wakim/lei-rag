@@ -1085,3 +1085,27 @@ first (`article`); `art. 10 da Constituição` → CF Art. 10 (main body, unchan
 das Disposições Constitucionais Transitórias` → 1-ADCT, 2-ADCT, 3-ADCT; `art. 18-a do adct` →
 18-A-ADCT. Before this change all four ADCT phrasings were ignored by lookup. **Decision:** keep.
 
+---
+
+## 2026-11-30 — P9.6 neighbor expansion (radius 1, answer mode)
+
+**Change evaluated:** optional neighbor expansion (`NEIGHBOR_RADIUS=1`, anchors 2, max 2, same-path
+only), appended after `TOP_K`. Otherwise same config as P9.2. Command:
+`NEIGHBOR_RADIUS=1 go run ./cmd/eval --answers` (exit 0).
+
+| Metric | P9.2 (off) | Radius 1 |
+|---|---|---|
+| Single-turn Hit@1 / Hit@3 / Hit@6 / MRR | 0.8333 / 1 / 1 / 0.9097 | identical |
+| Follow-ups Hit@1 / Hit@3 / Hit@6 / MRR | 0.6000 / 1 / 1 / 0.7667 | identical |
+| Single-turn validity | 36/36 | 44/44 |
+| Single-turn recall | 24/24 | 24/24 |
+| Not-found | 4/4, 0/24 wrong | 4/4, 0/24 wrong |
+| Follow-up validity / recall | 7/7, 5/5 | 9/9, 5/5 |
+| Chat tokens (prompt / completion) | 146,310 / 54,546 | 154,942 / 86,647 |
+
+`--query` example: "Durante o aviso prévio o empregado tem redução de jornada?" adds CLT Art. 489 as
+`neighbor`; for the CDC Art. 6 question it adds CDC Art. 7 and skips Art. 5 (different chapter).
+
+**Reading:** no measurable gain on this eval (recall was already 24/24); answers cite more articles
+(all valid) and get longer (+59% completion tokens). **Decision:** keep the stage, default off.
+

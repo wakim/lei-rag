@@ -83,6 +83,11 @@ func run(ctx context.Context, question string) error {
 	if err != nil {
 		return err
 	}
+	if err := retriever.SetNeighbors(rag.NeighborConfig{
+		Radius: cfg.NeighborRadius, Anchors: cfg.NeighborAnchors, Max: cfg.NeighborMax,
+	}); err != nil {
+		return err
+	}
 
 	results, err := retriever.Search(ctx, question, nil)
 	if err != nil {

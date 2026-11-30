@@ -187,6 +187,9 @@ func run(ctx context.Context, opts runOptions) error {
 		FTS:           !opts.noFTS,
 		ArticleLookup: !opts.noArticleLookup,
 		LawIDs:        lawIDs,
+		Neighbors: rag.NeighborConfig{
+			Radius: cfg.NeighborRadius, Anchors: cfg.NeighborAnchors, Max: cfg.NeighborMax,
+		},
 	}
 	instructionEnabled := retrievalOptions.Instruction && strings.TrimSpace(cfg.EmbedQueryInstruction) != ""
 	condenseEnabled := !opts.noCondense
@@ -303,7 +306,8 @@ func printRetrievalConfig(cfg config.Config, instructionEnabled, ftsEnabled, loo
 	if condenseEnabled {
 		condense = "on"
 	}
-	fmt.Printf("Etapas: instruction=%s, fts=%s, article_lookup=%s, condense=%s\n", instruction, fts, lookup, condense)
+	fmt.Printf("Etapas: instruction=%s, fts=%s, article_lookup=%s, condense=%s, neighbors=raio %d/âncoras %d/máx %d\n",
+		instruction, fts, lookup, condense, cfg.NeighborRadius, cfg.NeighborAnchors, cfg.NeighborMax)
 	fmt.Println()
 }
 

@@ -22,6 +22,9 @@ type Options struct {
 	FTS           bool
 	ArticleLookup bool
 	LawIDs        []int32
+	// Neighbors optionally appends adjacent articles after the ranked list
+	// (task 9.6); the zero value disables it.
+	Neighbors NeighborConfig
 }
 
 // Result is one retrieved chunk with the fields needed to cite it and link
@@ -60,6 +63,7 @@ type Retriever struct {
 	queryInstruction   string
 	retrieveCandidates int
 	rrfK               int
+	neighbors          NeighborConfig
 }
 
 // NewRetriever wires an Embedder, a store.Queries and the connection pool into
@@ -117,6 +121,16 @@ func NewRetriever(
 		retrieveCandidates: retrieveCandidates,
 		rrfK:               rrfK,
 	}, nil
+}
+
+// SetNeighbors sets the neighbor expansion that Search applies (from config).
+// Retrieve callers pass their own Options.Neighbors.
+func (r *Retriever) SetNeighbors(cfg NeighborConfig) error {
+	if err := cfg.validate(); err != nil {
+		return err
+	}
+	r.neighbors = cfg
+	return nil
 }
 
 // UnknownLawError reports a request law slug that is not in the indexed
@@ -193,7 +207,7 @@ func (r *Retriever) Retrieve(ctx context.Context, question string, opts Options)
 			return []Result{}, nil
 		}
 		fused := MergeRRF(results, nil, r.rrfK, r.topK)
-		return mergeDirectHits(direct, fused, r.topK), nil
+		return r.expandNeighbors(ctx, mergeDirectHits(direct, fused, r.topK), opts.Neighbors)
 	}
 
 	type searchOutcome struct {
@@ -223,7 +237,7 @@ func (r *Retriever) Retrieve(ctx context.Context, question string, opts Options)
 		return []Result{}, nil
 	}
 	fused := MergeRRF(vectorOutcome.results, ftsOutcome.results, r.rrfK, r.topK)
-	return mergeDirectHits(direct, fused, r.topK), nil
+	return r.expandNeighbors(ctx, mergeDirectHits(direct, fused, r.topK), opts.Neighbors)
 }
 
 // lookupArticles fetches every part of each directly referenced article. A
@@ -393,9 +407,11 @@ func (r *Retriever) searchVector(ctx context.Context, embeddingInput string, law
 		}
 		results = append(results, Result{
 			ID:           row.ID,
+			LawID:        row.LawID,
 			LawSlug:      row.LawSlug,
 			LawShortName: row.LawShortName,
 			Article:      row.Article,
+			Ordinal:      row.Ordinal,
 			Part:         row.Part,
 			Path:         row.Path,
 			Score:        row.Score,
@@ -439,9 +455,11 @@ func (r *Retriever) searchFilteredVector(ctx context.Context, vector []float32, 
 		}
 		results = append(results, Result{
 			ID:           row.ID,
+			LawID:        row.LawID,
 			LawSlug:      row.LawSlug,
 			LawShortName: row.LawShortName,
 			Article:      row.Article,
+			Ordinal:      row.Ordinal,
 			Part:         row.Part,
 			Path:         row.Path,
 			Score:        row.Score,
@@ -477,9 +495,11 @@ func (r *Retriever) searchFTS(ctx context.Context, question string, lawIDs []int
 		for _, row := range rows {
 			results = append(results, Result{
 				ID:           row.ID,
+				LawID:        row.LawID,
 				LawSlug:      row.LawSlug,
 				LawShortName: row.LawShortName,
 				Article:      row.Article,
+				Ordinal:      row.Ordinal,
 				Part:         row.Part,
 				Path:         row.Path,
 				Content:      row.Content,
@@ -501,9 +521,11 @@ func (r *Retriever) searchFTS(ctx context.Context, question string, lawIDs []int
 	for _, row := range rows {
 		results = append(results, Result{
 			ID:           row.ID,
+			LawID:        row.LawID,
 			LawSlug:      row.LawSlug,
 			LawShortName: row.LawShortName,
 			Article:      row.Article,
+			Ordinal:      row.Ordinal,
 			Part:         row.Part,
 			Path:         row.Path,
 			Content:      row.Content,
@@ -523,5 +545,6 @@ func (r *Retriever) Search(ctx context.Context, question string, lawIDs []int32)
 		FTS:           true,
 		ArticleLookup: true,
 		LawIDs:        lawIDs,
+		Neighbors:     r.neighbors,
 	})
 }

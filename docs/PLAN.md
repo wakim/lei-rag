@@ -544,6 +544,15 @@ A law entry may declare `sections` in `laws.yaml` (`suffix` + `aliases`): a sect
 a law name but appends `-{suffix}` to every resolved id. The CF declares `ADCT`, so the ADCT stays
 inside the CF corpus (§4 decision) while `art. 10 do ADCT` resolves to `Art. 10-ADCT`.
 
+### Neighbor expansion (task 9.6, opt-in)
+
+`NEIGHBOR_RADIUS` (default 0 = off), `NEIGHBOR_ANCHORS` (2) and `NEIGHBOR_MAX` (2): after the ranked
+`TOP_K` list, `GetNeighbors` reads the articles within the radius of the first `NEIGHBOR_ANCHORS`
+results; a neighbor must share its anchor's `path` (no chapter or CF/ADCT crossing) and at most
+`NEIGHBOR_MAX` chunks are appended, so `sources` may hold up to `TOP_K + NEIGHBOR_MAX` entries when
+enabled (shape unchanged). Neighbors carry internal `match=neighbor` and `score: 0`, sit after the
+ranked list (rank metrics unchanged) and count as retrieved for the citation post-check.
+
 ### Not-found handling (two layers)
 - **Before chat/generation:** if there are no direct article hits and the best *vector* cosine score
   < `MIN_SCORE`, answer "not found" without calling the chat model. RRF scores are ranks, not similarities,
@@ -943,6 +952,9 @@ has the default below. Startup fails with a clear message naming the missing/inv
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:3000` | Comma-separated exact origins; `*` rejected |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` (slog) |
 | `LAWS_FILE` | `data/laws.yaml` | Relative to `backend/` |
+| `NEIGHBOR_RADIUS` | `0` | Adjacent articles read around each anchor; 0 disables neighbor expansion (§7) |
+| `NEIGHBOR_ANCHORS` | `2` | How many top results are expanded |
+| `NEIGHBOR_MAX` | `2` | Max chunks appended after `TOP_K` |
 | `RATE_LIMIT_PER_MINUTE` | `0` | Per-client requests/minute on `/api/ask` and `/api/search`; 0 disables (§8) |
 | `RATE_LIMIT_BURST` | `0` | Bucket size; 0 = `RATE_LIMIT_PER_MINUTE` |
 | `TRUSTED_PROXIES` | empty | Comma-separated proxy addresses allowed to set the client IP via forwarding headers; empty trusts none |
@@ -1426,7 +1438,7 @@ config and default to off, so the default `/api/ask` behavior and eval baseline 
 - [x] **9.5 ADCT query alias.** `do ADCT` / `ato das disposições constitucionais transitórias` resolve
   to CF ids with the `-ADCT` suffix through a `sections` entry in `laws.yaml`. No re-embed, no schema
   change. *Verify:* `--query` on the §7 ADCT rows; `make eval` unchanged.
-- [ ] **9.6 Neighbor expansion (opt-in).** `NEIGHBOR_RADIUS` (default 0) adds adjacent articles of the
+- [x] **9.6 Neighbor expansion (opt-in).** `NEIGHBOR_RADIUS` (default 0) adds adjacent articles of the
   top results through `GetNeighbors`.
 - [ ] **9.7 LLM reranking (opt-in).** `RERANK_ENABLED` (default false) reorders RRF candidates with one
   non-streaming chat call; fallback to RRF order on failure.

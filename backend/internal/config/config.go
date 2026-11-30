@@ -29,6 +29,9 @@ const (
 	defaultCORSOrigins           = "http://localhost:3000"
 	defaultLogLevel              = "info"
 	defaultLawsFile              = "data/laws.yaml"
+	defaultNeighborRadius        = 0
+	defaultNeighborAnchors       = 2
+	defaultNeighborMax           = 2
 	defaultRateLimitPerMinute    = 0
 	defaultRateLimitBurst        = 0
 )
@@ -52,6 +55,9 @@ type Config struct {
 	CORSAllowedOrigins    []string
 	LogLevel              string
 	LawsFile              string
+	NeighborRadius        int
+	NeighborAnchors       int
+	NeighborMax           int
 	RateLimitPerMinute    int
 	RateLimitBurst        int
 	TrustedProxies        []string
@@ -99,6 +105,15 @@ func Load() (Config, error) {
 	if cfg.RRFK, err = e.integer("RRF_K", defaultRRFK); err != nil {
 		return Config{}, err
 	}
+	if cfg.NeighborRadius, err = e.integer("NEIGHBOR_RADIUS", defaultNeighborRadius); err != nil {
+		return Config{}, err
+	}
+	if cfg.NeighborAnchors, err = e.integer("NEIGHBOR_ANCHORS", defaultNeighborAnchors); err != nil {
+		return Config{}, err
+	}
+	if cfg.NeighborMax, err = e.integer("NEIGHBOR_MAX", defaultNeighborMax); err != nil {
+		return Config{}, err
+	}
 	if cfg.RateLimitPerMinute, err = e.integer("RATE_LIMIT_PER_MINUTE", defaultRateLimitPerMinute); err != nil {
 		return Config{}, err
 	}
@@ -131,6 +146,9 @@ func (c Config) validate() error {
 	}
 	if c.RRFK <= 0 {
 		return fmt.Errorf("RRF_K must be greater than 0, got %d", c.RRFK)
+	}
+	if c.NeighborRadius < 0 || c.NeighborAnchors < 0 || c.NeighborMax < 0 {
+		return fmt.Errorf("NEIGHBOR_RADIUS, NEIGHBOR_ANCHORS and NEIGHBOR_MAX must not be negative")
 	}
 	if c.RateLimitPerMinute < 0 || c.RateLimitBurst < 0 {
 		return fmt.Errorf("RATE_LIMIT_PER_MINUTE and RATE_LIMIT_BURST must not be negative")

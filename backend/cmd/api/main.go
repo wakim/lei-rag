@@ -81,6 +81,11 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if err := retriever.SetNeighbors(rag.NeighborConfig{
+		Radius: cfg.NeighborRadius, Anchors: cfg.NeighborAnchors, Max: cfg.NeighborMax,
+	}); err != nil {
+		return err
+	}
 	streamer, err := llm.NewOpenCodeChatStreamer(cfg)
 	if err != nil {
 		return err
