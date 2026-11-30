@@ -12,14 +12,14 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 8 in progress (8.1 API law filters done; 8.2 UI pending)
-- **PLAN checklist:** 40 complete, 1 open (41 total: 8.2)
-- **Next task:** 8.2 UI law filters; not started
+- **Current phase:** Phase 8 complete (8.1 API, 8.2 UI); all PLAN §13 tasks complete
+- **PLAN checklist:** 41 complete, 0 open (41 total)
+- **Next task:** none in PLAN §13; later/optional backlog remains
 - **In progress:** None
 - **Blocked:** None
-- **Branch:** `phase-8/law-filters` (created from `main` at `8a294da`; merged to `main` by fast-forward)
+- **Branch:** `phase-8/law-filter-ui` (created from `main` at `b776047`; merged to `main` by fast-forward)
 - **Container runtime:** Podman 6.1.4
-- **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (stopped after the P8.1 verification; `rag_pgdata` preserved)
+- **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (stopped after the P8.2 browser smoke; `rag_pgdata` preserved)
 - **Compose file:** `compose.yaml`
 - **Persistent volume:** `rag_pgdata`
 - **Local tooling:** No system-wide Go install; checks use the portable Go 1.27.4 toolchain at
@@ -164,11 +164,11 @@ console errors. Phase 6 is complete.
 | ID | Status | Work item | Acceptance / verification |
 |---|---|---|---|
 | P8.1 | Done | API law filters | `POST /api/ask` and `POST /api/search` accept optional `laws[]` slugs. Unknown/empty slugs return JSON 400 before condense/retrieval/chat. `SearchChunksByLaws` and `SearchChunksFTSByLaws` add `law_id = ANY(...)`; filtered vector queries run with `SET LOCAL hnsw.ef_search = max(40, RETRIEVE_CANDIDATES*4)` (80), and direct article refs outside the filter are dropped. Real API checks returned only selected-law sources (six for `cdc`), resolved `CDC` case-insensitively, returned 400 for `xyz`/empty, and `/api/ask` with `clt` streamed six CLT sources while `cdc` on an aviso-prévio question abstained without chat. `cmd/eval --laws` shares the filter; unfiltered metrics unchanged. Details below and in `EVAL_LOG.md`. |
-| P8.2 | Pending | UI law filters | Checkboxes for laws from `GET /api/laws`, sent with every request; manually verify selected-law sources and request payloads. |
+| P8.2 | Done | UI law filters | Added `lib/laws.ts` (`fetchLaws`, `lawFilterPayload`) and `components/law-filter.tsx`: eight checkboxes loaded from `GET /api/laws`, all checked by default, above the composer. A proper subset sends exactly those slugs in `laws[]` on every ask; all checked sends `[]` (unfiltered path). The last checked box is disabled so the selection cannot become ambiguous, and a failed fetch shows a retry. Real Edge headless/CDP smoke: initial `8/8`; CLT-only selection sent `laws:["clt"]` and displayed six CLT sources; after "Nova conversa", CDC-only sent `laws:["cdc"]` and displayed six CDC sources with Art. 49 first; last box stayed checked/disabled; zero console errors. `tsc` and `build` exit 0. |
 
 **Phase exit:** filtering by `cdc` only ever returns CDC sources, and still returns `TOP_K` results.
-**API side verified 2026-11-30:** `/api/search` and `/api/ask` with `laws:["cdc"]` returned only CDC
-sources and six results. The UI criterion remains open until 8.2.
+**Verified 2026-11-30:** `/api/search`, `/api/ask` and the browser UI with `laws:["cdc"]` returned only
+CDC sources and six results. Phase 8 is complete.
 
 ---
 
@@ -187,6 +187,56 @@ sources and six results. The UI criterion remains open until 8.2.
 ---
 
 ## Recent progress
+
+- **2026-11-30 — PLAN task 8.2 verification complete (UI law filters):**
+  - **Baseline and scope:** clean `main` and `origin/main` both pointed at
+    `b776047461e7131e5186babd9775cb03e4b69e9e` (short `b776047`). Work used the new branch
+    `phase-8/law-filter-ui`. Added `frontend/src/lib/laws.ts` and
+    `frontend/src/components/law-filter.tsx`; changed `frontend/src/routes/index.tsx` and the two
+    documentation files. No backend, API contract, CORS, retrieval setting, prompt, model, schema or
+    eval-set change.
+  - **Implementation:** `fetchLaws` loads `GET /api/laws` and validates the response;
+    `lawFilterPayload` sends `[]` when every law is selected (the API's unfiltered path) and exactly
+    the selected slugs otherwise. `Home` keeps the catalog, selection and load status, toggles
+    checkboxes without allowing the last one to be unchecked, and always includes `laws` in the ask
+    request. `LawFilter` renders the "Leis:" row above the composer with a selected count and a retry
+    button on fetch failure. The selection survives "Nova conversa" and is client-only (no
+    persistence), matching the stateless v1 design.
+  - **Browser smoke (real Edge headless via CDP, dev server on `:3000`, API on `:8081`, PostgreSQL,
+    real provider, `MIN_SCORE=0.68`):**
+
+    | Interaction | Request payload / observed |
+    |---|---|
+    | Initial load | 8 checkboxes, all checked (`8/8`): CC, CDC, CF, CLT, CP, ECA, Lei do Inquilinato, LGPD |
+    | Deselect all but CLT | `laws:["clt"]`; selected count 1/8; the CLT box became disabled (last selection) |
+    | Ask "Quanto tempo dura o aviso prévio?" | payload `{"question":"Quanto tempo dura o aviso prévio?","history":[],"laws":["clt"],…}`; six sources, all CLT (Arts. 487, 488, 238, 490, 235-C, 491) |
+    | "Nova conversa", select only CDC | payload for the next ask had `history:[]` and `laws:["cdc"]` |
+    | Ask the consumer withdrawal question | payload `laws:["cdc"]`; six sources, all CDC, Art. 49 first |
+    | Click the last checked CDC box | box stayed checked and disabled |
+    | Console | zero errors or uncaught exceptions; no CORS failures |
+
+    Evidence log: `C:\Users\wakim\AppData\Local\Temp\opencode\p82-browser-smoke-3.log` (plus the
+    earlier `p82-browser-smoke-2.log`). The temporary CDP script and Edge profile were removed.
+  - **Static verification:** from `frontend/` with portable Node.js 26.13.1 and
+    `VITE_API_URL=http://localhost:8080`:
+
+    | Command | Observed output | Exit code |
+    |---|---|---:|
+    | `npx tsc --noEmit` | no output | 0 |
+    | `npm run build` | 306 client + 63 SSR modules; `routes-*.js` 134.31 kB; built in 200 ms / 104 ms | 0 |
+    | `git diff --check` | no output | 0 |
+
+  - **Limitations:** the browser check used headless Edge driven through the DevTools Protocol rather
+    than an interactive DevTools session; it still exercised the real page, checkbox clicks, request
+    payloads and displayed sources. All-checked deliberately sends `laws: []` (same result as sending
+    all eight slugs, but it keeps the unfiltered retrieval path). The selection is not persisted
+    across reloads, consistent with the client-only v1 state; no backend behavior was changed.
+  - **Cleanup and isolation:** Edge, the Vite dev server and the API were stopped; PostgreSQL was
+    stopped with `podman compose -f compose.yaml down` and `rag_pgdata` was preserved. No automated
+    test, Vitest/Jest/Playwright/Cypress, fixture, fake, `go test`, migration, re-embed or
+    prompt/model change was made.
+  - **Result:** PLAN checklist is **41 complete, 0 open**. Task 8.2 and Phase 8 are complete; all §13
+    tasks are done. The remaining work is the optional backlog in PLAN §13.
 
 - **2026-11-30 — PLAN task 8.1 verification complete (API law filters):**
   - **Baseline and scope:** clean `main` and `origin/main` both pointed at

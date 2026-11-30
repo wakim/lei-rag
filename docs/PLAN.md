@@ -753,6 +753,11 @@ Single route `/`, chat layout:
 - "Nova conversa" button: clears messages and generates a new `conversation_id` (`crypto.randomUUID()`).
 - Conversation state lives in React state only (no persistence in v1).
 - Footer disclaimer: "Respostas informativas; não substituem orientação jurídica."
+- Law filter: a "Leis:" row of checkboxes above the composer, loaded from `GET /api/laws` on mount.
+  All laws start checked; a proper subset sends exactly those slugs in `laws[]` with every ask. When
+  every law is checked the payload is `laws: []`, which the API treats as no filter and keeps the
+  unfiltered retrieval path. The last checked box cannot be unchecked, so the UI never produces an
+  ambiguous empty selection. A failed `GET /api/laws` leaves the filter off and offers a retry.
 
 Data flow:
 - The browser calls the Go API **directly**: `fetch(`${import.meta.env.VITE_API_URL}/api/ask`, …)`.
@@ -1336,12 +1341,19 @@ complete.**
   an unknown slug exited 1. `EXPLAIN` with sequence scans disabled and sorting discouraged used
   `Index Scan using chunks_embedding_hnsw ... Filter: (law_id = ANY (...))`; `SET LOCAL` reported 80.
   Unfiltered eval metrics were unchanged. Full evidence is in `BACKLOG.md` and `EVAL_LOG.md`.
-- [ ] **8.2 UI.** Checkboxes for laws (from `GET /api/laws`), sent with every request.
+- [x] **8.2 UI.** Checkboxes for laws (from `GET /api/laws`), sent with every request.
   *Verify:* manually select/deselect laws in the browser, inspect request payloads in DevTools, and
   confirm displayed sources obey the selection; record console/network observations.
+  *Verified 2026-11-30:* real Edge headless browser against the dev server and API (CDP). The page
+  loaded eight checkboxes all checked (`8/8`); deselecting all but CLT left `clt` checked and
+  disabled (last box), and the `/api/ask` payload was
+  `{"question":"Quanto tempo dura o aviso prévio?","history":[],"laws":["clt"],…}` with six CLT-only
+  sources. After "Nova conversa", selecting only CDC sent `laws:["cdc"]` and returned six CDC sources
+  with CDC Art. 49 first. The last checked box stayed checked and disabled after a click, and the
+  console had zero errors. `npx tsc --noEmit` and `npm run build` exited 0. Details in `BACKLOG.md`.
 - **Done when:** filtering by `cdc` only ever returns CDC sources, and still returns `TOP_K` results.
-  *API side verified 2026-11-30:* `/api/search` and `/api/ask` with `laws:["cdc"]` returned only CDC
-  sources and six results. The UI work (8.2) remains, so **Phase 8 is not complete yet**.
+  *Verified 2026-11-30:* `/api/search`, `/api/ask` and the browser UI with `laws:["cdc"]` returned
+  only CDC sources and six results. **Phase 8 is complete.**
 
 ### Later / optional
 - Reranking (LLM-based or cross-encoder).

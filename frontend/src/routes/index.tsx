@@ -1,10 +1,13 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent } from 'react'
 
 import { ChatMessageView } from '../components/chat-message'
+import { LawFilter } from '../components/law-filter'
 import { ask, AskError } from '../lib/ask'
 import { historyFrom, type ChatMessage } from '../lib/chat'
+import { fetchLaws, lawFilterPayload } from '../lib/laws'
+import type { LawFilterStatus, LawSummary } from '../lib/laws'
 
 export const Route = createFileRoute('/')({ component: Home })
 
@@ -13,12 +16,36 @@ function Home() {
   const [input, setInput] = useState('')
   const [streaming, setStreaming] = useState(false)
   const [conversationId, setConversationId] = useState(() => crypto.randomUUID())
+  const [laws, setLaws] = useState<LawSummary[]>([])
+  const [selectedLaws, setSelectedLaws] = useState<Set<string>>(() => new Set())
+  const [lawsStatus, setLawsStatus] = useState<LawFilterStatus>('loading')
 
   const abortRef = useRef<AbortController | null>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const stickToBottomRef = useRef(true)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+
+  const loadLaws = useCallback(async (signal?: AbortSignal) => {
+    setLawsStatus('loading')
+    try {
+      const catalog = await fetchLaws(signal)
+      setLaws(catalog)
+      setSelectedLaws(new Set(catalog.map((law) => law.slug)))
+      setLawsStatus('ready')
+    } catch (error) {
+      if (isAbortError(error)) {
+        return
+      }
+      setLawsStatus('error')
+    }
+  }, [])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void loadLaws(controller.signal)
+    return () => controller.abort()
+  }, [loadLaws])
 
   useEffect(() => {
     const textarea = textareaRef.current
@@ -76,6 +103,7 @@ function Home() {
           conversation_id: conversationId,
           question,
           history,
+          laws: lawFilterPayload(laws, selectedLaws),
         },
         {
           onMeta: (meta) =>
@@ -116,6 +144,25 @@ function Home() {
 
   function handleStop() {
     abortRef.current?.abort()
+  }
+
+  function handleToggleLaw(slug: string) {
+    setSelectedLaws((current) => {
+      const next = new Set(current)
+      if (next.has(slug)) {
+        if (next.size === 1) {
+          return current
+        }
+        next.delete(slug)
+      } else {
+        next.add(slug)
+      }
+      return next
+    })
+  }
+
+  function handleRetryLaws() {
+    void loadLaws()
   }
 
   function handleNewConversation() {
@@ -195,6 +242,13 @@ function Home() {
 
       <footer className="border-t border-stone-200 bg-white">
         <div className="mx-auto w-full max-w-3xl px-4 py-3">
+          <LawFilter
+            laws={laws}
+            selected={selectedLaws}
+            status={lawsStatus}
+            onToggle={handleToggleLaw}
+            onRetry={handleRetryLaws}
+          />
           <form onSubmit={handleSubmit} className="flex items-end gap-2">
             <textarea
               ref={textareaRef}
