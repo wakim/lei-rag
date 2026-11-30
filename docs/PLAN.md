@@ -699,6 +699,15 @@ SSE implementation details:
 - `data` is always a single line of JSON, so tokens containing newlines are safe.
 - The `http.Server` must have `WriteTimeout: 0` (streams can be long); use `ReadHeaderTimeout: 10s`.
 
+### Rate limiting (`internal/httpapi/ratelimit.go`, task 9.10)
+
+Optional per-client token bucket on `POST /api/ask` and `POST /api/search` only, keyed by
+`c.ClientIP()`. Gin trusts only `TRUSTED_PROXIES` (empty = none), so `X-Forwarded-For` cannot spoof
+the key. The middleware runs after CORS and before the handler reads the body: an over-budget client
+gets JSON `429 {"error":"Muitas requisições. Tente novamente em N s."}` with `Retry-After` (not
+exposed to the browser; the wait is in the message) and no retrieval or provider call. Disabled by
+default (`RATE_LIMIT_PER_MINUTE=0`). The frontend already shows the JSON `error` text.
+
 ### CORS (`internal/httpapi/cors.go`)
 
 The browser calls the Go API directly from a different origin (`http://localhost:3000` →
@@ -910,6 +919,9 @@ has the default below. Startup fails with a clear message naming the missing/inv
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:3000` | Comma-separated exact origins; `*` rejected |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` (slog) |
 | `LAWS_FILE` | `data/laws.yaml` | Relative to `backend/` |
+| `RATE_LIMIT_PER_MINUTE` | `0` | Per-client requests/minute on `/api/ask` and `/api/search`; 0 disables (§8) |
+| `RATE_LIMIT_BURST` | `0` | Bucket size; 0 = `RATE_LIMIT_PER_MINUTE` |
+| `TRUSTED_PROXIES` | empty | Comma-separated proxy addresses allowed to set the client IP via forwarding headers; empty trusts none |
 | `VITE_API_URL` (frontend/.env) | `http://localhost:8080` | Go API base URL used by the browser |
 
 ---
@@ -1393,7 +1405,7 @@ config and default to off, so the default `/api/ask` behavior and eval baseline 
   reopen or delete them.
 - [ ] **9.9 Older-turn summarization (opt-in).** `HISTORY_SUMMARY_ENABLED` (default false) folds
   messages beyond the window into a rolling summary carried by the client.
-- [ ] **9.10 Rate limiting (opt-in).** Per-IP token bucket on `/api/ask` and `/api/search`
+- [x] **9.10 Rate limiting (opt-in).** Per-IP token bucket on `/api/ask` and `/api/search`
   (`RATE_LIMIT_PER_MINUTE`, default 0 = off).
 - [x] **9.11 Ingest deletion guard.** `ingest` aborts a law whose sync would delete more than
   `--max-delete-ratio` of its stored chunks.

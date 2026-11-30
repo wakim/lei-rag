@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 
 	"leirag/internal/store"
@@ -31,21 +32,33 @@ type Dependencies struct {
 	Ask                AskHandler
 	Search             Searcher
 	CORSAllowedOrigins []string
+	// RateLimitPerMinute and RateLimitBurst configure the per-client limit on
+	// /api/ask and /api/search; a non-positive per-minute value disables it.
+	RateLimitPerMinute int
+	RateLimitBurst     int
+	// TrustedProxies lists the proxy addresses whose forwarding headers may
+	// set the client IP. Empty trusts none, so the socket address is used.
+	TrustedProxies []string
 }
 
 // NewRouter builds the public HTTP router, including CORS, the ask handler and
-// the retrieval-only search endpoint.
-func NewRouter(deps Dependencies) *gin.Engine {
+// the retrieval-only search endpoint. The optional rate limit applies only to
+// the two endpoints that call the provider.
+func NewRouter(deps Dependencies) (*gin.Engine, error) {
 	router := gin.New()
+	if err := router.SetTrustedProxies(deps.TrustedProxies); err != nil {
+		return nil, fmt.Errorf("configurar proxies confiáveis: %w", err)
+	}
 	router.Use(gin.Recovery())
 	router.Use(corsMiddleware(deps.CORSAllowedOrigins))
 
+	limit := rateLimitMiddleware(newRateLimiter(deps.RateLimitPerMinute, deps.RateLimitBurst))
 	router.GET("/health", healthHandler(deps.DB))
 	router.GET("/api/laws", lawsHandler(deps.Laws))
-	router.POST("/api/ask", deps.Ask.Ask)
-	router.POST("/api/search", searchHandler(deps.Search))
+	router.POST("/api/ask", limit, deps.Ask.Ask)
+	router.POST("/api/search", limit, searchHandler(deps.Search))
 
-	return router
+	return router, nil
 }
 
 func healthHandler(pinger Pinger) gin.HandlerFunc {

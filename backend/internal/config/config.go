@@ -29,6 +29,8 @@ const (
 	defaultCORSOrigins           = "http://localhost:3000"
 	defaultLogLevel              = "info"
 	defaultLawsFile              = "data/laws.yaml"
+	defaultRateLimitPerMinute    = 0
+	defaultRateLimitBurst        = 0
 )
 
 // Config is the complete set of runtime settings for the backend.
@@ -50,6 +52,9 @@ type Config struct {
 	CORSAllowedOrigins    []string
 	LogLevel              string
 	LawsFile              string
+	RateLimitPerMinute    int
+	RateLimitBurst        int
+	TrustedProxies        []string
 }
 
 // Load reads configuration from the process environment, falling back to the
@@ -74,6 +79,7 @@ func Load() (Config, error) {
 	cfg.CORSAllowedOrigins = e.csv("CORS_ALLOWED_ORIGINS", defaultCORSOrigins)
 	cfg.LogLevel = e.string("LOG_LEVEL", defaultLogLevel)
 	cfg.LawsFile = e.string("LAWS_FILE", defaultLawsFile)
+	cfg.TrustedProxies = e.csv("TRUSTED_PROXIES", "")
 
 	if cfg.EmbedDims, err = e.integer("EMBED_DIMS", defaultEmbedDims); err != nil {
 		return Config{}, err
@@ -91,6 +97,12 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	if cfg.RRFK, err = e.integer("RRF_K", defaultRRFK); err != nil {
+		return Config{}, err
+	}
+	if cfg.RateLimitPerMinute, err = e.integer("RATE_LIMIT_PER_MINUTE", defaultRateLimitPerMinute); err != nil {
+		return Config{}, err
+	}
+	if cfg.RateLimitBurst, err = e.integer("RATE_LIMIT_BURST", defaultRateLimitBurst); err != nil {
 		return Config{}, err
 	}
 
@@ -119,6 +131,9 @@ func (c Config) validate() error {
 	}
 	if c.RRFK <= 0 {
 		return fmt.Errorf("RRF_K must be greater than 0, got %d", c.RRFK)
+	}
+	if c.RateLimitPerMinute < 0 || c.RateLimitBurst < 0 {
+		return fmt.Errorf("RATE_LIMIT_PER_MINUTE and RATE_LIMIT_BURST must not be negative")
 	}
 	if len(c.CORSAllowedOrigins) == 0 {
 		return fmt.Errorf("CORS_ALLOWED_ORIGINS must contain at least one origin")

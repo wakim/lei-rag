@@ -86,13 +86,19 @@ func run(ctx context.Context) error {
 		return err
 	}
 
-	router := httpapi.NewRouter(httpapi.Dependencies{
+	router, err := httpapi.NewRouter(httpapi.Dependencies{
 		DB:                 pool,
 		Laws:               queries,
 		Ask:                httpapi.NewHandler(retriever, streamer, cfg.HistoryTurns),
 		Search:             retriever,
 		CORSAllowedOrigins: cfg.CORSAllowedOrigins,
+		RateLimitPerMinute: cfg.RateLimitPerMinute,
+		RateLimitBurst:     cfg.RateLimitBurst,
+		TrustedProxies:     cfg.TrustedProxies,
 	})
+	if err != nil {
+		return err
+	}
 
 	server := &http.Server{
 		Addr:              cfg.APIAddr,
