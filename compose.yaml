@@ -16,5 +16,35 @@ services:
       timeout: 5s
       retries: 10
 
+  # Application images (task 9.12). They use the "app" profile, so `make db-up`
+  # still starts only PostgreSQL. Build the images with `podman build` (which
+  # honors .containerignore) through `make images`, apply migrations from the
+  # host (`make migrate`), then start them with `make app-up`.
+  api:
+    profiles: ["app"]
+    image: localhost/lei-rag-api:local
+    pull_policy: never
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgres://rag:rag@postgres:5432/rag?sslmode=disable
+      API_ADDR: ":8080"
+      CORS_ALLOWED_ORIGINS: http://localhost:3000
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  frontend:
+    profiles: ["app"]
+    image: localhost/lei-rag-frontend:local
+    pull_policy: never
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - api
+
 volumes:
   pgdata:

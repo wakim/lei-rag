@@ -61,6 +61,8 @@ further work. Makefile targets, run from `backend/`:
 | `make ingest` | `go run ./cmd/ingest` (flags: `--law cdc --dry-run --refetch --max-delete-ratio 0.2`; pass with `ARGS="..."`) |
 | `make api` | `go run ./cmd/api` |
 | `make eval` | `go run ./cmd/eval` (flags: see PLAN §10; `ARGS="..."`) |
+| `make images` | `podman build` of `localhost/lei-rag-api:local` and `localhost/lei-rag-frontend:local` |
+| `make app-up` / `make app-down` | start/remove the `api` + `frontend` containers (Compose profile `app`) |
 | `make check` | `gofmt -l .` (must print nothing) + `go vet ./...` + `go build ./...` |
 
 Frontend (from `frontend/`): `npm install`, `npm run dev`, `npm run build`.

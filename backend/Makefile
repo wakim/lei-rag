@@ -3,7 +3,11 @@
 ENV_VARS := DATABASE_URL OPENCODE_API_KEY OPENCODE_BASE_URL \
   EMBED_MODEL EMBED_DIMS EMBED_QUERY_INSTRUCTION CHAT_MODEL CONDENSE_MODEL \
   HISTORY_TURNS TOP_K MIN_SCORE RETRIEVE_CANDIDATES RRF_K \
-  API_ADDR CORS_ALLOWED_ORIGINS LAWS_FILE LOG_LEVEL
+  API_ADDR CORS_ALLOWED_ORIGINS LAWS_FILE LOG_LEVEL \
+  RATE_LIMIT_PER_MINUTE RATE_LIMIT_BURST TRUSTED_PROXIES \
+  NEIGHBOR_RADIUS NEIGHBOR_ANCHORS NEIGHBOR_MAX \
+  RERANK_ENABLED RERANK_CANDIDATES \
+  HISTORY_SUMMARY_MAX_CHARS
 
 # Protect non-empty process-environment values before parsing .env. The
 # override directive prevents included assignments from replacing them,
@@ -22,7 +26,7 @@ export $(ENV_VARS)
 # Extra flags for ingest and eval, e.g. make ingest ARGS="--law cdc --dry-run".
 ARGS ?=
 
-.PHONY: db-up db-down migrate sqlc ingest api eval check
+.PHONY: db-up db-down migrate sqlc ingest api eval check images app-up app-down
 
 db-up:
 	podman compose -f ../compose.yaml up -d --wait
@@ -30,6 +34,20 @@ db-up:
 # Plain "down" removes containers and networks but keeps the named pgdata volume.
 db-down:
 	podman compose -f ../compose.yaml down
+
+# Container images for the API and frontend (task 9.12). podman build honors
+# .containerignore. The frontend bundles VITE_API_URL at build time.
+images:
+	podman build -t localhost/lei-rag-api:local -f Containerfile .
+	podman build -t localhost/lei-rag-frontend:local -f ../frontend/Containerfile \
+		--build-arg VITE_API_URL=http://localhost:8080 ../frontend
+
+# Start/stop only the application containers; PostgreSQL is managed by db-up/db-down.
+app-up:
+	podman compose -f ../compose.yaml --profile app up -d --wait api frontend
+
+app-down:
+	podman compose -f ../compose.yaml --profile app rm -s -f api frontend
 
 migrate:
 	go tool goose -dir migrations postgres "$$DATABASE_URL" up

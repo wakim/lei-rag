@@ -1,0 +1,15 @@
+# Frontend image (task 9.12). Build context: frontend/.
+# VITE_API_URL is bundled into the client JS at build time, so the image is
+# tied to the API URL passed as a build argument.
+FROM docker.io/library/node:26.13.1-slim
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY . .
+ARG VITE_API_URL=http://localhost:8080
+ENV VITE_API_URL=$VITE_API_URL
+RUN npm run build
+EXPOSE 3000
+# TanStack Start builds a fetch handler, not a standalone Node server; Vite's
+# preview server serves it with SSR. Adequate for this learning project.
+CMD ["npx", "vite", "preview", "--host", "0.0.0.0", "--port", "3000", "--strictPort"]
