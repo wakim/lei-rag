@@ -515,3 +515,11 @@ drift, not from condensing; the controlled comparison is the follow-up block onl
 tuning in P5.8. Carry the follow-up retrieval regression to the later quality pass. The canonical
 store follow-up did not retrieve CDC Art. 49 when condensing was enabled, so the Phase 5 exit criterion
 is not marked complete here.
+
+**Exit review (2026-11-30):** a real `/api/ask` smoke with CDC history reproduced the condense-on
+behaviour: the question became `Posso devolver um produto comprado em uma loja física?` and the six
+sources were all CDC (Arts. 18, 12, 54-F, 6, 58 and 26), with CDC Art. 49 absent and a not-found answer.
+The original Phase 5 Done-when text requires that the follow-up "retrieves CDC articles", not the
+specific Art. 49; the stricter Art. 49 reading was introduced in P5.8 and is withdrawn. Phase 5 is
+therefore closed, and the Art. 49 recall miss is carried to the Phase 7 quality pass without retrieval
+tuning here.

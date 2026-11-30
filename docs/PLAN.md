@@ -1150,16 +1150,18 @@ Commands below are written for `backend/` as the working directory unless stated
   without condensing (`--no-condense`). Log in `EVAL_LOG.md`.
   *Reconciliation note (2026-11-30):* five verified follow-up cases and separate single-turn/follow-up
   reports were added. Real condense-on and `--no-condense` runs both exited 0; condensing worsened
-  follow-up Hit@3/Hit@6 and introduced one miss, recorded without tuning in `EVAL_LOG.md`. The Phase 5
-  exit criterion remains open because the canonical store follow-up did not retrieve CDC Art. 49 with
-  condensing enabled.
+  follow-up Hit@3/Hit@6 and introduced one miss, recorded without tuning in `EVAL_LOG.md`. The missing
+  CDC Art. 49 was reviewed by the Phase 5 exit audit below.
 - **Done when:** `curl -N -X POST localhost:8080/api/ask -H "Content-Type: application/json"
   -d '{"conversation_id":"…","question":"..."}'` streams `meta → sources → token… → done`; an off-topic
   question returns the not-found message without a chat call; the follow-up "E se eu comprei na loja
   física?" (with CDC history) retrieves CDC articles.
-  *Exit interpretation (2026-11-30):* "retrieves CDC articles" means the canonical store follow-up
-  retrieves its expected CDC Art. 49, not merely any CDC chunk. The condense-on eval missed that
-  article, so the exit remains open while the task itself is complete.
+  *Exit review (2026-11-30):* the literal criterion is met. A real `/api/ask` smoke with CDC history
+  condensed the follow-up into "Posso devolver um produto comprado em uma loja física?" and returned
+  six sources, all from the CDC (Arts. 18, 12, 54-F, 6, 58 and 26); CDC Art. 49 was not among them and
+  the answer was the fixed not-found sentence. The stricter reading recorded during P5.8 — requiring
+  Art. 49 itself — was not part of the original Done-when text and is withdrawn. The recall miss is
+  carried to the Phase 7 quality pass (7.3) instead of blocking this phase. **Phase 5 is complete.**
 
 ### Phase 6 — Frontend (chat)
 

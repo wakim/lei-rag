@@ -12,14 +12,14 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 5 API — task 5.8 verified; follow-up eval on/off completed with a regression record
+- **Current phase:** Phase 5 API — exit review complete; Phase 5 closed, Phase 6 not started
 - **PLAN checklist:** 30 complete, 11 open (41 total)
-- **Next task:** Phase 5 exit review; do not start 6.1 until the exit criterion is resolved
+- **Next task:** Phase 6.1 scaffold; do not start until requested
 - **In progress:** None
 - **Blocked:** None
-- **Branch:** `phase-5/p58-followup-eval` (created from `main` at `ce2bb36`; P5.8 verified)
+- **Branch:** `phase-5/exit-review` (created from `main` at `907ea95`; merged to `main` by fast-forward)
 - **Container runtime:** Podman 6.1.4
-- **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (stopped after the P5.8 eval; `rag_pgdata` preserved)
+- **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (stopped after the exit-review smoke; `rag_pgdata` preserved)
 - **Compose file:** `compose.yaml`
 - **Persistent volume:** `rag_pgdata`
 - **Local tooling:** No system-wide Go install; checks use the portable Go 1.27.4 toolchain at
@@ -113,6 +113,9 @@ The controlled comparison and complete outputs are recorded in `EVAL_LOG.md` and
 
 **Phase exit:** A manual `/api/ask` request streams `meta → sources → token… → done`; off-topic input
 returns the not-found message without a chat call; the store follow-up retrieves CDC articles.
+Verified 2026-11-30 by the exit review: the condense-on follow-up returned six CDC sources (Arts. 18,
+12, 54-F, 6, 58 and 26). CDC Art. 49 was not retrieved and the answer was not-found; that recall miss is
+carried to the Phase 7 quality pass. Phase 5 is complete.
 
 ---
 
@@ -163,6 +166,53 @@ link, and the store follow-up shows the rewritten search question.
 ---
 
 ## Recent progress
+
+- **2026-11-30 — Phase 5 exit review closed (follow-up retrieves CDC articles):**
+  - **Baseline and scope:** clean `main` and `origin/main` both pointed at
+    `907ea9582632c7ef9a3da0066834bf066e7f2b49`. Work used the new branch `phase-5/exit-review`.
+    The audit read PLAN §13 Phase 5 (including the P5.8 note and Done-when), BACKLOG P5.5–P5.8 and the
+    P5.8 `EVAL_LOG.md` entry. P5.1–P5.8 were preserved; no code, retrieval setting, schema, migration,
+    sqlc query or Phase 6 task was changed.
+  - **Criterion audit:** the original Done-when text requires only that the follow-up
+    `E se eu comprei na loja física?` (with CDC history) "retrieves CDC articles". The stricter reading
+    that it must retrieve its expected CDC Art. 49 was added in P5.8 by the agent, not by the plan.
+    P5.8 had already shown the condense-on miss and the condense-off rank-1 hit. With user approval, the
+    literal plan text prevails, the stricter note is withdrawn, and the Art. 49 recall miss is carried to
+    the Phase 7 quality pass (7.3).
+  - **Infrastructure:** `podman compose -f compose.yaml up -d --wait` from the repository root exited 0
+    and reported `rag-postgres-1` healthy (`pgvector/pgvector:0.8.7-pg19-trixie`). SQL reads confirmed
+    eight laws and 4,304 chunks. The API was started from `backend/` with the portable Go 1.27.4
+    toolchain and process-only `CHAT_MODEL=hy4-flash` / `CONDENSE_MODEL=hy4-flash`; `.env` and repository
+    configuration were unchanged. `GET /health` returned HTTP 200 `{"status":"ok"}`.
+  - **`/api/ask` smoke:** `curl.exe -s -N -X POST http://localhost:8080/api/ask` with a valid UUID,
+    CDC history (internet purchase + an assistant answer citing CDC Art. 49) and question
+    `E se eu comprei na loja física?` returned HTTP 200 and exit code 0 after 13.73 s. The SSE stream
+    was `meta → sources → token… → done`:
+    - `meta`: `{"standalone_question":"Posso devolver um produto comprado em uma loja física?"}`.
+    - `sources`: six results, all `"law":"CDC"` — Art. 18 (score 0.7001), Art. 12 (0.6536), Art. 54-F
+      (0.6002), Art. 6 (0.6152), Art. 58 (0.6140) and Art. 26 (0.6081). CDC Art. 49 was absent.
+    - `token…`: `Nao encontrei a resposta nas leis indexadas.` in four deltas.
+    - `done`: `{"usage":{"prompt_tokens":3001,"completion_tokens":1428,"cost":0},"latency_ms":10000,"not_found":true}`.
+    - The one structured `ask request` record matched the stream: same standalone question, chunk ids
+      `[448,442,491,3573,496,456]`, the six scores, `latency_ms:13728`, `not_found:true`; no history,
+      Authorization or API key was logged.
+  - **Static verification:** commands ran from `backend/` with portable Go 1.27.4 at
+    `C:\Users\wakim\AppData\Local\Temp\opencode\gotoolchain\go\bin`.
+
+    | Command | Observed output | Exit code |
+    |---|---|---:|
+    | `gofmt -l .` | no output | 0 |
+    | `go vet ./...` | no output | 0 |
+    | `go build ./...` | no output | 0 |
+    | `git diff --check` | no output | 0 |
+
+  - **Decision:** the literal Phase 5 exit criterion is met, so Phase 5 is closed. The smoke reproduced
+    the known condense-on retrieval limitation: the follow-up stays in the CDC but misses Art. 49 and
+    ends in the fixed not-found answer. No retrieval tuning was performed; the miss remains assigned to
+    Phase 7.3. Phase 6.1 was not started.
+  - **Isolation:** no automated test, `go test`, fixture, golden, fake, `httptest`, retrieval/chunking/
+    embed-text change, `TOP_K`/`MIN_SCORE`/model/dimension change, schema, migration or later-phase
+    feature was created or run.
 
 - **2026-11-30 — PLAN task 5.8 verification complete (Follow-up evaluation):**
   - **Baseline and scope:** clean `main` and `origin/main` both pointed at
