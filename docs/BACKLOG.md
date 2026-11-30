@@ -12,12 +12,12 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 5 API — exit review complete; Phase 5 closed, Phase 6 not started
-- **PLAN checklist:** 30 complete, 11 open (41 total)
-- **Next task:** Phase 6.1 scaffold; do not start until requested
+- **Current phase:** Phase 6 Frontend - 6.1 scaffold complete; 6.2 not started
+- **PLAN checklist:** 31 complete, 10 open (41 total)
+- **Next task:** Phase 6.2 SSE client; do not start until requested
 - **In progress:** None
 - **Blocked:** None
-- **Branch:** `phase-5/exit-review` (created from `main` at `907ea95`; merged to `main` by fast-forward)
+- **Branch:** `phase-6/scaffold` (created from `main` at `e99978e`; merged to `main` by fast-forward)
 - **Container runtime:** Podman 6.1.4
 - **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (stopped after the exit-review smoke; `rag_pgdata` preserved)
 - **Compose file:** `compose.yaml`
@@ -25,6 +25,12 @@ checklist in `PLAN.md` §13 aligned.
 - **Local tooling:** No system-wide Go install; checks use the portable Go 1.27.4 toolchain at
   `C:\Users\wakim\AppData\Local\Temp\opencode\gotoolchain`. GNU make 4.4.1 is installed locally via
   winget; Makefile checks run from Git Bash with the local tools supplied through the session PATH.
+  No system-wide Node.js install: Phase 6 uses the portable Node.js **26.13.1** / npm **11.20.0**
+  from `C:\Users\wakim\AppData\Local\Temp\opencode\node-v26.13.1-win-x64`, added to the session PATH.
+
+- **External commit:** `compose.yaml` was edited outside this task at 2026-11-30 17:18 (PostgreSQL
+  port now `127.0.0.1:5432:5432`) and committed externally as `067fb18` on this branch. It is not part
+  of the frontend commit.
 
 Status values: **Done**, **In progress**, **Pending**, **Blocked**, **Removed**.
 
@@ -123,7 +129,7 @@ carried to the Phase 7 quality pass. Phase 5 is complete.
 
 | ID | Status | Work item | Acceptance / verification |
 |---|---|---|---|
-| P6.1 | Pending | TanStack Start chat application | Browser calls the Go API directly, parses SSE, shows per-message sources, supports stop/new conversation, and sends history. |
+| P6.1 | Done | TanStack Start scaffold | Official TanStack Start template (React, TypeScript, Tailwind, no extra add-ons) pinned to PLAN §2 versions, strict mode, minimal Portuguese home page and `frontend/.env.example` with `VITE_API_URL=http://localhost:8080`. TypeScript 7.0.2 works, so no 6.x fallback. `npm run build` and `npx tsc --noEmit` exited 0; the dev server on port 3000 returned HTTP 200 with the `Lei RAG` page. No chat, SSE, sources panel or API call yet. |
 | P6.2 | Pending | Browser integration checks | No CORS errors appear; preflight `OPTIONS` returns `204` in DevTools. |
 
 **Phase exit:** The online-purchase question streams a cited CDC Art. 49 answer with a working source
@@ -166,6 +172,52 @@ link, and the store follow-up shows the rewritten search question.
 ---
 
 ## Recent progress
+
+- **2026-11-30 — PLAN task 6.1 verification complete (frontend scaffold):**
+  - **Baseline and scope:** clean `main` and `origin/main` both pointed at
+    `e99978eb1a6b267ad0af0fff6a3811af9cbb7730`. Work used the new branch `phase-6/scaffold`.
+    Only `frontend/` and the two documentation files were changed; no backend file, schema, migration,
+    prompt, retrieval setting, API contract or CORS configuration was touched. Tasks 6.2–6.4 were not
+    started.
+  - **Tooling:** no system Node.js was installed, so the plan's Node.js **26.13.1** LTS (win-x64 zip,
+    SHA-256 `e2edda75bfb089654705cf65a13b58933bfd5f57148e8ebda916f58a2474f1f7`) and its bundled npm
+    **11.20.0** were unpacked into the existing portable-tool directory and added to the session PATH.
+    Nothing was installed system-wide.
+  - **Scaffold:** `npx @tanstack/cli@latest create frontend --framework React --build-tool vite
+    --no-examples --no-toolchain --no-git --no-intent --package-manager npm --no-install -y`
+    generated the official React/Vite/Tailwind template. The unused default devtools packages
+    (`@tanstack/react-devtools`, `@tanstack/react-router-devtools`, `@tanstack/devtools-vite`) were
+    removed, and the route, root, Vite config, package versions, port 3000 and `.env.example` were
+    adjusted to the task contract. `src/routes/index.tsx` is a minimal static page; there is no fetch,
+    SSE, chat component, sources panel or component library. `src/routeTree.gen.ts` is the generated
+    router tree from `vite build`.
+  - **Effective versions (`npm ls`):** `@tanstack/react-start@1.169.7`, `@tanstack/react-router@1.170.46`,
+    `react@19.3.1`, `react-dom@19.3.1`, `vite@8.4.0`, `@vitejs/plugin-react@6.3.0`, `typescript@7.0.2`,
+    `tailwindcss@4.3.5`, `@tailwindcss/vite@4.3.5`. `npm ls` exited 0; `react-markdown` was deliberately
+    not installed (Phase 6.3).
+  - **Verification (from `frontend/`):**
+
+    | Command | Observed output | Exit code |
+    |---|---|---:|
+    | `npm install` | `added 123 packages, and audited 130 packages in 17s`; `found 0 vulnerabilities` | 0 |
+    | `npm ls @tanstack/react-start @tanstack/react-router react react-dom vite typescript tailwindcss` | the versions above, all deduped | 0 |
+    | `npm run build` | `vite v8.4.0`; 140 client modules and 54 SSR modules transformed; client `styles-*.css` 5.60 kB, `index-*.js` 340.68 kB; built in 155 ms and 77 ms | 0 |
+    | `npx tsc --noEmit` | no output | 0 |
+    | `npm run dev` | `VITE v8.4.0 ready in 437 ms`; `Local: http://localhost:3000/` | server stopped after the check |
+    | `Invoke-WebRequest http://localhost:3000/` | `STATUS=200`, `TITLE_MATCH=True`, `H1_MATCH=True` | 0 |
+
+  - **TypeScript 7 decision:** the official template's `tsc --noEmit` and production build both passed
+    with TypeScript **7.0.2**, so the PLAN §2 fallback to the latest 6.x was not used. The outcome is
+    recorded in PLAN §2.
+  - **Isolation:** no automated test, Vitest/Jest/Playwright/Cypress, fixture, mock or `go test` was
+    created or run; no Docker command was used; Podman and PostgreSQL were not needed. `frontend/.env`
+    was not created and no environment secret was read or printed.
+  - **External commit:** `compose.yaml` was modified outside this task at 17:18 (PostgreSQL port changed
+    to `127.0.0.1:5432:5432`) and committed externally as `067fb18 chore(compose): bind Postgres to
+    loopback only`. It sits between the Phase 5 baseline and the frontend commit; the frontend commit
+    does not modify it. The final tree is clean after the frontend commit.
+  - **Result:** PLAN checklist is now **31 complete, 10 open (41 total)**. Task 6.1 is complete; the
+    next checkbox is **6.2 SSE client**, which was not started.
 
 - **2026-11-30 — Phase 5 exit review closed (follow-up retrieves CDC articles):**
   - **Baseline and scope:** clean `main` and `origin/main` both pointed at

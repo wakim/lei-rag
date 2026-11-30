@@ -101,8 +101,12 @@ Verified on **2026-11-28**: sqlc v1.31.1 generated the reconciled Postgres 19 sc
 through `00002`) and all 12 planned queries without errors. PostgreSQL reported `19.0` and pgvector
 reported `0.8.7`. `EXPLAIN ANALYZE` used `Index Scan using chunks_embedding_hnsw` for cosine ordering
 when sequential scans were disabled inside a rolled-back transaction; the default planner chose a
-sequential scan for the current 3,266-row table. The TypeScript 7 compatibility check remains pending
-until the frontend scaffold.
+sequential scan for the current 3,266-row table.
+
+The TypeScript 7 compatibility check was completed on **2026-11-30** during the Phase 6.1 scaffold.
+With Node.js 26.13.1 and npm 11.20.0, the official TanStack Start template pinned to
+`typescript@7.0.2` passed `npx tsc --noEmit` with no output and exit 0, and `npm run build` exited 0.
+The 6.x fallback was not needed, so TypeScript **7.0.2** stays as the frontend version.
 
 ### Models and provider
 
@@ -1165,7 +1169,7 @@ Commands below are written for `backend/` as the working directory unless stated
 
 ### Phase 6 — Frontend (chat)
 
-- [ ] **6.1 Scaffold.** Official TanStack Start template in `frontend/` (React, TypeScript, Tailwind, no
+- [x] **6.1 Scaffold.** Official TanStack Start template in `frontend/` (React, TypeScript, Tailwind, no
   extra add-ons), bumped to the versions in §2. Dev server on port 3000. `frontend/.env.example` with
   `VITE_API_URL=http://localhost:8080`. TypeScript 7 check from §2; record the outcome there.
   *Verify:* `npm run build` and `npx tsc --noEmit` pass; `npm run dev` shows the page.
