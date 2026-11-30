@@ -63,9 +63,10 @@ type tokenEvent struct {
 }
 
 type doneEvent struct {
-	Usage     *llm.Usage `json:"usage,omitempty"`
-	LatencyMS int64      `json:"latency_ms"`
-	NotFound  bool       `json:"not_found"`
+	Usage            *llm.Usage `json:"usage,omitempty"`
+	LatencyMS        int64      `json:"latency_ms"`
+	NotFound         bool       `json:"not_found"`
+	InvalidCitations []string   `json:"invalid_citations,omitempty"`
 }
 
 type errorEvent struct {
@@ -82,6 +83,7 @@ type askLog struct {
 	scores             []float64
 	usage              llm.Usage
 	notFound           bool
+	invalidCitations   []string
 	started            time.Time
 }
 
@@ -97,6 +99,7 @@ func (l *askLog) attrs() []any {
 		"prompt_tokens", l.usage.PromptTokens,
 		"completion_tokens", l.usage.CompletionTokens,
 		"not_found", l.notFound,
+		"invalid_citations", l.invalidCitations,
 	}
 	if l.usage.Cost != nil {
 		attrs = append(attrs, "cost", *l.usage.Cost)
@@ -136,10 +139,11 @@ func NewHandler(retriever Searcher, streamer llm.ChatStreamer, historyTurns int)
 func (h *Handler) Ask(c *gin.Context) {
 	ctx := c.Request.Context()
 	log := askLog{
-		status:   "invalid_request",
-		started:  time.Now(),
-		chunkIDs: []int64{},
-		scores:   []float64{},
+		status:           "invalid_request",
+		started:          time.Now(),
+		chunkIDs:         []int64{},
+		scores:           []float64{},
+		invalidCitations: []string{},
 	}
 	defer func() {
 		// A disconnected client cancels ctx, so an upstream failure seen at
@@ -243,9 +247,12 @@ func (h *Handler) Ask(c *gin.Context) {
 		return
 	}
 
+	invalidCitations := rag.InvalidCitations(answer.String(), results)
+	log.invalidCitations = invalidCitations
 	done := doneEvent{
-		LatencyMS: time.Since(started).Milliseconds(),
-		NotFound:  isNotFoundAnswer(answer.String()),
+		LatencyMS:        time.Since(started).Milliseconds(),
+		NotFound:         isNotFoundAnswer(answer.String()),
+		InvalidCitations: invalidCitations,
 	}
 	log.notFound = done.NotFound
 	if usage.PromptTokens > 0 || usage.CompletionTokens > 0 || usage.Cost != nil {

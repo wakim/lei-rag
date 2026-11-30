@@ -12,14 +12,14 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 6 Frontend complete; Phase 7 not started
-- **PLAN checklist:** 34 complete, 7 open (41 total)
-- **Next task:** Phase 7.1 citation post-check; do not start until requested
+- **Current phase:** Phase 7 in progress; 7.1 Citation post-check complete
+- **PLAN checklist:** 35 complete, 6 open (41 total)
+- **Next task:** Phase 7.2 eval answer mode; do not start until requested
 - **In progress:** None
 - **Blocked:** None
-- **Branch:** `phase-6/exit-fix` (created from `main` at `b4a6934`; merged to `main` by fast-forward)
+- **Branch:** `phase-7/citation-post-check` (created from `main` at `ff8df2b`; merged to `main` by fast-forward)
 - **Container runtime:** Podman 6.1.4
-- **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (stopped after the Phase 6 exit smoke; `rag_pgdata` preserved)
+- **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (stopped after the Phase 7.1 smoke; `rag_pgdata` preserved)
 - **Compose file:** `compose.yaml`
 - **Persistent volume:** `rag_pgdata`
 - **Local tooling:** No system-wide Go install; checks use the portable Go 1.27.4 toolchain at
@@ -148,8 +148,9 @@ console errors. Phase 6 is complete.
 
 | ID | Status | Work item | Acceptance / verification |
 |---|---|---|---|
-| P7.1 | Pending | Retrieval and generation tuning | Tune `MIN_SCORE`, `TOP_K`, embed prefix, and chunk splitting one change at a time using eval results. |
-| P7.2 | Pending | Citation post-check | Generated citations are checked against retrieved articles and invalid citations are flagged. |
+| P7.1 | Done | Citation post-check | `internal/rag/citations.go` extracts `[LAW, art./arts. N]`, normalizes law via `short_name` and articles via `lawref`, and returns unmatched original labels. `/api/ask` exposes them in `done.invalid_citations` (omitted when empty) and the `ask request` log. Verified 2026-11-30 with a real valid answer and controlled pure-function cases. |
+| P7.2 | Pending | Eval answer mode | `cmd/eval --answers` reports citation validity, citation recall and not-found accuracy; log a "before tuning" entry. |
+| P7.3 | Pending | Retrieval and generation tuning | Tune `MIN_SCORE`, `TOP_K`, `RETRIEVE_CANDIDATES`, embed-text prefix, query instruction and chunk splitting one change at a time using eval results. |
 
 ---
 
@@ -179,6 +180,74 @@ console errors. Phase 6 is complete.
 ---
 
 ## Recent progress
+
+- **2026-11-30 — PLAN task 7.1 verification complete (citation post-check):**
+  - **Baseline and scope:** clean `main` and `origin/main` both pointed at
+    `ff8df2b86445462f6aee8bc7db45a3255535e09d`. Work used the new branch
+    `phase-7/citation-post-check`. Only `backend/internal/rag/citations.go`,
+    `backend/internal/httpapi/ask.go` and the two documentation files changed; retrieval, prompt,
+    models, embeddings, chunking, `TOP_K`, `MIN_SCORE`, `RETRIEVE_CANDIDATES`, `RRF_K`, schema, SQL,
+    migrations, CORS and the frontend were untouched. Tasks 7.2 and 7.3 were not started.
+  - **Implementation:** `rag.InvalidCitations(answer string, results []Result) []string` uses the exact
+    PLAN regex `\[([A-Za-z]+),\s*arts?\.\s*([^\]]+)\]`. It builds the retrieved `(short_name, article)`
+    set from `Result`, compares the law case-insensitively by trimmed `short_name` (no aliases), and
+    normalizes each article with `lawref.NormalizeArticle` after restoring the consumed `Art. ` prefix.
+    Article lists split on commas and ` e `, so `arts. 5º e 6º`, `arts. 5º, 6º e 7º` and thousands
+    (`1.000`) work. A multi-article citation is invalid unless every article was retrieved; results
+    keep first-occurrence order, deduplicate whole labels and preserve the original bracketed text.
+    `/api/ask` computes the list from the complete answer after streaming and before `done`,
+    adds `invalid_citations` (`omitempty`) to `doneEvent`, and records the same list in `askLog` /
+    the structured `ask request` attrs. The not-found path leaves the field absent and the log `[]`.
+    No answer text, history, headers or API key is logged.
+  - **Controlled pure-function cases (`go run ./cmd/citationinspect`, temporary inspector deleted before
+    commit; exit 0):**
+
+    | Case | Answer / retrieved set | `InvalidCitations` |
+    |---|---|---|
+    | valid single | `[CDC, art. 49]`; `CDC / Art. 49` | `[]` |
+    | valid, lowercase law | `[cdc, art. 49]`; `CDC / Art. 49` | `[]` |
+    | wrong article | `[CDC, art. 999]`; `CDC / Art. 49` | `["[CDC, art. 999]"]` |
+    | unknown law | `[XYZ, art. 1]`; `CDC / Art. 49` | `["[XYZ, art. 1]"]` |
+    | multiple, all retrieved | `[CF, arts. 5º e 6º]`; `CF / Art. 5`, `CF / Art. 6` | `[]` |
+    | multiple, one missing | `[CF, arts. 5º e 6º]`; `CF / Art. 5` | `["[CF, arts. 5º e 6º]"]` |
+    | comma + `e` + thousands | `[CC, arts. 1.000, 1.001 e 1.002]`; all three retrieved | `[]` |
+    | order + dedupe | `[CDC, art. 999] [XYZ, art. 1] [CDC, art. 999] [CF, arts. 5º e 6º]`; only `CF / Art. 5` | `["[CDC, art. 999]","[XYZ, art. 1]","[CF, arts. 5º e 6º]"]` |
+
+  - **Real API/provider smoke:** PostgreSQL was started with Podman Compose (exit 0, healthy); the API
+    ran from `backend/` with portable Go 1.27.4 and process-only `CHAT_MODEL=hy4-flash` /
+    `CONDENSE_MODEL=hy4-flash` (the repository default `hy4-flash-free` still returns HTTP 410).
+    `.env` was not edited.
+    - `Quanto tempo dura o aviso prévio?`: HTTP 200, exit 0, 24.4 s. The streamed answer cited
+      `[CF, art. 7]` and `[CLT, art. 487]` (both sources 1–2); `done` was
+      `{"usage":{"prompt_tokens":4974,"completion_tokens":1647,"cost":0},"latency_ms":24435,"not_found":false}`
+      with no `invalid_citations`. The structured record matched with
+      `"invalid_citations":[]` and contained no answer text, history, headers or secret.
+    - Off-topic `Qual e a previsao do tempo para amanha no Rio de Janeiro?`: HTTP 200, exit 0, 7.4 s;
+      the model returned the fixed not-found sentence with `"not_found":true`, `done` omitted
+      `invalid_citations`, and the log recorded `"invalid_citations":[]`.
+  - **Limitation (recorded honestly, no mock):** the real model did not naturally emit an invalid
+    citation, so the non-empty `done.invalid_citations` path was not observed end to end. It was verified
+    by the controlled pure-function cases plus source inspection that the returned slice is assigned
+    both to `doneEvent.InvalidCitations` and to `askLog.invalidCitations`. The PLAN regex was kept
+    exactly as written and does not match uppercase `Art.` or composite law names with spaces such as
+    `Lei do Inquilinato`; these formats were not silently added to the contract.
+  - **Static verification:** `make check` under Git Bash with portable Go 1.27.4 printed only
+    `go vet ./...` and `go build ./...` and exited 0 (its `gofmt -l .` was empty).
+
+    | Command | Observed output | Exit code |
+    |---|---|---:|
+    | `gofmt -l .` | no output | 0 |
+    | `go vet ./...` | no output | 0 |
+    | `go build ./...` | no output | 0 |
+    | `make check` | `go vet ./...`, `go build ./...` | 0 |
+    | `git diff --check` | no output | 0 |
+
+  - **Cleanup and isolation:** the temporary inspector and all smoke artifacts were deleted outside the
+    repository; API and PostgreSQL were stopped (`rag_pgdata` preserved). No automated test, fixture,
+    golden, mock, `httptest`, `go test` or `make test` was created or run; no re-embed, migration or
+    retrieval change was made.
+  - **Result:** PLAN checklist is now **35 complete, 6 open (41 total)**. Task 7.1 is complete; the next
+    task is **7.2 eval answer mode**, which was not started.
 
 - **2026-11-30 — Phase 6 exit criterion fixed (RRF top-vector guarantee):**
   - **Baseline and scope:** clean `main` and `origin/main` both pointed at

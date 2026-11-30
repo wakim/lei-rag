@@ -629,7 +629,7 @@ event: token
 data: {"text":"O CDC garante ..."}
 
 event: done
-data: {"usage":{"prompt_tokens":812,"completion_tokens":143,"cost":0},"latency_ms":2310,"not_found":false}
+data: {"usage":{"prompt_tokens":812,"completion_tokens":143,"cost":0},"latency_ms":2310,"not_found":false,"invalid_citations":["[CDC, art. 50]"]}
 
 event: error
 data: {"message":"..."}
@@ -640,6 +640,12 @@ The current v1 `sources` shape has seven fields: `n`, `law`, `article`, `path`, 
 similarity. Internal `match` metadata is not emitted; an FTS-only source has no vector score and uses
 zero in the legacy numeric field. Nullable scores or an emitted `match` still require an explicit
 later contract revision.
+
+`done.invalid_citations` is optional and lists the answer citations that do not match the retrieved
+article set, using the original bracketed labels. It is omitted when every citation is valid (and in
+the not-found path output). Laws are compared case-insensitively by `short_name`, each article is
+normalized with `lawref.NormalizeArticle`, and a citation with several articles (`arts. 5º e 6º`) is
+valid only when all of them were retrieved. The same list is written to the `ask request` log.
 
 Errors before streaming starts → normal JSON `4xx/5xx` with body `{"error":"..."}`. Errors mid-stream →
 `error` event, then close. "Before streaming" = everything up to and including retrieval (validation,
@@ -1221,13 +1227,16 @@ complete.**
 
 ### Phase 7 — Quality pass
 
-- [ ] **7.1 Citation post-check.** `internal/rag/citations.go`: extract citations with
+- [x] **7.1 Citation post-check.** `internal/rag/citations.go`: extract citations with
   `\[([A-Za-z]+),\s*arts?\.\s*([^\]]+)\]`, normalize law (short_name, case-insensitive) and article
   (`lawref`), compare with the retrieved set. Invalid citations are logged and listed in
   `done.invalid_citations` (new optional field; update §8).
   *Verify:* inspect extraction/normalization and manually exercise valid, wrong-article, unknown-law,
   and `arts. 5º e 6º` citations through real API/eval answer output. Confirm invalid citations are logged
   and listed in `done.invalid_citations`; record redacted examples and run `make check`.
+  *Verified on 2026-11-30:* the real aviso-prévio answer cited only retrieved CLT Art. 487 and CF Art. 7,
+  so `done.invalid_citations` was omitted and the log recorded `[]`; controlled pure-function cases
+  covered valid, wrong-article, unknown-law and multi-article citations. Evidence is in `BACKLOG.md`.
 - [ ] **7.2 Eval answer mode** (`--answers`): citation validity, citation recall, not-found accuracy
   (§10). Log a "before tuning" entry.
 - [ ] **7.3 Tuning.** Try `MIN_SCORE`, `TOP_K`, `RETRIEVE_CANDIDATES`, embed-text prefix, query
