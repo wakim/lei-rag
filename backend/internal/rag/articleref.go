@@ -27,19 +27,25 @@ type LawRef struct {
 }
 
 // ArticleRef is one canonical article named by an explicit reference in a
-// question, together with the law it belongs to.
+// question, together with the law it belongs to. RangeEnd is set for a range
+// such as "arts. 5 a 7": Article is its first article and RangeEnd its last;
+// the articles in between are resolved by ordinal at lookup time.
 type ArticleRef struct {
 	LawID        int32
 	LawSlug      string
 	LawShortName string
 	LawURL       string
 	Article      string
+	RangeEnd     string
 }
 
 // articleQueryRE finds an article keyword followed by one or more numbers.
-// Numbers are separated by a comma or by " e ". A range such as "arts. 5 a 7"
-// is not expanded: only the explicitly listed numbers are captured.
-var articleQueryRE = regexp.MustCompile(`\b(?:artigos?|arts?\.?)\s*(\d{1,3}(?:\.\d{3})*(?:\s*(?:º|o|°))?(?:-[a-z]{1,2})?(?:\s*(?:,\s*|e\s+)\d{1,3}(?:\.\d{3})*(?:\s*(?:º|o|°))?(?:-[a-z]{1,2})?)*)`)
+// Numbers are separated by a comma, by " e ", or by a range word ("a", "ao",
+// "ate"; the question is unaccented first) as in "arts. 5 a 7".
+var articleQueryRE = regexp.MustCompile(`\b(?:artigos?|arts?\.?)\s*(\d{1,3}(?:\.\d{3})*(?:\s*(?:º|o|°))?(?:-[a-z]{1,2})?(?:\s*(?:,\s*|e\s+|ao\s+|ate\s+|a\s+)\d{1,3}(?:\.\d{3})*(?:\s*(?:º|o|°))?(?:-[a-z]{1,2})?)*)`)
+
+// rangeSeparatorRE recognizes the text between the two numbers of a range.
+var rangeSeparatorRE = regexp.MustCompile(`^\s*(?:ao|ate|a)\s+$`)
 
 // articleNumberInQueryRE extracts each number from a captured list together with its
 // optional ordinal mark and letter suffix.
@@ -68,8 +74,9 @@ func FindArticleRefs(question string, laws []LawRef) []ArticleRef {
 			continue
 		}
 		numbers := normalized[loc[2]:loc[3]]
-		for _, number := range articleNumberInQueryRE.FindAllString(numbers, -1) {
-			article := lawref.NormalizeArticle("Art. " + number)
+		spans := articleNumberInQueryRE.FindAllStringIndex(numbers, -1)
+		for i := 0; i < len(spans); i++ {
+			article := lawref.NormalizeArticle("Art. " + numbers[spans[i][0]:spans[i][1]])
 			if article == "" {
 				continue
 			}
@@ -79,6 +86,14 @@ func FindArticleRefs(question string, laws []LawRef) []ArticleRef {
 				LawShortName: law.ShortName,
 				LawURL:       law.URL,
 				Article:      article,
+			}
+			// "5 a 7": the next number closes a range that starts here.
+			if i+1 < len(spans) && rangeSeparatorRE.MatchString(numbers[spans[i][1]:spans[i+1][0]]) {
+				end := lawref.NormalizeArticle("Art. " + numbers[spans[i+1][0]:spans[i+1][1]])
+				if end != "" && end != article {
+					ref.RangeEnd = end
+				}
+				i++
 			}
 			if _, duplicate := seen[ref]; duplicate {
 				continue

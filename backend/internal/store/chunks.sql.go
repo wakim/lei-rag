@@ -124,6 +124,61 @@ func (q *Queries) GetChunksByArticle(ctx context.Context, arg GetChunksByArticle
 	return items, nil
 }
 
+const getChunksByOrdinalRange = `-- name: GetChunksByOrdinalRange :many
+SELECT id, article, ordinal, part, path, content, notes
+FROM chunks
+WHERE law_id = $1
+  AND ordinal >= $2
+  AND ordinal <= $3
+ORDER BY ordinal, part
+`
+
+type GetChunksByOrdinalRangeParams struct {
+	LawID       int32
+	FromOrdinal int32
+	ToOrdinal   int32
+}
+
+type GetChunksByOrdinalRangeRow struct {
+	ID      int64
+	Article string
+	Ordinal int32
+	Part    int32
+	Path    string
+	Content string
+	Notes   pgtype.Text
+}
+
+// All chunks of a law between two article ordinals (inclusive), in reading
+// order. Used to expand explicit ranges such as "arts. 5 a 7 da LGPD".
+func (q *Queries) GetChunksByOrdinalRange(ctx context.Context, arg GetChunksByOrdinalRangeParams) ([]GetChunksByOrdinalRangeRow, error) {
+	rows, err := q.db.Query(ctx, getChunksByOrdinalRange, arg.LawID, arg.FromOrdinal, arg.ToOrdinal)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GetChunksByOrdinalRangeRow
+	for rows.Next() {
+		var i GetChunksByOrdinalRangeRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Article,
+			&i.Ordinal,
+			&i.Part,
+			&i.Path,
+			&i.Content,
+			&i.Notes,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getNeighbors = `-- name: GetNeighbors :many
 SELECT c.id, c.article, c.ordinal, c.part, c.path, c.content, c.notes
 FROM chunks c

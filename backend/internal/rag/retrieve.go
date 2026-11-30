@@ -30,9 +30,11 @@ type Options struct {
 // uses zero, distinguished by MatchFTS.
 type Result struct {
 	ID           int64
+	LawID        int32 `json:"-"`
 	LawSlug      string
 	LawShortName string
 	Article      string
+	Ordinal      int32 `json:"-"`
 	Part         int32
 	Path         string
 	Score        float64
@@ -225,8 +227,10 @@ func (r *Retriever) Retrieve(ctx context.Context, question string, opts Options)
 }
 
 // lookupArticles fetches every part of each directly referenced article. A
-// direct hit has no vector score, so it keeps zero and MatchArticle marks the
-// absence of a cosine score, following the FTS-only precedent.
+// range reference resolves its endpoints to ordinals and fetches every article
+// between them, capped at TopK articles. A direct hit has no vector score, so
+// it keeps zero and MatchArticle marks the absence of a cosine score,
+// following the FTS-only precedent.
 func (r *Retriever) lookupArticles(ctx context.Context, refs []ArticleRef) ([]Result, error) {
 	if len(refs) == 0 {
 		return nil, nil
@@ -234,12 +238,9 @@ func (r *Retriever) lookupArticles(ctx context.Context, refs []ArticleRef) ([]Re
 	results := make([]Result, 0, len(refs))
 	seen := make(map[int64]struct{}, len(refs))
 	for _, ref := range refs {
-		rows, err := r.queries.GetChunksByArticle(ctx, store.GetChunksByArticleParams{
-			LawID:   ref.LawID,
-			Article: ref.Article,
-		})
+		rows, err := r.articleRows(ctx, ref)
 		if err != nil {
-			return nil, fmt.Errorf("buscar %s/%s: %w", ref.LawSlug, ref.Article, err)
+			return nil, err
 		}
 		for _, row := range rows {
 			if _, duplicate := seen[row.ID]; duplicate {
@@ -248,9 +249,11 @@ func (r *Retriever) lookupArticles(ctx context.Context, refs []ArticleRef) ([]Re
 			seen[row.ID] = struct{}{}
 			results = append(results, Result{
 				ID:           row.ID,
+				LawID:        ref.LawID,
 				LawSlug:      ref.LawSlug,
 				LawShortName: ref.LawShortName,
 				Article:      row.Article,
+				Ordinal:      row.Ordinal,
 				Part:         row.Part,
 				Path:         row.Path,
 				Score:        0,
@@ -261,6 +264,46 @@ func (r *Retriever) lookupArticles(ctx context.Context, refs []ArticleRef) ([]Re
 		}
 	}
 	return results, nil
+}
+
+// articleRows returns the chunks of one reference in reading order. For a
+// range whose endpoint is missing from the law, only the endpoint that exists
+// is returned; a reversed range is read forwards.
+func (r *Retriever) articleRows(ctx context.Context, ref ArticleRef) ([]store.GetChunksByArticleRow, error) {
+	first, err := r.queries.GetChunksByArticle(ctx, store.GetChunksByArticleParams{LawID: ref.LawID, Article: ref.Article})
+	if err != nil {
+		return nil, fmt.Errorf("buscar %s/%s: %w", ref.LawSlug, ref.Article, err)
+	}
+	if ref.RangeEnd == "" {
+		return first, nil
+	}
+	last, err := r.queries.GetChunksByArticle(ctx, store.GetChunksByArticleParams{LawID: ref.LawID, Article: ref.RangeEnd})
+	if err != nil {
+		return nil, fmt.Errorf("buscar %s/%s: %w", ref.LawSlug, ref.RangeEnd, err)
+	}
+	if len(first) == 0 || len(last) == 0 {
+		return append(first, last...), nil
+	}
+	from, to := first[0].Ordinal, last[0].Ordinal
+	if from > to {
+		from, to = to, from
+	}
+	if maxTo := from + int32(r.topK) - 1; to > maxTo {
+		to = maxTo
+	}
+	rangeRows, err := r.queries.GetChunksByOrdinalRange(ctx, store.GetChunksByOrdinalRangeParams{
+		LawID:       ref.LawID,
+		FromOrdinal: from,
+		ToOrdinal:   to,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("buscar %s/%s a %s: %w", ref.LawSlug, ref.Article, ref.RangeEnd, err)
+	}
+	rows := make([]store.GetChunksByArticleRow, len(rangeRows))
+	for i, row := range rangeRows {
+		rows[i] = store.GetChunksByArticleRow(row)
+	}
+	return rows, nil
 }
 
 // mergeDirectHits puts direct article hits ahead of the fused list, keeps one

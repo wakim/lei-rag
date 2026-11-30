@@ -320,6 +320,8 @@ produce the same byte sequence.
   law_ids int[], k)` — the same two searches restricted to `law_id = ANY(...)` for the phase 8
   `laws[]` filter.
 - `GetChunksByArticle(law_id, article)` — all parts of one article, ordered by `part`.
+- `GetChunksByOrdinalRange(law_id, from_ordinal, to_ordinal)` — every chunk between two article
+  ordinals (inclusive), for explicit ranges (task 9.4).
 - `ListLaws` — id, slug, short_name, aliases (loaded at API startup for article lookup; see the alias
   note below).
 - `CountChunksByLaw` — slug, short_name, title, chunk count (for `GET /api/laws`).
@@ -510,8 +512,11 @@ piece's effect is visible:
 Article lookup matching (run on the question after lowercasing and removing accents):
 1. Find `art`, `art.`, `arts.`, `artigo` or `artigos` followed by one or more article numbers
    (`\d{1,3}(?:\.\d{3})*`, optional `º`/`o`/`°`, optional `-x` suffix) separated by `,` or ` e `.
-   Ranges (`arts. 5 a 7`) are not expanded in v1: the law name is not adjacent to the listed number,
-   so the reference is ignored rather than guessed.
+   Ranges (`arts. 5 a 7`, `ao`, `até`) are captured too (task 9.4): the pair becomes one reference
+   with `RangeEnd`, and lookup resolves both endpoints to ordinals and reads every chunk between them
+   with `GetChunksByOrdinalRange` (so `arts. 59 a 61 da CLT` includes 59-A and 59-B), capped at
+   `TOP_K` articles from the start. A reversed range is read forwards; a missing endpoint leaves only
+   the endpoint that exists.
 2. Right after the numbers, look for `do|da|de|na|no` + a law name. Compare against every law's slug,
    short_name and aliases (also lowercased and unaccented); take the **longest** match.
 3. No law found → ignore the reference. Normalize each number with `lawref.NormalizeArticle`.
@@ -526,6 +531,10 @@ Example table for manual verification:
 | `art. 1.228 do código civil` | `cc / Art. 1228` |
 | `art. 59-A da CLT` | `clt / Art. 59-A` |
 | `o art. 5 fala de quê?` | nothing (no law named) |
+| `arts. 5 a 7 da LGPD` | `lgpd / Art. 5..7` (range by ordinal) |
+| `arts. 59 ao 61 da CLT` | `clt / Art. 59, 59-A, 59-B, 60, 61` |
+| `artigos 1.196 até 1.224 do código civil` | first `TOP_K` articles from `cc / Art. 1196` |
+| `arts. 5 a 7` | nothing (no law named) |
 | `art. 49 da lei xyz` | nothing (unknown law) |
 
 ### Not-found handling (two layers)
@@ -1404,8 +1413,9 @@ config and default to off, so the default `/api/ask` behavior and eval baseline 
   `cmd/eval --answers`: recall 20/24 → 24/24, validity 36/36; details in `EVAL_LOG.md`.
 - [x] **9.3 Accent-insensitive full-text.** Migration `00003`: `unaccent` + `pt_unaccent` config,
   `chunks.tsv` regenerated with it; FTS queries use `pt_unaccent`. No re-embed.
-- [ ] **9.4 Article ranges.** `arts. 5 a 7 da LGPD` expands by ordinal through
-  `GetChunksByOrdinalRange`, capped at `TOP_K` articles.
+- [x] **9.4 Article ranges.** `arts. 5 a 7 da LGPD` expands by ordinal through
+  `GetChunksByOrdinalRange`, capped at `TOP_K` articles. *Verify:* `cmd/eval --query` on the §7 range
+  rows; `make eval` unchanged (no eval question uses a range).
 - [ ] **9.5 ADCT query alias.** `do ADCT` / `ato das disposições constitucionais transitórias` resolve
   to CF ids with the `-ADCT` suffix.
 - [ ] **9.6 Neighbor expansion (opt-in).** `NEIGHBOR_RADIUS` (default 0) adds adjacent articles of the

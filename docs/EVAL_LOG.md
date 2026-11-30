@@ -1059,3 +1059,18 @@ with accents.
 for "quanto tempo dura o aviso previo" and "…prévio" now returns the identical list (CLT 487, 488,
 CF 40 p1 [fts], CLT 491, 238 [fts], 490). **Decision:** keep.
 
+---
+
+## 2026-11-30 — P9.4 article ranges in questions
+
+**Change evaluated:** `FindArticleRefs` captures `arts. N a M` (`ao`, `até`) as one reference with
+`RangeEnd`; lookup expands by ordinal (`GetChunksByOrdinalRange`), capped at `TOP_K` articles. Same
+config as P9.3. `go run ./cmd/eval` (exit 0): single-turn Hit@1 0.8333, Hit@3/Hit@6 1.0000, MRR
+0.9097; follow-ups 0.6000 / 1.0000 / 1.0000 / 0.7667; 4/4 no-answer abstained, 0 false positives —
+identical (no eval question uses a range).
+
+Manual `--query` checks: `arts. 5 a 7 da LGPD` → LGPD 5, 6, 7 in the top 3 (6 enriched by its vector
+match); `arts. 59 ao 61 da CLT` → 59, 59-A, 59-B, 60, 61; `artigos 1.196 até 1.224 do código civil` →
+CC 1196–1201 (capped at 6); `arts. 7 a 5 da LGPD` → same as 5 a 7; `arts. 5 a 7` (no law) → empty;
+`art. 49 do CDC e arts. 5 a 6 da LGPD` → CDC 49, LGPD 5, 6 first. **Decision:** keep.
+

@@ -130,3 +130,13 @@ WHERE c.law_id = $1
   AND c.ordinal <> $2
   AND abs(c.ordinal - $2) <= $3
 ORDER BY abs(c.ordinal - $2), c.ordinal, c.part;
+
+-- All chunks of a law between two article ordinals (inclusive), in reading
+-- order. Used to expand explicit ranges such as "arts. 5 a 7 da LGPD".
+-- name: GetChunksByOrdinalRange :many
+SELECT id, article, ordinal, part, path, content, notes
+FROM chunks
+WHERE law_id = sqlc.arg(law_id)
+  AND ordinal >= sqlc.arg(from_ordinal)
+  AND ordinal <= sqlc.arg(to_ordinal)
+ORDER BY ordinal, part;
