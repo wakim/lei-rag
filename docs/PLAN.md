@@ -1088,7 +1088,7 @@ Commands below are written for `backend/` as the working directory unless stated
   *Reconciliation note (2026-11-30):* the existing handler already met this contract; no code change
   was needed. Real API/provider smoke checks and the metadata-only no-chat observation are recorded
   in `BACKLOG.md`.
-- [ ] **5.3 Prompt builder.** `internal/rag/prompt.go`:
+- [x] **5.3 Prompt builder.** `internal/rag/prompt.go`:
   `BuildMessages(question string, history []Turn, results []Result) []Message` (system, history, user
   with `<contexto>`), exactly the texts in §7.
   *Verify:* inspect `BuildMessages` against the exact §7 system text, history/context ordering, and
@@ -1097,6 +1097,10 @@ Commands below are written for `backend/` as the working directory unless stated
   with provider-request observation or debug logging that never exposes secrets. Confirm history
   ordering in source now and in a real follow-up when 5.6 lands. Record the comparison and run
   `make check`; no golden files.
+  *Reconciliation note (2026-11-30):* the existing builder already met this contract; no code change
+  was needed. Source inspection confirmed the exact system text, ordering and empty-context output.
+  A real no-history `/api/ask` request produced six context blocks; sanitized provider metadata and the
+  independent review are recorded in `BACKLOG.md`.
 - [ ] **5.4 Chat streaming client.** `ChatStreamer` interface in `internal/llm/llm.go`:
   `Stream(ctx, req ChatRequest, onToken func(string) error) (Usage, error)` and
   `Complete(ctx, req ChatRequest) (string, Usage, error)` (for condense). Headers from §7 "Chat call".
