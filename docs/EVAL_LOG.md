@@ -1074,3 +1074,14 @@ match); `arts. 59 ao 61 da CLT` → 59, 59-A, 59-B, 60, 61; `artigos 1.196 até 
 CC 1196–1201 (capped at 6); `arts. 7 a 5 da LGPD` → same as 5 a 7; `arts. 5 a 7` (no law) → empty;
 `art. 49 do CDC e arts. 5 a 6 da LGPD` → CDC 49, LGPD 5, 6 first. **Decision:** keep.
 
+---
+
+## 2026-11-30 — P9.5 ADCT section alias
+
+**Change evaluated:** `laws.yaml` `sections` for the CF (`suffix: ADCT` + aliases); article lookup
+appends `-ADCT` when the matched name is a section alias. `go run ./cmd/eval` (exit 0): metrics
+identical to P9.4 (no eval question names the ADCT). `--query`: `art. 10 do ADCT` → CF Art. 10-ADCT
+first (`article`); `art. 10 da Constituição` → CF Art. 10 (main body, unchanged); `arts. 1 a 3 do Ato
+das Disposições Constitucionais Transitórias` → 1-ADCT, 2-ADCT, 3-ADCT; `art. 18-a do adct` →
+18-A-ADCT. Before this change all four ADCT phrasings were ignored by lookup. **Decision:** keep.
+

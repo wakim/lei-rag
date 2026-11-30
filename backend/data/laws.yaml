@@ -6,6 +6,11 @@
   short_name: "CF"
   url: "https://www.planalto.gov.br/ccivil_03/constituicao/constituicao.htm"
   aliases: ["constituição", "constituição federal", "constituição de 1988"]
+  # The ADCT is kept inside the CF with "-ADCT" article ids (PLAN §4); these
+  # names resolve "art. 10 do ADCT" to "Art. 10-ADCT".
+  sections:
+    - suffix: "ADCT"
+      aliases: ["adct", "ato das disposições constitucionais transitórias", "disposições constitucionais transitórias", "disposições transitórias"]
 - slug: "cdc"
   title: "Código de Defesa do Consumidor (Lei 8.078/1990)"
   short_name: "CDC"

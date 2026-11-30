@@ -24,6 +24,9 @@ type LawRef struct {
 	ShortName string
 	Aliases   []string
 	URL       string
+	// Sections are suffixed article namespaces named in questions by their own
+	// aliases, e.g. the CF's ADCT ("art. 10 do ADCT" -> "Art. 10-ADCT").
+	Sections []planalto.LawSection
 }
 
 // ArticleRef is one canonical article named by an explicit reference in a
@@ -69,14 +72,20 @@ func FindArticleRefs(question string, laws []LawRef) []ArticleRef {
 	var refs []ArticleRef
 	seen := make(map[ArticleRef]struct{})
 	for _, loc := range articleQueryRE.FindAllStringSubmatchIndex(normalized, -1) {
-		law, ok := matchCatalogLaw(normalized[loc[1]:], names)
+		law, suffix, ok := matchCatalogLaw(normalized[loc[1]:], names)
 		if !ok {
 			continue
+		}
+		withSuffix := func(article string) string {
+			if article == "" || suffix == "" {
+				return article
+			}
+			return article + "-" + suffix
 		}
 		numbers := normalized[loc[2]:loc[3]]
 		spans := articleNumberInQueryRE.FindAllStringIndex(numbers, -1)
 		for i := 0; i < len(spans); i++ {
-			article := lawref.NormalizeArticle("Art. " + numbers[spans[i][0]:spans[i][1]])
+			article := withSuffix(lawref.NormalizeArticle("Art. " + numbers[spans[i][0]:spans[i][1]]))
 			if article == "" {
 				continue
 			}
@@ -89,7 +98,7 @@ func FindArticleRefs(question string, laws []LawRef) []ArticleRef {
 			}
 			// "5 a 7": the next number closes a range that starts here.
 			if i+1 < len(spans) && rangeSeparatorRE.MatchString(numbers[spans[i][1]:spans[i+1][0]]) {
-				end := lawref.NormalizeArticle("Art. " + numbers[spans[i+1][0]:spans[i+1][1]])
+				end := withSuffix(lawref.NormalizeArticle("Art. " + numbers[spans[i+1][0]:spans[i+1][1]]))
 				if end != "" && end != article {
 					ref.RangeEnd = end
 				}
@@ -125,6 +134,7 @@ func LawRefs(rows []store.ListLawsRow, catalog []planalto.Law) []LawRef {
 		if law, ok := bySlug[strings.ToLower(strings.TrimSpace(row.Slug))]; ok {
 			ref.Aliases = mergeNames(ref.Aliases, law.Aliases)
 			ref.URL = law.URL
+			ref.Sections = law.Sections
 		}
 		refs = append(refs, ref)
 	}
@@ -152,10 +162,12 @@ func mergeNames(first, second []string) []string {
 	return merged
 }
 
-// lawName is one normalized catalog name and the law it identifies.
+// lawName is one normalized catalog name and the law it identifies. Suffix is
+// set when the name designates a section of the law (the ADCT of the CF).
 type lawName struct {
-	name string
-	law  LawRef
+	name   string
+	law    LawRef
+	suffix string
 }
 
 // catalogLawNames flattens every law's slug, short name and aliases into
@@ -163,7 +175,7 @@ type lawName struct {
 func catalogLawNames(laws []LawRef) []lawName {
 	names := make([]lawName, 0, len(laws)*4)
 	seen := make(map[string]struct{}, len(laws)*4)
-	add := func(raw string, law LawRef) {
+	add := func(raw string, law LawRef, suffix string) {
 		name := strings.TrimSpace(normalizeText(raw))
 		if name == "" {
 			return
@@ -172,13 +184,18 @@ func catalogLawNames(laws []LawRef) []lawName {
 			return
 		}
 		seen[name] = struct{}{}
-		names = append(names, lawName{name: name, law: law})
+		names = append(names, lawName{name: name, law: law, suffix: suffix})
 	}
 	for _, law := range laws {
-		add(law.Slug, law)
-		add(law.ShortName, law)
+		add(law.Slug, law, "")
+		add(law.ShortName, law, "")
 		for _, alias := range law.Aliases {
-			add(alias, law)
+			add(alias, law, "")
+		}
+		for _, section := range law.Sections {
+			for _, alias := range section.Aliases {
+				add(alias, law, section.Suffix)
+			}
 		}
 	}
 	sort.SliceStable(names, func(i, j int) bool {
@@ -189,11 +206,12 @@ func catalogLawNames(laws []LawRef) []lawName {
 
 // matchCatalogLaw looks for the connector and the longest catalog name right
 // after an article list. The name must end at a word boundary so "cdc" does not
-// match the start of a longer word.
-func matchCatalogLaw(rest string, names []lawName) (LawRef, bool) {
+// match the start of a longer word. It also returns the section suffix when the
+// name designates a section ("adct").
+func matchCatalogLaw(rest string, names []lawName) (LawRef, string, bool) {
 	loc := lawConnectorRE.FindStringIndex(rest)
 	if loc == nil {
-		return LawRef{}, false
+		return LawRef{}, "", false
 	}
 	afterConnector := rest[loc[1]:]
 	for _, candidate := range names {
@@ -207,9 +225,9 @@ func matchCatalogLaw(rest string, names []lawName) (LawRef, bool) {
 				continue
 			}
 		}
-		return candidate.law, true
+		return candidate.law, candidate.suffix, true
 	}
-	return LawRef{}, false
+	return LawRef{}, "", false
 }
 
 // normalizeText lowercases text and removes combining accents, so "Código

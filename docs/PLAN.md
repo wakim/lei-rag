@@ -536,6 +536,13 @@ Example table for manual verification:
 | `artigos 1.196 até 1.224 do código civil` | first `TOP_K` articles from `cc / Art. 1196` |
 | `arts. 5 a 7` | nothing (no law named) |
 | `art. 49 da lei xyz` | nothing (unknown law) |
+| `art. 10 do ADCT` | `cf / Art. 10-ADCT` (section alias, task 9.5) |
+| `arts. 1 a 3 do Ato das Disposições Constitucionais Transitórias` | `cf / Art. 1-ADCT..3-ADCT` |
+| `art. 18-a do adct` | `cf / Art. 18-A-ADCT` |
+
+A law entry may declare `sections` in `laws.yaml` (`suffix` + `aliases`): a section alias matches like
+a law name but appends `-{suffix}` to every resolved id. The CF declares `ADCT`, so the ADCT stays
+inside the CF corpus (§4 decision) while `art. 10 do ADCT` resolves to `Art. 10-ADCT`.
 
 ### Not-found handling (two layers)
 - **Before chat/generation:** if there are no direct article hits and the best *vector* cosine score
@@ -1416,8 +1423,9 @@ config and default to off, so the default `/api/ask` behavior and eval baseline 
 - [x] **9.4 Article ranges.** `arts. 5 a 7 da LGPD` expands by ordinal through
   `GetChunksByOrdinalRange`, capped at `TOP_K` articles. *Verify:* `cmd/eval --query` on the §7 range
   rows; `make eval` unchanged (no eval question uses a range).
-- [ ] **9.5 ADCT query alias.** `do ADCT` / `ato das disposições constitucionais transitórias` resolve
-  to CF ids with the `-ADCT` suffix.
+- [x] **9.5 ADCT query alias.** `do ADCT` / `ato das disposições constitucionais transitórias` resolve
+  to CF ids with the `-ADCT` suffix through a `sections` entry in `laws.yaml`. No re-embed, no schema
+  change. *Verify:* `--query` on the §7 ADCT rows; `make eval` unchanged.
 - [ ] **9.6 Neighbor expansion (opt-in).** `NEIGHBOR_RADIUS` (default 0) adds adjacent articles of the
   top results through `GetNeighbors`.
 - [ ] **9.7 LLM reranking (opt-in).** `RERANK_ENABLED` (default false) reorders RRF candidates with one
