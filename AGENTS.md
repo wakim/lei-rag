@@ -58,7 +58,7 @@ further work. Makefile targets, run from `backend/`:
 | `make db-down` | `podman compose -f ../compose.yaml down` (keeps the volume) |
 | `make migrate` | `go tool goose -dir migrations postgres "$DATABASE_URL" up` |
 | `make sqlc` | `go tool sqlc generate` |
-| `make ingest` | `go run ./cmd/ingest` (flags: `--law cdc --dry-run --refetch`; pass with `ARGS="..."`) |
+| `make ingest` | `go run ./cmd/ingest` (flags: `--law cdc --dry-run --refetch --max-delete-ratio 0.2`; pass with `ARGS="..."`) |
 | `make api` | `go run ./cmd/api` |
 | `make eval` | `go run ./cmd/eval` (flags: see PLAN §10; `ARGS="..."`) |
 | `make check` | `gofmt -l .` (must print nothing) + `go vet ./...` + `go build ./...` |

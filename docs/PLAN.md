@@ -374,7 +374,7 @@ cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
 ## 6. Ingestion pipeline (`cmd/ingest`)
 
 ```
-ingest [--law cdc] [--refetch] [--dry-run]
+ingest [--law cdc] [--refetch] [--dry-run] [--max-delete-ratio 0.2]
 ```
 
 1. **Fetch** (`internal/planalto/fetch.go`)
@@ -454,6 +454,9 @@ ingest [--law cdc] [--refetch] [--dry-run]
    4. Embed only the changed/new ones (step 6). Embedding happens **before** opening the transaction.
    5. Open a transaction: `UpsertChunk` for changed/new, `UpdateChunkMetadata` by id for unchanged,
       `DeleteStaleChunks` with every kept id, set `laws.fetched_at`. Commit.
+   Before embedding, `checkDeleteRatio` aborts the law if the sync would delete more than
+   `--max-delete-ratio` (default 0.2; 1 disables) of its stored chunks — a sudden drop usually means
+   Planalto changed its HTML.
 8. **Report** — one line per law, e.g.
    `cdc: 112 articles, 3 dropped, 114 chunks, 114 embedded, 0 unchanged, 0 deleted, 41230 tokens`.
 
@@ -1392,7 +1395,7 @@ config and default to off, so the default `/api/ask` behavior and eval baseline 
   messages beyond the window into a rolling summary carried by the client.
 - [ ] **9.10 Rate limiting (opt-in).** Per-IP token bucket on `/api/ask` and `/api/search`
   (`RATE_LIMIT_PER_MINUTE`, default 0 = off).
-- [ ] **9.11 Ingest deletion guard.** `ingest` aborts a law whose sync would delete more than
+- [x] **9.11 Ingest deletion guard.** `ingest` aborts a law whose sync would delete more than
   `--max-delete-ratio` of its stored chunks.
 - [ ] **9.12 Container images.** Containerfiles for the API and frontend and Compose services.
 

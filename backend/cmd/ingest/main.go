@@ -26,6 +26,9 @@ const (
 	catalogPath  = "data/laws.yaml"
 	cacheDir     = "data/raw"
 	previewRunes = 120
+	// defaultMaxDeleteRatio stops a sync that would delete more than a fifth of
+	// a law's stored chunks (see checkDeleteRatio).
+	defaultMaxDeleteRatio = 0.2
 )
 
 // lawReport is the per-law summary printed after ingestion.
@@ -52,6 +55,8 @@ type deps struct {
 	embedder llm.Embedder
 	dryRun   bool
 	refetch  bool
+	// maxDeleteRatio is the largest share of stored chunks one sync may delete.
+	maxDeleteRatio float64
 }
 
 type chunkKey struct {
@@ -75,15 +80,21 @@ func main() {
 	slug := flag.String("law", "", "slug da lei em data/laws.yaml (omitido processa todas)")
 	dryRun := flag.Bool("dry-run", false, "imprime os chunks sem fazer embeddings nem gravações")
 	refetch := flag.Bool("refetch", false, "baixa a página mesmo com cache")
+	maxDeleteRatio := flag.Float64("max-delete-ratio", defaultMaxDeleteRatio,
+		"fração máxima dos chunks gravados de uma lei que uma sincronização pode apagar (1 desativa a trava)")
 	flag.Parse()
+	if *maxDeleteRatio < 0 || *maxDeleteRatio > 1 {
+		fmt.Fprintln(os.Stderr, "Erro: --max-delete-ratio deve estar entre 0 e 1")
+		os.Exit(1)
+	}
 
-	if err := run(context.Background(), *slug, *dryRun, *refetch); err != nil {
+	if err := run(context.Background(), *slug, *dryRun, *refetch, *maxDeleteRatio); err != nil {
 		fmt.Fprintln(os.Stderr, "Erro:", err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, slug string, dryRun, refetch bool) error {
+func run(ctx context.Context, slug string, dryRun, refetch bool, maxDeleteRatio float64) error {
 	laws, err := planalto.LoadLaws(catalogPath)
 	if err != nil {
 		return err
@@ -99,8 +110,9 @@ func run(ctx context.Context, slug string, dryRun, refetch bool) error {
 			UserAgent: planalto.DefaultUserAgent,
 			Delay:     planalto.DefaultDelay,
 		},
-		dryRun:  dryRun,
-		refetch: refetch,
+		dryRun:         dryRun,
+		refetch:        refetch,
+		maxDeleteRatio: maxDeleteRatio,
 	}
 	defer func() {
 		if d.pool != nil {
@@ -246,6 +258,9 @@ func ingestLaw(ctx context.Context, d *deps, law planalto.Law) (lawReport, error
 	if err != nil {
 		return report, err
 	}
+	if err := checkDeleteRatio(chunks, existing, d.maxDeleteRatio, law.Slug); err != nil {
+		return report, err
+	}
 	planned, inputs, inputIndex := planChunks(chunks, existing)
 
 	// Network calls happen before the transaction so no DB connection is held
@@ -263,6 +278,32 @@ func ingestLaw(ctx context.Context, d *deps, law planalto.Law) (lawReport, error
 		return report, err
 	}
 	return report, nil
+}
+
+// checkDeleteRatio refuses a sync that would delete more than maxRatio of the
+// law's stored chunks. A sudden drop in parsed articles usually means Planalto
+// changed its HTML and the parser missed articles; deleting their chunks would
+// silently shrink the corpus. It runs before any embedding call.
+func checkDeleteRatio(chunks []rag.Chunk, existing map[chunkKey]existingChunk, maxRatio float64, slug string) error {
+	if len(existing) == 0 || maxRatio >= 1 {
+		return nil
+	}
+	parsed := make(map[chunkKey]struct{}, len(chunks))
+	for _, chunk := range chunks {
+		parsed[chunkKey{article: chunk.Article, part: chunk.Part}] = struct{}{}
+	}
+	stale := 0
+	for key := range existing {
+		if _, ok := parsed[key]; !ok {
+			stale++
+		}
+	}
+	ratio := float64(stale) / float64(len(existing))
+	if ratio > maxRatio {
+		return fmt.Errorf("%s: a sincronização apagaria %d de %d chunks (%.0f%%), acima de --max-delete-ratio=%.2f; confira o parser ou rode com um limite maior",
+			slug, stale, len(existing), ratio*100, maxRatio)
+	}
+	return nil
 }
 
 // existingChunks reads the current hashes (and row ids) of an upserted law.
