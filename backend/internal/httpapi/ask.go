@@ -81,13 +81,14 @@ type Handler struct {
 
 // NewHandler wires the retrieval and generation dependencies into an API
 // handler. historyTurns is the configured maximum number of user/assistant
-// pairs accepted in request history; follow-up handling arrives in phase 5.6.
+// pairs accepted in request history and kept for follow-up condensing.
 func NewHandler(retriever Searcher, streamer llm.ChatStreamer, historyTurns int) *Handler {
 	return &Handler{retriever: retriever, streamer: streamer, historyTurns: historyTurns}
 }
 
-// Ask handles a first-turn question. Validation and retrieval failures are
-// plain JSON errors. Once SSE starts, chat failures are reported as error events.
+// Ask handles a question with optional conversation history. Validation and
+// retrieval failures are plain JSON errors. Once SSE starts, chat failures are
+// reported as error events.
 func (h *Handler) Ask(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -109,13 +110,30 @@ func (h *Handler) Ask(c *gin.Context) {
 		return
 	}
 
+	// History is client-side: keep only the configured window and rewrite a
+	// follow-up into a standalone question before retrieval. A condense error is
+	// non-fatal: Condense returns the fallback standalone question with it.
+	var history []rag.Turn
+	var truncated []rag.Turn
+	if len(req.History) > 0 {
+		history = make([]rag.Turn, len(req.History))
+		for i, entry := range req.History {
+			history[i] = rag.Turn{Role: entry.Role, Content: entry.Content}
+		}
+		truncated = rag.TruncateHistory(history, h.historyTurns)
+	}
+	standaloneQuestion := question
+	if len(history) > 0 {
+		standaloneQuestion, _ = rag.Condense(ctx, question, truncated, h.historyTurns, h.streamer, req.ConversationID)
+	}
+
 	started := time.Now()
-	results, err := h.retriever.Search(ctx, question)
+	results, err := h.retriever.Search(ctx, standaloneQuestion)
 	if err != nil {
 		jsonError(c, http.StatusInternalServerError, "Não foi possível buscar trechos das leis.")
 		return
 	}
-	meta := metaEvent{StandaloneQuestion: question}
+	meta := metaEvent{StandaloneQuestion: standaloneQuestion}
 	if len(results) == 0 {
 		h.writeNotFound(ctx, c, meta, started)
 		return
@@ -130,7 +148,7 @@ func (h *Handler) Ask(c *gin.Context) {
 		return
 	}
 
-	promptMessages := rag.BuildMessages(question, nil, results)
+	promptMessages := rag.BuildMessages(question, truncated, results)
 	messages := make([]llm.ChatMessage, len(promptMessages))
 	for i, message := range promptMessages {
 		messages[i] = llm.ChatMessage{Role: message.Role, Content: message.Content}
@@ -170,8 +188,8 @@ func (h *Handler) Ask(c *gin.Context) {
 }
 
 // validateAsk returns the normalized question and, on failure, a Portuguese
-// message for the client. Non-empty history is validated before it is rejected
-// so phase 5.6 can enable follow-ups without changing the request contract.
+// message for the client. History is accepted within the configured turn and
+// message-size limits and is used for follow-up handling.
 func validateAsk(req askRequest, historyTurns int) (string, string) {
 	question := strings.TrimSpace(req.Question)
 	if strings.TrimSpace(req.ConversationID) == "" {
@@ -202,9 +220,6 @@ func validateAsk(req askRequest, historyTurns int) (string, string) {
 		if utf8.RuneCountInString(entry.Content) > maxHistoryContentRunes {
 			return "", fmt.Sprintf("O campo history[%d].content deve ter no máximo %d caracteres.", position, maxHistoryContentRunes)
 		}
-	}
-	if len(req.History) > 0 {
-		return "", "Perguntas de acompanhamento ainda não estão disponíveis. Envie apenas a primeira pergunta."
 	}
 	return question, ""
 }

@@ -12,14 +12,14 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 5 API — task 5.5 verified; the existing single-turn `/api/ask` required no code change
-- **PLAN checklist:** 27 complete, 14 open (41 total)
-- **Next task:** 5.6 Conversation memory
+- **Current phase:** Phase 5 API — task 5.6 verified; conversation memory and fallback were implemented
+- **PLAN checklist:** 28 complete, 13 open (41 total)
+- **Next task:** 5.7 Structured request logging
 - **In progress:** None
 - **Blocked:** None
-- **Branch:** `phase-5/p55-single-turn-api` (created from `main` at `2071c91`; P5.5 verified)
+- **Branch:** `phase-5/p56-conversation-memory` (created from `main` at `3f125ee`; P5.6 verified)
 - **Container runtime:** Podman 6.1.4
-- **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (stopped after the P5.5 smoke checks; `rag_pgdata` preserved)
+- **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (stopped after the P5.6 smoke checks; `rag_pgdata` preserved)
 - **Compose file:** `compose.yaml`
 - **Persistent volume:** `rag_pgdata`
 - **Local tooling:** No system-wide Go install; checks use the portable Go 1.27.4 toolchain at
@@ -107,7 +107,7 @@ The controlled comparison and complete outputs are recorded in `EVAL_LOG.md` and
 | P5.3 | Done | Prompt builder | Existing `BuildMessages` audited with no code change: exact PLAN §7 system text, system → history → user ordering, numbered `<contexto>` blocks and clean empty-context output. A real no-history `/api/ask` request returned six sources and streamed `meta → sources → 23 tokens → done`; sanitized proxy metadata confirmed two messages (`system,user`), zero history, six context blocks, exact system text and valid context/question formatting. Independent review: PASS, no blocking findings. No golden files or tests were created. |
 | P5.4 | Done | Chat streaming client | Existing `ChatStreamer` audited with no code change: exact `Stream`/`Complete` signatures, config-driven models with condense fallback, both provider headers, content-only streaming/completion and usage handling. Deliberate real-provider calls passed: Stream returned 8 content tokens and usage with zero reasoning deltas; Complete returned only content and usage with no reasoning field. Sanitized proxy metadata confirmed `hy4-flash-free`, session header and `lei-rag/0.1.0` on both calls. Independent review: PASS, no blocking findings. No tests or fakes were created. |
 | P5.5 | Done | Single-turn `/api/ask` | Existing handler audited with no code change. Real API/provider smokes covered eight JSON validation failures, success with exact `meta → sources → 26 tokens → done`, seven-field sources, escaped-newline framing, not-found without chat, disconnect cancellation, controlled database failure and an SSE `error` event from a real provider 401. Sanitized proxy metadata confirmed no secrets were logged. Independent review: PASS, no blocking findings. |
-| P5.6 | Pending | Conversation memory | Implement history truncation, condensing and fallback. |
+| P5.6 | Done | Conversation memory | Added `TruncateHistory` and `Condense` with the exact §7 prompt and 5 s timeout; `/api/ask` now accepts history, condenses before retrieval, emits the standalone question in `meta`, and resends the truncated window in the answer prompt. Real smokes confirmed no condense on empty history, condense ordering, 401 and timeout fallbacks, and the configured window. Independent review: PASS, no blocking findings. |
 | P5.7 | Pending | Structured request logging | One `slog` record per request with the planned fields and no secrets/full history. |
 | P5.8 | Pending | Follow-up evaluation | Add follow-up cases and compare condensing on/off. |
 
@@ -163,6 +163,84 @@ link, and the store follow-up shows the rewritten search question.
 ---
 
 ## Recent progress
+
+- **2026-11-30 — PLAN task 5.6 verification complete (Conversation memory):**
+  - **Baseline and scope:** clean `main` and `origin/main` both pointed at
+    `3f125ee01d3cf80138a2b077bf6c4cb667f27da9`. Work used the requested new branch
+    `phase-5/p56-conversation-memory`. P5.1–P5.5 records were preserved, P5.7/P5.8 were not started,
+    and the Phase 5 exit criterion remained open.
+  - **Implementation delegation:** a `general` subagent using `opencode-go/hy4-flash-free` added
+    `backend/internal/rag/memory.go` and changed `backend/internal/httpapi/ask.go`. `TruncateHistory`
+    returns a copy of the last `historyTurns` pairs (`2*historyTurns` messages), with safe behavior for
+    non-positive windows. `Condense` calls only `llm.ChatStreamer.Complete` with the exact PLAN §7 prompt
+    (instruction lines, `<historico>` with `usuário:`/`assistente:` roles, `Última pergunta:`), under a
+    5 s context timeout. It trims the reply, rejects empty replies, and returns
+    `last user message + " " + original question` on any failure. The handler accepts history,
+    converts/truncates it, skips condensing on empty history, retrieves with the standalone question,
+    emits it in `meta`, and calls `BuildMessages(question, truncated, results)`. The §3 validation cap
+    still rejects histories larger than the configured window; the task ambiguity was resolved by
+    keeping that decided contract.
+  - **Independent review:** a second `general` subagent using `opencode-go/hy4-flash-free` returned
+    **PASS, no blocking findings**. It confirmed both functions, the exact prompt, timeout/fallback,
+    handler wiring, unchanged not-found/SSE/error/cancellation paths and all real smoke evidence.
+  - **Static verification:** commands ran from `backend/` with portable Go 1.27.4 at
+    `C:\Users\wakim\AppData\Local\Temp\opencode\gotoolchain\go\bin`.
+
+    | Command | Observed output | Exit code |
+    |---|---|---:|
+    | `gofmt -l .` | no output | 0 |
+    | `go vet ./...` | no output | 0 |
+    | `go build ./...` | no output | 0 |
+    | `git diff --check` | no output | 0 |
+
+  - **Infrastructure:** `podman compose -f ../compose.yaml up -d --wait` exited 0 and reported
+    `rag-postgres-1` healthy. Read-only psql exited 0 with PostgreSQL
+    `19.0 (Debian 19.0-1.pgdg13+1)`, pgvector `0.8.7`, eight laws and 4,304 chunks. Two API processes
+    used ports 8080 (default `HISTORY_TURNS=4`) and 8082 (`HISTORY_TURNS=2` only as a process override);
+    a metadata-only forwarding proxy used port 18086. Its logs recorded only method, path, model, stream
+    flag, session header, User-Agent, status, message counts/roles, hashes and stream counts. Searches
+    for `authorization`, `bearer`, `api_key` and `secret` across all three provider logs returned zero
+    hits. `.env` was not edited and `OPENCODE_API_KEY` was not read directly, printed or logged.
+  - **Empty history:** a real `/api/ask` request returned HTTP 200/curl 0 with the question as
+    `meta.standalone_question`. The proxy advanced only through embedding request 1 and answer-stream
+    request 2: **zero** non-streaming chat requests, so condensing was skipped. Evidence:
+    `p56-empty-summary.txt` and `p56-proxy-normal.log`.
+  - **Follow-up with history:** a request with two history messages returned HTTP 200/curl 0. Proxy
+    request 3 was the real non-streaming condense (`stream=false`, one user message), request 4 the
+    embedding, and request 5 the answer stream with `message_count=4` and
+    `message_roles=system,user,assistant,user`. `meta` was the rewritten question
+    `"Posso devolver um produto comprado em uma loja física?"`, not the original. Evidence:
+    `p56-followup-summary.txt`. The six sources did not include CDC Art. 49 and `not_found` was true;
+    this retrieval-quality observation was recorded without any tuning because it belongs to Phase 4.
+  - **Window verification:** because §3 validation caps history at `HISTORY_TURNS*2`, an over-window
+    request cannot be sent through `/api/ask` without changing that contract. With the user's approval,
+    truncation was verified by source inspection and a temporary manual CLI call: six messages with
+    `historyTurns=2` produced four messages with roles `[user assistant user assistant]`, starting at
+    the third input message. Evidence: `p56-truncate-cli-summary.txt`. A real API request against the
+    `HISTORY_TURNS=2` process with four history messages produced answer-stream request 8 with
+    `history_message_count=4`, `message_count=6` and roles
+    `system,user,assistant,user,assistant,user`. Evidence: `p56-trunc-summary.txt`.
+  - **Condense failure fallback:** the proxy was used, after explicit user authorization, to replace
+    only the non-streaming chat Authorization with a fixed invalid value; it was never logged. The real
+    provider returned HTTP 401 for the condense request, after which the embedding and answer stream
+    succeeded. `meta.standalone_question` was exactly
+    `Posso devolver um produto comprado pela internet? E se eu comprei na loja física?`. Evidence:
+    `p56-proxy-fail.log` and `p56-condense-fail-summary.txt`.
+  - **Condense timeout fallback:** the proxy delayed only the non-streaming chat request by 7 s. The
+    client's 5 s context expired at ~5 s; the proxy recorded `condense_delay_start`,
+    `upstream_context_cancelled`, then `condense_delay_done`/`upstream_request_failed`. Retrieval and
+    the answer stream continued, and `meta.standalone_question` was again the exact fallback above.
+    Evidence: `p56-proxy-delay.log` and `p56-condense-timeout-summary.txt`.
+  - **Isolation and shutdown:** no automated test, `go test`, fixture, golden, fake, `httptest`,
+    recorded-stream server, schema, migration, sqlc query, retrieval tuning, chunking/embed-text change,
+    model/dimension change, `TOP_K`/`MIN_SCORE` change, CORS change, structured logging, citation
+    post-check, law filter, P5.7/P5.8 or later-phase feature was added. Temporary API/proxy processes
+    were stopped and verified absent. `podman compose -f ../compose.yaml down` exited 0, no
+    `rag-postgres-1` container remained, and `podman volume exists rag_pgdata` exited 0 with the volume
+    preserved.
+  - **Result:** PLAN task 5.6 is complete with current evidence. The checklist is **28 complete, 13 open
+    (41 total)**; the next task is **5.7 Structured request logging**. The Phase 5 exit criterion
+    remains open.
 
 - **2026-11-30 — PLAN task 5.5 verification complete (single-turn `/api/ask`):**
   - **Baseline and scope:** clean `main` and `origin/main` both pointed at

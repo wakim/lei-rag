@@ -1125,12 +1125,18 @@ Commands below are written for `backend/` as the working directory unless stated
   was needed. Real API/provider smokes covered validation, success, not-found without chat, disconnect
   cancellation, a controlled database failure and an SSE `error` event from a real provider 401. Sanitized
   proxy metadata and independent review are recorded in `BACKLOG.md`.
-- [ ] **5.6 Conversation memory.** `internal/rag/memory.go`: `TruncateHistory`, `Condense` (§7) with
+- [x] **5.6 Conversation memory.** `internal/rag/memory.go`: `TruncateHistory`, `Condense` (§7) with
   5 s timeout and fallback.
   *Verify:* inspect truncation/condense control flow, then use real `/api/ask` requests to confirm that
   history is cut to the last `HISTORY_TURNS`, empty history skips condensing, and controlled condense
   error/timeout cases use the fallback standalone question. Observe request counts/metadata without
   logging secrets or full history; record the streams and run `make check`.
+  *Reconciliation note (2026-11-30):* `TruncateHistory` and `Condense` were added, and `/api/ask` now
+  condenses follow-ups before retrieval and resends the truncated history in the answer prompt. Empty
+  history remains a pure first turn. The §3 validation cap still rejects histories larger than the
+  window, so over-window truncation was verified by source inspection and a direct manual call; real
+  API requests confirmed the window, condense ordering and both fallback paths. Evidence and the
+  independent review are recorded in `BACKLOG.md`.
 - [ ] **5.7 Logging.** One `slog` record per request with the fields in §3 step 10. Never log the API key
   or full history.
   *Verify:* inspect the log call and manually exercise success, validation failure, retrieval failure,
