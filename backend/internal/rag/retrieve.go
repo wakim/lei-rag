@@ -9,15 +9,19 @@ import (
 	"leirag/internal/llm"
 	"leirag/internal/store"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	pgvector "github.com/pgvector/pgvector-go"
 )
 
 // Options selects the optional retrieval stages. ArticleLookup resolves
 // explicit references such as "art. 49 do CDC" directly from the database.
+// LawIDs restricts vector, full-text and direct article retrieval to those
+// indexed laws; empty means all laws.
 type Options struct {
 	Instruction   bool
 	FTS           bool
 	ArticleLookup bool
+	LawIDs        []int32
 }
 
 // Result is one retrieved chunk with the fields needed to cite it and link
@@ -41,11 +45,14 @@ type Result struct {
 // SearchChunks and SearchChunksFTS queries. MinScore filters vector candidates
 // only; reciprocal rank fusion orders the hybrid result without comparing its
 // rank scores to MinScore. Laws is the article-lookup catalog built at startup
-// from the database rows plus the project catalog's aliases.
+// from the database rows plus the project catalog's aliases. Pool starts the
+// transaction that raises hnsw.ef_search for filtered vector searches.
 type Retriever struct {
 	embedder           llm.Embedder
 	queries            *store.Queries
+	pool               *pgxpool.Pool
 	laws               []LawRef
+	lawIDsBySlug       map[string]int32
 	topK               int
 	minScore           float64
 	queryInstruction   string
@@ -53,12 +60,13 @@ type Retriever struct {
 	rrfK               int
 }
 
-// NewRetriever wires an Embedder and a store.Queries into a Retriever. All
-// numeric retrieval settings come from config and are validated here so bad
-// wiring fails at startup rather than during a search.
+// NewRetriever wires an Embedder, a store.Queries and the connection pool into
+// a Retriever. All numeric retrieval settings come from config and are
+// validated here so bad wiring fails at startup rather than during a search.
 func NewRetriever(
 	embedder llm.Embedder,
 	queries *store.Queries,
+	pool *pgxpool.Pool,
 	topK int,
 	minScore float64,
 	queryInstruction string,
@@ -72,6 +80,9 @@ func NewRetriever(
 	if queries == nil {
 		return nil, fmt.Errorf("queries is nil")
 	}
+	if pool == nil {
+		return nil, fmt.Errorf("pool is nil")
+	}
 	if topK <= 0 {
 		return nil, fmt.Errorf("topK must be greater than 0, got %d", topK)
 	}
@@ -84,10 +95,20 @@ func NewRetriever(
 	if rrfK <= 0 {
 		return nil, fmt.Errorf("rrfK must be greater than 0, got %d", rrfK)
 	}
+	lawIDsBySlug := make(map[string]int32, len(laws))
+	for _, law := range laws {
+		slug := strings.ToLower(strings.TrimSpace(law.Slug))
+		if slug == "" {
+			continue
+		}
+		lawIDsBySlug[slug] = law.ID
+	}
 	return &Retriever{
 		embedder:           embedder,
 		queries:            queries,
+		pool:               pool,
 		laws:               laws,
+		lawIDsBySlug:       lawIDsBySlug,
 		topK:               topK,
 		minScore:           minScore,
 		queryInstruction:   queryInstruction,
@@ -96,13 +117,50 @@ func NewRetriever(
 	}, nil
 }
 
+// UnknownLawError reports a request law slug that is not in the indexed
+// catalog. HTTP handlers map it to a 400 response.
+type UnknownLawError struct {
+	Slug string
+}
+
+func (e *UnknownLawError) Error() string {
+	if e.Slug == "" {
+		return "slug de lei vazio"
+	}
+	return fmt.Sprintf("lei não indexada: %s", e.Slug)
+}
+
+// ResolveLaws maps request law slugs to indexed law ids. Empty input means no
+// filter. A slug missing from the startup catalog returns UnknownLawError;
+// duplicate slugs resolve to one id.
+func (r *Retriever) ResolveLaws(slugs []string) ([]int32, error) {
+	if len(slugs) == 0 {
+		return nil, nil
+	}
+	ids := make([]int32, 0, len(slugs))
+	seen := make(map[int32]struct{}, len(slugs))
+	for _, raw := range slugs {
+		slug := strings.ToLower(strings.TrimSpace(raw))
+		id, ok := r.lawIDsBySlug[slug]
+		if !ok {
+			return nil, &UnknownLawError{Slug: strings.TrimSpace(raw)}
+		}
+		if _, duplicate := seen[id]; duplicate {
+			continue
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	return ids, nil
+}
+
 // Retrieve embeds question and retrieves chunks. With ArticleLookup enabled,
-// explicit article references are fetched first and bypass MinScore. With FTS
-// enabled, vector and full-text searches run in parallel with
-// RetrieveCandidates rows each, then MergeRRF caps the result at TopK.
-// MinScore applies only to vector candidates. The not-found guard triggers only
-// when there is no direct article hit and no vector candidate passes. An empty
-// question is an error.
+// explicit article references are fetched first and bypass MinScore. LawIDs
+// restricts all three retrieval paths to the selected laws. With FTS enabled,
+// vector and full-text searches run in parallel with RetrieveCandidates rows
+// each, then MergeRRF caps the result at TopK. MinScore applies only to vector
+// candidates. The not-found guard triggers only when there is no direct article
+// hit and no vector candidate passes. An empty question is an error.
 func (r *Retriever) Retrieve(ctx context.Context, question string, opts Options) ([]Result, error) {
 	question = strings.TrimSpace(question)
 	if question == "" {
@@ -111,7 +169,7 @@ func (r *Retriever) Retrieve(ctx context.Context, question string, opts Options)
 
 	var direct []Result
 	if opts.ArticleLookup {
-		refs := FindArticleRefs(question, r.laws)
+		refs := filterArticleRefs(FindArticleRefs(question, r.laws), opts.LawIDs)
 		var err error
 		direct, err = r.lookupArticles(ctx, refs)
 		if err != nil {
@@ -125,7 +183,7 @@ func (r *Retriever) Retrieve(ctx context.Context, question string, opts Options)
 	}
 
 	if !opts.FTS {
-		results, err := r.searchVector(ctx, embeddingInput)
+		results, err := r.searchVector(ctx, embeddingInput, opts.LawIDs)
 		if err != nil {
 			return nil, fmt.Errorf("recuperação vetorial: %w", err)
 		}
@@ -143,11 +201,11 @@ func (r *Retriever) Retrieve(ctx context.Context, question string, opts Options)
 	vectorDone := make(chan searchOutcome, 1)
 	ftsDone := make(chan searchOutcome, 1)
 	go func() {
-		results, err := r.searchVector(ctx, embeddingInput)
+		results, err := r.searchVector(ctx, embeddingInput, opts.LawIDs)
 		vectorDone <- searchOutcome{results: results, err: err}
 	}()
 	go func() {
-		results, err := r.searchFTS(ctx, question)
+		results, err := r.searchFTS(ctx, question, opts.LawIDs)
 		ftsDone <- searchOutcome{results: results, err: err}
 	}()
 
@@ -244,7 +302,25 @@ func mergeDirectHits(direct, fused []Result, topK int) []Result {
 	return merged
 }
 
-func (r *Retriever) searchVector(ctx context.Context, embeddingInput string) ([]Result, error) {
+// filterArticleRefs drops references whose law is outside the optional filter.
+func filterArticleRefs(refs []ArticleRef, lawIDs []int32) []ArticleRef {
+	if len(lawIDs) == 0 || len(refs) == 0 {
+		return refs
+	}
+	allowed := make(map[int32]struct{}, len(lawIDs))
+	for _, id := range lawIDs {
+		allowed[id] = struct{}{}
+	}
+	filtered := make([]ArticleRef, 0, len(refs))
+	for _, ref := range refs {
+		if _, ok := allowed[ref.LawID]; ok {
+			filtered = append(filtered, ref)
+		}
+	}
+	return filtered
+}
+
+func (r *Retriever) searchVector(ctx context.Context, embeddingInput string, lawIDs []int32) ([]Result, error) {
 	vectors, _, err := r.embedder.Embed(ctx, []string{embeddingInput})
 	if err != nil {
 		return nil, fmt.Errorf("embedir pergunta: %w", err)
@@ -256,6 +332,9 @@ func (r *Retriever) searchVector(ctx context.Context, embeddingInput string) ([]
 		return nil, fmt.Errorf("vetor da pergunta está vazio")
 	}
 
+	if len(lawIDs) > 0 {
+		return r.searchFilteredVector(ctx, vectors[0], lawIDs)
+	}
 	rows, err := r.queries.SearchChunks(ctx, store.SearchChunksParams{
 		Column1: pgvector.NewVector(vectors[0]),
 		Limit:   int32(r.retrieveCandidates),
@@ -284,7 +363,89 @@ func (r *Retriever) searchVector(ctx context.Context, embeddingInput string) ([]
 	return results, nil
 }
 
-func (r *Retriever) searchFTS(ctx context.Context, question string) ([]Result, error) {
+// searchFilteredVector raises hnsw.ef_search inside the query's transaction so
+// the law filter cannot starve the HNSW candidate set and return fewer than
+// RetrieveCandidates rows when matching chunks exist.
+func (r *Retriever) searchFilteredVector(ctx context.Context, vector []float32, lawIDs []int32) ([]Result, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("iniciar transação: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	efSearch := r.hnswEFSearch()
+	if _, err := tx.Exec(ctx, fmt.Sprintf("SET LOCAL hnsw.ef_search = %d", efSearch)); err != nil {
+		return nil, fmt.Errorf("configurar hnsw.ef_search: %w", err)
+	}
+	rows, err := r.queries.WithTx(tx).SearchChunksByLaws(ctx, store.SearchChunksByLawsParams{
+		Column1: pgvector.NewVector(vector),
+		Column2: lawIDs,
+		Limit:   int32(r.retrieveCandidates),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("buscar chunks: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("confirmar transação: %w", err)
+	}
+
+	results := make([]Result, 0, len(rows))
+	for _, row := range rows {
+		if row.Score < r.minScore {
+			continue
+		}
+		results = append(results, Result{
+			ID:           row.ID,
+			LawSlug:      row.LawSlug,
+			LawShortName: row.LawShortName,
+			Article:      row.Article,
+			Part:         row.Part,
+			Path:         row.Path,
+			Score:        row.Score,
+			Content:      row.Content,
+			URL:          row.LawUrl,
+		})
+	}
+	return results, nil
+}
+
+// hnswEFSearch is the HNSW candidate budget for filtered vector queries. The
+// pgvector default is 40; keep at least four candidates per requested row.
+func (r *Retriever) hnswEFSearch() int {
+	const pgvectorDefaultEFSearch = 40
+	efSearch := r.retrieveCandidates * 4
+	if efSearch < pgvectorDefaultEFSearch {
+		return pgvectorDefaultEFSearch
+	}
+	return efSearch
+}
+
+func (r *Retriever) searchFTS(ctx context.Context, question string, lawIDs []int32) ([]Result, error) {
+	if len(lawIDs) > 0 {
+		rows, err := r.queries.SearchChunksFTSByLaws(ctx, store.SearchChunksFTSByLawsParams{
+			Column1: question,
+			Column2: lawIDs,
+			Limit:   int32(r.retrieveCandidates),
+		})
+		if err != nil {
+			return nil, fmt.Errorf("buscar chunks: %w", err)
+		}
+		results := make([]Result, 0, len(rows))
+		for _, row := range rows {
+			results = append(results, Result{
+				ID:           row.ID,
+				LawSlug:      row.LawSlug,
+				LawShortName: row.LawShortName,
+				Article:      row.Article,
+				Part:         row.Part,
+				Path:         row.Path,
+				Content:      row.Content,
+				URL:          row.LawUrl,
+			})
+		}
+		return results, nil
+	}
+
 	rows, err := r.queries.SearchChunksFTS(ctx, store.SearchChunksFTSParams{
 		Column1: question,
 		Limit:   int32(r.retrieveCandidates),
@@ -309,9 +470,15 @@ func (r *Retriever) searchFTS(ctx context.Context, question string) ([]Result, e
 	return results, nil
 }
 
-// Search preserves the interface used by the existing API and search command,
-// enabling query instruction, hybrid retrieval and article lookup by default.
-// Call Retrieve with explicit Options when comparing retrieval stages.
-func (r *Retriever) Search(ctx context.Context, question string) ([]Result, error) {
-	return r.Retrieve(ctx, question, Options{Instruction: true, FTS: true, ArticleLookup: true})
+// Search preserves the interface used by the API and search command, enabling
+// query instruction, hybrid retrieval and article lookup by default. lawIDs is
+// the optional law filter resolved by ResolveLaws; empty means all laws. Call
+// Retrieve with explicit Options when comparing retrieval stages.
+func (r *Retriever) Search(ctx context.Context, question string, lawIDs []int32) ([]Result, error) {
+	return r.Retrieve(ctx, question, Options{
+		Instruction:   true,
+		FTS:           true,
+		ArticleLookup: true,
+		LawIDs:        lawIDs,
+	})
 }

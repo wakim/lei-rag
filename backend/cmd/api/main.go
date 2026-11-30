@@ -75,7 +75,7 @@ func run(ctx context.Context) error {
 		return fmt.Errorf("carregar catálogo de leis: %w", err)
 	}
 	retriever, err := rag.NewRetriever(
-		embedder, queries, cfg.TopK, cfg.MinScore, cfg.EmbedQueryInstruction,
+		embedder, queries, pool, cfg.TopK, cfg.MinScore, cfg.EmbedQueryInstruction,
 		cfg.RetrieveCandidates, cfg.RRFK, rag.LawRefs(lawRows, catalog),
 	)
 	if err != nil {

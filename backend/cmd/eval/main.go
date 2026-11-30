@@ -71,6 +71,7 @@ type articleKey struct {
 type runOptions struct {
 	questionsPath   string
 	query           string
+	laws            string
 	queryMode       bool
 	noInstruction   bool
 	noFTS           bool
@@ -83,6 +84,7 @@ func main() {
 	var opts runOptions
 	flag.StringVar(&opts.questionsPath, "questions", defaultQuestionsPath, "arquivo YAML com as perguntas")
 	flag.StringVar(&opts.query, "query", "", "inspeciona os chunks recuperados para uma pergunta")
+	flag.StringVar(&opts.laws, "laws", "", "filtra a recuperação por slugs de leis separados por vírgula (ex.: cdc,clt)")
 	flag.BoolVar(&opts.noInstruction, "no-instruction", false, "desativa a instrução nas embeddings da pergunta")
 	flag.BoolVar(&opts.noFTS, "no-fts", false, "desativa a busca full-text e a fusão híbrida")
 	flag.BoolVar(&opts.noArticleLookup, "no-article-lookup", false, "desativa a consulta direta de referências explícitas a artigos")
@@ -169,9 +171,14 @@ func run(ctx context.Context, opts runOptions) error {
 		return fmt.Errorf("carregar catálogo de leis: %w", err)
 	}
 	retriever, err := rag.NewRetriever(
-		embedder, queries, cfg.TopK, cfg.MinScore, cfg.EmbedQueryInstruction,
+		embedder, queries, pool, cfg.TopK, cfg.MinScore, cfg.EmbedQueryInstruction,
 		cfg.RetrieveCandidates, cfg.RRFK, rag.LawRefs(lawRows, catalogLaws),
 	)
+	if err != nil {
+		return err
+	}
+	lawSlugs := splitLawSlugs(opts.laws)
+	lawIDs, err := retriever.ResolveLaws(lawSlugs)
 	if err != nil {
 		return err
 	}
@@ -179,10 +186,11 @@ func run(ctx context.Context, opts runOptions) error {
 		Instruction:   !opts.noInstruction,
 		FTS:           !opts.noFTS,
 		ArticleLookup: !opts.noArticleLookup,
+		LawIDs:        lawIDs,
 	}
 	instructionEnabled := retrievalOptions.Instruction && strings.TrimSpace(cfg.EmbedQueryInstruction) != ""
 	condenseEnabled := !opts.noCondense
-	printRetrievalConfig(cfg, instructionEnabled, retrievalOptions.FTS, retrievalOptions.ArticleLookup, condenseEnabled)
+	printRetrievalConfig(cfg, instructionEnabled, retrievalOptions.FTS, retrievalOptions.ArticleLookup, condenseEnabled, lawSlugs)
 	if opts.answers {
 		fmt.Printf("Respostas: CHAT_MODEL=%s, CONDENSE_MODEL=%s, prompt e histórico do /api/ask, HISTORY_TURNS=%d\n\n",
 			cfg.ChatModel, cfg.CondenseModel, cfg.HistoryTurns)
@@ -271,9 +279,14 @@ func run(ctx context.Context, opts runOptions) error {
 	return nil
 }
 
-func printRetrievalConfig(cfg config.Config, instructionEnabled, ftsEnabled, lookupEnabled, condenseEnabled bool) {
+func printRetrievalConfig(cfg config.Config, instructionEnabled, ftsEnabled, lookupEnabled, condenseEnabled bool, lawSlugs []string) {
 	fmt.Printf("Configuração: EMBED_MODEL=%s, EMBED_DIMS=%d, TOP_K=%d, MIN_SCORE=%s, RETRIEVE_CANDIDATES=%d, RRF_K=%d\n",
 		cfg.EmbedModel, cfg.EmbedDims, cfg.TopK, decimal(cfg.MinScore), cfg.RetrieveCandidates, cfg.RRFK)
+	laws := "todas"
+	if len(lawSlugs) > 0 {
+		laws = strings.Join(lawSlugs, ", ")
+	}
+	fmt.Printf("Leis: %s\n", laws)
 	instruction := "off"
 	if instructionEnabled {
 		instruction = "on"
@@ -292,6 +305,23 @@ func printRetrievalConfig(cfg config.Config, instructionEnabled, ftsEnabled, loo
 	}
 	fmt.Printf("Etapas: instruction=%s, fts=%s, article_lookup=%s, condense=%s\n", instruction, fts, lookup, condense)
 	fmt.Println()
+}
+
+// splitLawSlugs parses the comma-separated --laws value into lowercase slugs.
+func splitLawSlugs(raw string) []string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	slugs := make([]string, 0, strings.Count(raw, ",")+1)
+	for _, part := range strings.Split(raw, ",") {
+		slug := strings.ToLower(strings.TrimSpace(part))
+		if slug == "" {
+			continue
+		}
+		slugs = append(slugs, slug)
+	}
+	return slugs
 }
 
 // loadQuestions reads and validates the whole set before any external call.

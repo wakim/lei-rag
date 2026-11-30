@@ -251,6 +251,80 @@ func (q *Queries) SearchChunks(ctx context.Context, arg SearchChunksParams) ([]S
 	return items, nil
 }
 
+const searchChunksByLaws = `-- name: SearchChunksByLaws :many
+SELECT
+  c.id, c.law_id, c.article, c.ordinal, c.part, c.path, c.content, c.notes,
+  c.embed_text,
+  l.slug AS law_slug,
+  l.short_name AS law_short_name,
+  l.url AS law_url,
+  (1 - (c.embedding <=> $1::vector))::double precision AS score
+FROM chunks c
+JOIN laws l ON l.id = c.law_id
+WHERE c.law_id = ANY($2::int[])
+ORDER BY c.embedding <=> $1::vector
+LIMIT $3
+`
+
+type SearchChunksByLawsParams struct {
+	Column1 pgvector.Vector
+	Column2 []int32
+	Limit   int32
+}
+
+type SearchChunksByLawsRow struct {
+	ID           int64
+	LawID        int32
+	Article      string
+	Ordinal      int32
+	Part         int32
+	Path         string
+	Content      string
+	Notes        pgtype.Text
+	EmbedText    string
+	LawSlug      string
+	LawShortName string
+	LawUrl       string
+	Score        float64
+}
+
+// Cosine top-k search restricted to the given law ids (phase 8 laws[] filter).
+// The caller sets hnsw.ef_search inside the same transaction, because a filter
+// can make HNSW return fewer than k rows.
+func (q *Queries) SearchChunksByLaws(ctx context.Context, arg SearchChunksByLawsParams) ([]SearchChunksByLawsRow, error) {
+	rows, err := q.db.Query(ctx, searchChunksByLaws, arg.Column1, arg.Column2, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SearchChunksByLawsRow
+	for rows.Next() {
+		var i SearchChunksByLawsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.LawID,
+			&i.Article,
+			&i.Ordinal,
+			&i.Part,
+			&i.Path,
+			&i.Content,
+			&i.Notes,
+			&i.EmbedText,
+			&i.LawSlug,
+			&i.LawShortName,
+			&i.LawUrl,
+			&i.Score,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const searchChunksFTS = `-- name: SearchChunksFTS :many
 SELECT
   c.id, c.law_id, c.article, c.ordinal, c.part, c.path, c.content, c.notes,
@@ -300,6 +374,80 @@ func (q *Queries) SearchChunksFTS(ctx context.Context, arg SearchChunksFTSParams
 	var items []SearchChunksFTSRow
 	for rows.Next() {
 		var i SearchChunksFTSRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.LawID,
+			&i.Article,
+			&i.Ordinal,
+			&i.Part,
+			&i.Path,
+			&i.Content,
+			&i.Notes,
+			&i.EmbedText,
+			&i.LawSlug,
+			&i.LawShortName,
+			&i.LawUrl,
+			&i.Score,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const searchChunksFTSByLaws = `-- name: SearchChunksFTSByLaws :many
+SELECT
+  c.id, c.law_id, c.article, c.ordinal, c.part, c.path, c.content, c.notes,
+  c.embed_text,
+  l.slug AS law_slug,
+  l.short_name AS law_short_name,
+  l.url AS law_url,
+  ts_rank_cd(c.tsv, to_tsquery('portuguese', replace(plainto_tsquery('portuguese', $1::text)::text, ' & ', ' | ')))::double precision AS score
+FROM chunks c
+JOIN laws l ON l.id = c.law_id
+WHERE c.law_id = ANY($2::int[])
+  AND c.tsv @@ to_tsquery('portuguese', replace(plainto_tsquery('portuguese', $1::text)::text, ' & ', ' | '))
+ORDER BY ts_rank_cd(c.tsv, to_tsquery('portuguese', replace(plainto_tsquery('portuguese', $1::text)::text, ' & ', ' | '))) DESC, c.id
+LIMIT $3
+`
+
+type SearchChunksFTSByLawsParams struct {
+	Column1 string
+	Column2 []int32
+	Limit   int32
+}
+
+type SearchChunksFTSByLawsRow struct {
+	ID           int64
+	LawID        int32
+	Article      string
+	Ordinal      int32
+	Part         int32
+	Path         string
+	Content      string
+	Notes        pgtype.Text
+	EmbedText    string
+	LawSlug      string
+	LawShortName string
+	LawUrl       string
+	Score        float64
+}
+
+// Full-text top-k search restricted to the given law ids, using the same OR
+// query as SearchChunksFTS.
+func (q *Queries) SearchChunksFTSByLaws(ctx context.Context, arg SearchChunksFTSByLawsParams) ([]SearchChunksFTSByLawsRow, error) {
+	rows, err := q.db.Query(ctx, searchChunksFTSByLaws, arg.Column1, arg.Column2, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SearchChunksFTSByLawsRow
+	for rows.Next() {
+		var i SearchChunksFTSByLawsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.LawID,

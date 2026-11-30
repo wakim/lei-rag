@@ -31,8 +31,7 @@ type askRequest struct {
 	ConversationID string            `json:"conversation_id"`
 	Question       string            `json:"question"`
 	History        []askHistoryEntry `json:"history"`
-	// Laws is accepted for compatibility with the planned request shape but is
-	// not used here: filtering arrives in a later phase.
+	// Laws optionally restricts retrieval to these indexed law slugs.
 	Laws []string `json:"laws"`
 }
 
@@ -169,6 +168,13 @@ func (h *Handler) Ask(c *gin.Context) {
 		jsonError(c, http.StatusBadRequest, problem)
 		return
 	}
+	// Resolve the optional law filter before condensing or retrieving so an
+	// unknown slug is a plain 400 without an LLM call.
+	lawIDs, err := h.retriever.ResolveLaws(req.Laws)
+	if err != nil {
+		writeLawFilterError(c, err)
+		return
+	}
 
 	// History is client-side: keep only the configured window and rewrite a
 	// follow-up into a standalone question before retrieval. A condense error is
@@ -189,7 +195,7 @@ func (h *Handler) Ask(c *gin.Context) {
 	log.standaloneQuestion = standaloneQuestion
 
 	started := time.Now()
-	results, err := h.retriever.Search(ctx, standaloneQuestion)
+	results, err := h.retriever.Search(ctx, standaloneQuestion, lawIDs)
 	if err != nil {
 		log.status = "retrieval_failed"
 		jsonError(c, http.StatusInternalServerError, "Não foi possível buscar trechos das leis.")
@@ -351,4 +357,19 @@ func writeEvent(w http.ResponseWriter, name string, data any) error {
 
 func jsonError(c *gin.Context, status int, message string) {
 	c.AbortWithStatusJSON(status, gin.H{"error": message})
+}
+
+// writeLawFilterError maps an unknown law slug to 400 and any other resolution
+// failure to 500.
+func writeLawFilterError(c *gin.Context, err error) {
+	var unknown *rag.UnknownLawError
+	if errors.As(err, &unknown) {
+		if unknown.Slug == "" {
+			jsonError(c, http.StatusBadRequest, "O campo laws não pode conter slugs vazios.")
+			return
+		}
+		jsonError(c, http.StatusBadRequest, fmt.Sprintf("O campo laws contém uma lei não indexada: %s.", unknown.Slug))
+		return
+	}
+	jsonError(c, http.StatusInternalServerError, "Não foi possível validar as leis solicitadas.")
 }

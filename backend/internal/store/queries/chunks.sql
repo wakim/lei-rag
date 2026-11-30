@@ -79,6 +79,40 @@ WHERE c.tsv @@ to_tsquery('portuguese', replace(plainto_tsquery('portuguese', $1
 ORDER BY ts_rank_cd(c.tsv, to_tsquery('portuguese', replace(plainto_tsquery('portuguese', $1::text)::text, ' & ', ' | '))) DESC, c.id
 LIMIT $2;
 
+-- Cosine top-k search restricted to the given law ids (phase 8 laws[] filter).
+-- The caller sets hnsw.ef_search inside the same transaction, because a filter
+-- can make HNSW return fewer than k rows.
+-- name: SearchChunksByLaws :many
+SELECT
+  c.id, c.law_id, c.article, c.ordinal, c.part, c.path, c.content, c.notes,
+  c.embed_text,
+  l.slug AS law_slug,
+  l.short_name AS law_short_name,
+  l.url AS law_url,
+  (1 - (c.embedding <=> $1::vector))::double precision AS score
+FROM chunks c
+JOIN laws l ON l.id = c.law_id
+WHERE c.law_id = ANY($2::int[])
+ORDER BY c.embedding <=> $1::vector
+LIMIT $3;
+
+-- Full-text top-k search restricted to the given law ids, using the same OR
+-- query as SearchChunksFTS.
+-- name: SearchChunksFTSByLaws :many
+SELECT
+  c.id, c.law_id, c.article, c.ordinal, c.part, c.path, c.content, c.notes,
+  c.embed_text,
+  l.slug AS law_slug,
+  l.short_name AS law_short_name,
+  l.url AS law_url,
+  ts_rank_cd(c.tsv, to_tsquery('portuguese', replace(plainto_tsquery('portuguese', $1::text)::text, ' & ', ' | ')))::double precision AS score
+FROM chunks c
+JOIN laws l ON l.id = c.law_id
+WHERE c.law_id = ANY($2::int[])
+  AND c.tsv @@ to_tsquery('portuguese', replace(plainto_tsquery('portuguese', $1::text)::text, ' & ', ' | '))
+ORDER BY ts_rank_cd(c.tsv, to_tsquery('portuguese', replace(plainto_tsquery('portuguese', $1::text)::text, ' & ', ' | '))) DESC, c.id
+LIMIT $3;
+
 -- All parts of one article in reading order.
 -- name: GetChunksByArticle :many
 SELECT id, article, ordinal, part, path, content, notes

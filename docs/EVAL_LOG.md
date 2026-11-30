@@ -957,3 +957,52 @@ is neutral elsewhere. Limitations recorded: ranges such as `arts. 5 a 7` are not
 is not adjacent, so the reference is ignored); aliases must be contiguous (`Lei nº 8.245/1991` does not
 match `lei 8.245`); and `laws.aliases` remains unpopulated in the database until an ingest/query change
 is approved.
+
+---
+
+## 2026-11-30 — P8.1 law filter (API + eval)
+
+**Change evaluated:** optional `laws[]` filter in `/api/ask` and `/api/search`, resolved from slugs to
+law ids through the startup `ListLaws` catalog (unknown/empty slug → 400). Filtered vector and
+full-text retrieval use new `SearchChunksByLaws` / `SearchChunksFTSByLaws` queries with
+`law_id = ANY($n)`; the filtered vector query runs in a transaction with
+`SET LOCAL hnsw.ef_search = max(40, RETRIEVE_CANDIDATES * 4)` (80). Direct article references outside
+the filter are dropped. Default retrieval (no `laws`) is unchanged. `cmd/eval --laws` exposes the same
+filter for manual verification; prompt, models, embeddings, chunking, schema, CORS and the eval set
+were untouched.
+
+**Config:** `EMBED_MODEL=qwen3-embedding-8b`, `EMBED_DIMS=1024`, `TOP_K=6`, `MIN_SCORE=0.68`,
+`RETRIEVE_CANDIDATES=20`, `RRF_K=60`, instruction on, FTS on, lookup on, condense on;
+`CHAT_MODEL=hy4-flash` / `CONDENSE_MODEL=hy4-flash` process-only overrides. The local `.env` still pins
+`MIN_SCORE=0.35` and was not edited.
+
+**Unfiltered run:** `go run ./cmd/eval` (exit 0) reproduced P4.6 exactly:
+
+| Set | n | Hit@1 | Hit@3 | Hit@6 | MRR |
+|---|---:|---:|---:|---:|---:|
+| single-turn | 24 | 0.8333 (20/24) | 1.0000 (24/24) | 1.0000 (24/24) | 0.9097 |
+| follow-ups | 5 | 0.6000 (3/5) | 1.0000 (5/5) | 1.0000 (5/5) | 0.7667 |
+
+Four no-answer questions abstained, zero false positives, one condense fallback.
+
+**Filtered checks (`cmd/eval --query --laws ...`, real provider):**
+
+| Query / filter | Observed |
+|---|---|
+| CDC consumer question, `laws=cdc` | 6 results, all CDC; CDC Art. 49 first |
+| Mixed aviso-prévio/devolution question, `laws=cdc,clt` | 6 results, only CLT (CDC had no candidate above `MIN_SCORE`) |
+| Aviso-prévio question, `laws=cdc` | empty retrieval (MIN_SCORE), not-found |
+| `art. 49 do CDC`, `laws=cdc` | CDC Art. 49 first (`match=article`) |
+| `art. 49 do CDC`, `laws=clt` | empty; the direct reference was filtered out |
+| `laws=xyz` | `Erro: lei não indexada: xyz`, exit 1 |
+
+The API checks are recorded in `BACKLOG.md`: six CDC-only sources with `laws:["cdc"]`,
+selected-law-only results with `laws:["cdc","clt"]`, case-insensitive `CDC`, 400 for unknown/empty
+slugs, six CLT-only sources and `not_found:false` from `/api/ask` with `laws:["clt"]`, and an
+abstention without a chat call for the CDC-filtered aviso-prévio question. `EXPLAIN` with sequential
+scans disabled and sorting discouraged used the HNSW index with the `law_id` filter; `SET LOCAL
+hnsw.ef_search` reported 80.
+
+**Decision:** keep the filter. It changes no unfiltered metric and satisfies the API side of the phase
+exit (`cdc` only returns CDC sources and still fills `TOP_K`). The UI checkbox work and its browser
+checks remain for 8.2.

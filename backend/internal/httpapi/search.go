@@ -14,16 +14,17 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// Searcher retrieves law chunks for a question. The existing rag.Retriever
-// satisfies this interface, including the question embedding and database query.
+// Searcher resolves optional law filters and retrieves law chunks for a
+// question. The existing rag.Retriever satisfies this interface, including the
+// question embedding and database query.
 type Searcher interface {
-	Search(context.Context, string) ([]rag.Result, error)
+	ResolveLaws([]string) ([]int32, error)
+	Search(context.Context, string, []int32) ([]rag.Result, error)
 }
 
 type searchRequest struct {
 	Question string `json:"question"`
-	// Laws is accepted for compatibility with the planned request shape but is
-	// not used here: filtering arrives in a later phase.
+	// Laws optionally restricts retrieval to these indexed law slugs.
 	Laws []string `json:"laws"`
 }
 
@@ -55,7 +56,12 @@ func searchHandler(searcher Searcher) gin.HandlerFunc {
 			return
 		}
 
-		results, err := searcher.Search(c.Request.Context(), question)
+		lawIDs, err := searcher.ResolveLaws(req.Laws)
+		if err != nil {
+			writeLawFilterError(c, err)
+			return
+		}
+		results, err := searcher.Search(c.Request.Context(), question, lawIDs)
 		if err != nil {
 			jsonError(c, http.StatusInternalServerError, "Não foi possível buscar trechos das leis.")
 			return

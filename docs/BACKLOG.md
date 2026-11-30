@@ -12,14 +12,14 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 4 complete (4.6 article lookup); Phase 7 complete
-- **PLAN checklist:** 39 complete, 2 open (41 total: 8.1, 8.2)
-- **Next task:** 8.1 API law filters; not started
+- **Current phase:** Phase 8 in progress (8.1 API law filters done; 8.2 UI pending)
+- **PLAN checklist:** 40 complete, 1 open (41 total: 8.2)
+- **Next task:** 8.2 UI law filters; not started
 - **In progress:** None
 - **Blocked:** None
-- **Branch:** `phase-4/article-lookup` (created from `main` at `5ba3d53`; merged to `main` by fast-forward)
+- **Branch:** `phase-8/law-filters` (created from `main` at `8a294da`; merged to `main` by fast-forward)
 - **Container runtime:** Podman 6.1.4
-- **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (stopped after the P4.6 eval; `rag_pgdata` preserved)
+- **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (stopped after the P8.1 verification; `rag_pgdata` preserved)
 - **Compose file:** `compose.yaml`
 - **Persistent volume:** `rag_pgdata`
 - **Local tooling:** No system-wide Go install; checks use the portable Go 1.27.4 toolchain at
@@ -159,14 +159,16 @@ console errors. Phase 6 is complete.
 
 ---
 
-## Phase 8 — Hybrid search and filters
+## Phase 8 — Law filters
 
 | ID | Status | Work item | Acceptance / verification |
 |---|---|---|---|
-| P8.1 | Pending | Full-text search, RRF, and law filters | `SearchChunksFTS`, reciprocal rank fusion, and optional `laws` filters work in API and UI. |
+| P8.1 | Done | API law filters | `POST /api/ask` and `POST /api/search` accept optional `laws[]` slugs. Unknown/empty slugs return JSON 400 before condense/retrieval/chat. `SearchChunksByLaws` and `SearchChunksFTSByLaws` add `law_id = ANY(...)`; filtered vector queries run with `SET LOCAL hnsw.ef_search = max(40, RETRIEVE_CANDIDATES*4)` (80), and direct article refs outside the filter are dropped. Real API checks returned only selected-law sources (six for `cdc`), resolved `CDC` case-insensitively, returned 400 for `xyz`/empty, and `/api/ask` with `clt` streamed six CLT sources while `cdc` on an aviso-prévio question abstained without chat. `cmd/eval --laws` shares the filter; unfiltered metrics unchanged. Details below and in `EVAL_LOG.md`. |
+| P8.2 | Pending | UI law filters | Checkboxes for laws from `GET /api/laws`, sent with every request; manually verify selected-law sources and request payloads. |
 
-**Phase exit:** Eval Hit@3 improves over vector-only retrieval, with both results recorded in
-`EVAL_LOG.md`.
+**Phase exit:** filtering by `cdc` only ever returns CDC sources, and still returns `TOP_K` results.
+**API side verified 2026-11-30:** `/api/search` and `/api/ask` with `laws:["cdc"]` returned only CDC
+sources and six results. The UI criterion remains open until 8.2.
 
 ---
 
@@ -185,6 +187,76 @@ console errors. Phase 6 is complete.
 ---
 
 ## Recent progress
+
+- **2026-11-30 — PLAN task 8.1 verification complete (API law filters):**
+  - **Baseline and scope:** clean `main` and `origin/main` both pointed at
+    `8a294dafa7a57f6045e74636efd42350f7fcd691`. Work used the new branch `phase-8/law-filters`.
+    Changed `backend/internal/store/queries/chunks.sql` and its generated `chunks.sql.go`,
+    `backend/internal/rag/retrieve.go`, `backend/internal/httpapi/{ask,search}.go`,
+    `backend/cmd/{api,eval,search}/main.go` and the three documentation files. No prompt, model,
+    embedding, chunking, schema, migration, CORS or frontend change; task 8.2 was not started.
+  - **Implementation:** `Retrieve`/`Options` now carry optional `LawIDs`. `ResolveLaws` maps request
+    slugs to ids through the startup `ListLaws` catalog, lowercases/trims them, collapses duplicates
+    and returns `*UnknownLawError` for an unknown or empty slug. Both handlers resolve the filter
+    before condensing/retrieval and map that error to JSON 400. Two new sqlc queries,
+    `SearchChunksByLaws` and `SearchChunksFTSByLaws`, add `law_id = ANY($n)`; the filtered vector
+    query runs in a transaction with `SET LOCAL hnsw.ef_search = max(40, RETRIEVE_CANDIDATES * 4)`.
+    Direct article references outside the filter are discarded in Go. Empty/absent `laws` uses the
+    original unfiltered queries. `cmd/eval --laws cdc,clt` shares the same path and prints the
+    effective `Leis:` selection.
+  - **Runs (real provider, PostgreSQL 19 + pgvector 0.8.7, 8 laws, 4,304 chunks):** from `backend/`
+    with portable Go 1.27.4, process-only `CHAT_MODEL=hy4-flash` / `CONDENSE_MODEL=hy4-flash` and
+    `MIN_SCORE=0.68` (the local `.env` still pins 0.35 and was not edited). Logs and streams are under
+    `C:\Users\wakim\AppData\Local\Temp\opencode\` (`p81-eval-query.log`,
+    `p81-eval-direct-filter.log`, `p81-eval-default.log`, `p81-api.log`, `p81-ask-clt.sse`,
+    `p81-ask-cdc-empty.sse`).
+
+    | Request | Observed | Exit |
+    |---|---|---:|
+    | `/api/search`, no `laws` | HTTP 200, 6 results, laws CDC + CF | 0 |
+    | `/api/search`, `laws:["cdc"]` | HTTP 200, 6 results, only CDC | 0 |
+    | `/api/search`, `laws:["cdc","clt"]` on an aviso-prévio question | HTTP 200, 6 results, only CLT | 0 |
+    | `/api/search`, `laws:["CDC"]` | HTTP 200, 6 CDC results (case-insensitive) | 0 |
+    | `/api/search`, `laws:["cdc"]` on an aviso-prévio question | HTTP 200, `results: []` (MIN_SCORE) | 0 |
+    | `/api/search`, `laws:["xyz"]`, `[""]`, `["cdc","xyz"]` | HTTP 400 with the planned Portuguese `error` | 0 |
+    | `/api/ask`, `laws:["xyz"]` | HTTP 400 JSON before any SSE/chat | 0 |
+    | `/api/ask`, `laws:["clt"]`, aviso-prévio | SSE `meta → sources → tokens → done`; 6 sources, all CLT; `not_found:false`; usage 3,229 / 1,678 | 0 |
+    | `/api/ask`, `laws:["cdc"]`, aviso-prévio | SSE `meta → sources: [] →` fixed sentence → `done not_found:true`, zero usage, no chat | 0 |
+    | `go run ./cmd/eval --laws cdc --query <CDC question>` | 6 CDC results, CDC Art. 49 first | 0 |
+    | `go run ./cmd/eval --laws cdc,clt --query <mixed question>` | 6 results, only CLT (no CDC above MIN_SCORE) | 0 |
+    | `go run ./cmd/eval --laws xyz --query "Qual o prazo para desistir?"` | `Erro: lei não indexada: xyz`, exit 1 | 1 |
+    | `go run ./cmd/eval --laws cdc --query "o que diz o art. 49 do CDC?"` | CDC Art. 49 first (`match=article`) | 0 |
+    | `go run ./cmd/eval --laws clt --query "o que diz o art. 49 do CDC?"` | empty (direct ref filtered out) | 0 |
+    | `go run ./cmd/eval` (no filter) | single 0,8333 / 1,0000 / 1,0000, MRR 0,9097; follow-ups 0,6000 / 1,0000 / 1,0000, MRR 0,7667; 4/4 abstentions; 1 fallback — identical to 4.6 | 0 |
+
+  - **HNSW/SQL inspection:** `SET LOCAL hnsw.ef_search = 80; SHOW hnsw.ef_search;` printed 80 (the
+    GUC appears in `pg_settings` only after being set in the session). With `enable_seqscan = off`
+    and `enable_sort = off`, `EXPLAIN` of the filtered ordering used
+    `Index Scan using chunks_embedding_hnsw ... Filter: (law_id = ANY ('{5,6}'::integer[]))`, confirming
+    the HNSW path with the law filter. With the defaults the planner can still prefer the
+    `chunks_law_ordinal` index plus a sort for selective filters; that plan is correct but does not
+    use HNSW, which is why the transaction setting is applied only on the filtered vector query.
+  - **Static verification:** from `backend/` with portable Go 1.27.4 and GNU Make 4.4.1:
+
+    | Command | Observed output | Exit code |
+    |---|---|---:|
+    | `gofmt -l .` | no output | 0 |
+    | `go vet ./...` | no output | 0 |
+    | `go build ./...` | no output | 0 |
+    | `make check` | `go vet ./...`, `go build ./...` (gofmt silent) | 0 |
+    | `git diff --check` | no output | 0 |
+
+  - **Limitations:** the filtered vector path can still return fewer than `RETRIEVE_CANDIDATES`
+  rows if `ef_search=80` is insufficient for a highly selective filter; no case was observed with
+  this corpus. Slugs are matched exactly after lowercasing/trimming (no aliases in `laws[]`), as
+  specified. Direct article references are filtered in Go rather than by a third SQL query because
+  `GetChunksByArticle` already takes `law_id`. The UI and its browser checks belong to 8.2.
+  - **Cleanup and isolation:** the temporary API process and binary were removed; PostgreSQL was
+    stopped with `podman compose -f compose.yaml down` and `rag_pgdata` was preserved. No automated
+    test, fixture, fake, `go test`, `make test`, re-embed, migration, prompt/model change, CORS change
+    or `--answers` run was made.
+  - **Result:** PLAN checklist is **40 complete, 1 open (41 total)**. Task 8.1 is complete; the next
+    unchecked task is **8.2 UI law filters**, which was not started.
 
 - **2026-11-30 — PLAN task 4.6 verification complete (article lookup):**
   - **Baseline and scope:** clean `main` and `origin/main` both pointed at

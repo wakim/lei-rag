@@ -153,8 +153,8 @@ All model names, dimensions and URLs live in config (`.env`), never hard-coded.
 3. **Article lookup:** if the standalone question names an article and a law ("art. 7º da LGPD"),
    fetch those chunks directly. See §7.
 4. Embed the standalone question with the query instruction prefix (`dimensions: 1024`).
-5. Run vector search and full-text search (k = `RETRIEVE_CANDIDATES` each), merge with RRF, put direct
-   article hits first, keep `TOP_K`.
+5. Run vector search and full-text search (k = `RETRIEVE_CANDIDATES` each, restricted to the request's
+   `laws[]` when present), merge with RRF, put direct article hits first, keep `TOP_K`.
 6. If there are no direct hits and the best **vector** score < `MIN_SCORE` → stream a
    "not found in indexed laws" answer without a chat/generation call.
 7. Build the prompt (system rules + recent history + numbered context blocks + original question).
@@ -315,6 +315,9 @@ produce the same byte sequence.
   LIMIT $2`. Order by the **distance operator**, not by the `score` alias, or the HNSW index is not used.
 - `SearchChunksFTS(query text, k)` — OR-query over the question's words (see note below), rank with
   `ts_rank_cd`, filter `tsv @@ query`.
+- `SearchChunksByLaws(query vector, law_ids int[], k)` / `SearchChunksFTSByLaws(query text,
+  law_ids int[], k)` — the same two searches restricted to `law_id = ANY(...)` for the phase 8
+  `laws[]` filter.
 - `GetChunksByArticle(law_id, article)` — all parts of one article, ordered by `part`.
 - `ListLaws` — id, slug, short_name, aliases (loaded at API startup for article lookup; see the alias
   note below).
@@ -534,7 +537,17 @@ Example table for manual verification:
   sentence as one `token` event, then `done` with `not_found: true` and zero usage.
 
 ### Law filter (phase 8)
-- Optional `laws[]` in the request restricts all three retrievers to those laws.
+- Optional `laws[]` (slugs) in `/api/ask` and `/api/search` restricts vector, full-text and direct
+  article lookup to those laws. Handlers resolve slugs to ids through the `ListLaws` catalog during
+  request validation; an unknown or empty slug is a 400 **before** condensing or any chat call, and
+  duplicate slugs collapse to one id.
+- Filtered vector and full-text searches use `SearchChunksByLaws` / `SearchChunksFTSByLaws`
+  (`law_id = ANY($n)`). The filtered vector query runs in a transaction with
+  `SET LOCAL hnsw.ef_search = max(40, RETRIEVE_CANDIDATES * 4)` (80 with the defaults), because an
+  HNSW filter can otherwise return fewer than `k` rows. Direct references to laws outside the filter
+  are discarded before `GetChunksByArticle`.
+- Empty or absent `laws` keeps the unfiltered queries and the existing behavior. When the filter
+  removes every vector candidate and there is no direct hit, the not-found guard still applies.
 
 ### Prompt (`internal/rag/prompt.go`)
 
@@ -627,7 +640,9 @@ Request:
   "laws": ["cdc"]
 }
 ```
-`conversation_id` required (UUID); `history` optional (empty = first turn); `laws` optional (phase 8).
+`conversation_id` required (UUID); `history` optional (empty = first turn); `laws` optional (phase 8)
+and restricts retrieval to those slugs. An unknown or empty slug returns JSON 400 before condensing,
+retrieval or any chat call; `/api/search` applies the same validation.
 
 Response: `Content-Type: text/event-stream`
 ```
@@ -809,6 +824,8 @@ Styling: keep minimal (Tailwind or plain CSS). No component library needed.
 - Flags to compare retrieval steps (§7): `--no-instruction`, `--no-fts`, `--no-article-lookup`
   (each stage is on by default), `--no-condense` (follow-ups only). The printed `Etapas:` line shows
   the effective state of all four.
+- `--laws cdc,clt` applies the same law filter as the API to any eval run; the printed `Leis:` line
+  shows the effective selection (`todas` when absent). Unknown slugs exit 1.
 - **Answer mode** (`--answers`, uses chat tokens): also generates each answer and reports
   - *citation validity*: share of cited articles that were in the retrieved context (the phase 7
     post-check, reused);
@@ -1304,18 +1321,27 @@ complete.**
 
 ### Phase 8 — Law filters
 
-- [ ] **8.1 API.** Optional `laws[]` (slugs) in `/api/ask` and `/api/search`; unknown slug → 400. Add a
+- [x] **8.1 API.** Optional `laws[]` (slugs) in `/api/ask` and `/api/search`; unknown slug → 400. Add a
   `law_id = ANY($n)` filter to the three retrieval queries (new sqlc queries or a nullable array
   parameter). With HNSW, a filter can return fewer than `k` rows: set `hnsw.ef_search` to at least
   `RETRIEVE_CANDIDATES * 4` in that query's transaction (`SET LOCAL`), or enable iterative scans
   (`SET LOCAL hnsw.iterative_scan = relaxed_order`, pgvector ≥ 0.8).
-  *Verify:* use real API/eval requests for one law, several laws, and an unknown slug; confirm 400 for
-  unknown slugs, only selected-law sources, and the expected result count. Inspect the filtered SQL
-  and HNSW transaction settings, record outputs, and run `make check`.
+  *Verified 2026-11-30:* added `SearchChunksByLaws` and `SearchChunksFTSByLaws`; filtered vector
+  queries run in a transaction with `SET LOCAL hnsw.ef_search = 80` (the higher of 40 and
+  `RETRIEVE_CANDIDATES * 4`), and direct article references outside the filter are dropped. Real API
+  checks: `/api/search` with `laws:["cdc"]` returned six CDC sources, `laws:["cdc","clt"]` returned
+  only selected laws, `laws:["CDC"]` resolved case-insensitively, `laws:["xyz"]` and `[""]` returned
+  400, and `/api/ask` with `laws:["clt"]` streamed six CLT-only sources while `laws:["cdc"]` on an
+  aviso-prévio question abstained without a chat call. `cmd/eval --laws` matched the same behavior and
+  an unknown slug exited 1. `EXPLAIN` with sequence scans disabled and sorting discouraged used
+  `Index Scan using chunks_embedding_hnsw ... Filter: (law_id = ANY (...))`; `SET LOCAL` reported 80.
+  Unfiltered eval metrics were unchanged. Full evidence is in `BACKLOG.md` and `EVAL_LOG.md`.
 - [ ] **8.2 UI.** Checkboxes for laws (from `GET /api/laws`), sent with every request.
   *Verify:* manually select/deselect laws in the browser, inspect request payloads in DevTools, and
   confirm displayed sources obey the selection; record console/network observations.
 - **Done when:** filtering by `cdc` only ever returns CDC sources, and still returns `TOP_K` results.
+  *API side verified 2026-11-30:* `/api/search` and `/api/ask` with `laws:["cdc"]` returned only CDC
+  sources and six results. The UI work (8.2) remains, so **Phase 8 is not complete yet**.
 
 ### Later / optional
 - Reranking (LLM-based or cross-encoder).
