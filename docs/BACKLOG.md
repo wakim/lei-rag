@@ -12,14 +12,14 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 5 API — task 5.7 verified; one structured request record was implemented
-- **PLAN checklist:** 29 complete, 12 open (41 total)
-- **Next task:** 5.8 Follow-up evaluation
+- **Current phase:** Phase 5 API — task 5.8 verified; follow-up eval on/off completed with a regression record
+- **PLAN checklist:** 30 complete, 11 open (41 total)
+- **Next task:** Phase 5 exit review; do not start 6.1 until the exit criterion is resolved
 - **In progress:** None
 - **Blocked:** None
-- **Branch:** `phase-5/p57-structured-logging` (created from `main` at `3f3d3d2`; P5.7 verified)
+- **Branch:** `phase-5/p58-followup-eval` (created from `main` at `ce2bb36`; P5.8 verified)
 - **Container runtime:** Podman 6.1.4
-- **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (stopped after the P5.7 smoke checks; `rag_pgdata` preserved)
+- **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (stopped after the P5.8 eval; `rag_pgdata` preserved)
 - **Compose file:** `compose.yaml`
 - **Persistent volume:** `rag_pgdata`
 - **Local tooling:** No system-wide Go install; checks use the portable Go 1.27.4 toolchain at
@@ -109,7 +109,7 @@ The controlled comparison and complete outputs are recorded in `EVAL_LOG.md` and
 | P5.5 | Done | Single-turn `/api/ask` | Existing handler audited with no code change. Real API/provider smokes covered eight JSON validation failures, success with exact `meta → sources → 26 tokens → done`, seven-field sources, escaped-newline framing, not-found without chat, disconnect cancellation, controlled database failure and an SSE `error` event from a real provider 401. Sanitized proxy metadata confirmed no secrets were logged. Independent review: PASS, no blocking findings. |
 | P5.6 | Done | Conversation memory | Added `TruncateHistory` and `Condense` with the exact §7 prompt and 5 s timeout; `/api/ask` now accepts history, condenses before retrieval, emits the standalone question in `meta`, and resends the truncated window in the answer prompt. Real smokes confirmed no condense on empty history, condense ordering, 401 and timeout fallbacks, and the configured window. Independent review: PASS, no blocking findings. |
 | P5.7 | Done | Structured request logging | API installs a JSON `slog` handler from `LOG_LEVEL` and emits exactly one `ask request` record per request with `question`, `standalone_question`, `chunk_ids`, `scores`, `latency_ms`, `prompt_tokens`, `completion_tokens`, `not_found`, safe status and optional cost. Real smokes covered success, validation failure, retrieval failure, not-found and follow-up; no history array, Authorization or API key was logged. Independent review: PASS, no blocking findings. |
-| P5.8 | Pending | Follow-up evaluation | Add follow-up cases and compare condensing on/off. |
+| P5.8 | Done | Follow-up evaluation | Added five verified history-bearing cases and separate single-turn/follow-up reports with `--no-condense`. Real condense-on run: follow-ups Hit@1/3/6 0.6000/0.8000/0.8000, MRR 0.6667, one fallback and one miss. Condense-off: 0.6000/1.0000/1.0000, MRR 0.8000, no misses. Regression recorded without tuning in `EVAL_LOG.md`. |
 
 **Phase exit:** A manual `/api/ask` request streams `meta → sources → token… → done`; off-topic input
 returns the not-found message without a chat call; the store follow-up retrieves CDC articles.
@@ -163,6 +163,66 @@ link, and the store follow-up shows the rewritten search question.
 ---
 
 ## Recent progress
+
+- **2026-11-30 — PLAN task 5.8 verification complete (Follow-up evaluation):**
+  - **Baseline and scope:** clean `main` and `origin/main` both pointed at
+    `ce2bb3673aee64f75a818690339e2f4d820d0935`. Work used the requested new branch
+    `phase-5/p58-followup-eval`. P5.1–P5.7 records were preserved; no later phase was started. The
+    Phase 5 exit criterion remains open because the canonical store follow-up did not retrieve CDC
+    Art. 49 with condensing enabled.
+  - **Dataset:** appended five follow-up cases to `backend/eval/questions.yaml` with histories and
+    verified expectations: CDC Art. 49, CF Art. 5, CLT Art. 71, ECA Art. 2 and CC Art. 927. Each expected
+    article was checked against the parsed text in PostgreSQL before the runs; the original 28 entries
+    were unchanged.
+  - **Implementation:** `cmd/eval` now validates optional history, reports single-turn and follow-up
+    metrics separately, prints the search question for every follow-up, and accepts `--no-condense`.
+    With condensing enabled it uses the real `rag.Condense` and `llm.ChatStreamer.Complete`; with
+    `--no-condense` it skips the Complete call and retrieves the original question. Retrieval options,
+    `TOP_K`, `MIN_SCORE`, corpus, chunking and embed text were unchanged.
+  - **Provider configuration:** the repository-configured `hy4-flash-free` returned HTTP 410. With user
+    approval, both eval runs used process-only `CHAT_MODEL=hy4-flash` and `CONDENSE_MODEL=hy4-flash`;
+    `.env` and repository configuration were unchanged. A first condense-on attempt fell back for all
+    five cases because `.env` supplied the deprecated condense model; with the process override, 4/5
+    follow-ups were rewritten and 1 used fallback.
+  - **Static verification:** commands ran from `backend/` with portable Go 1.27.4 at
+    `C:\Users\wakim\AppData\Local\Temp\opencode\gotoolchain\go\bin`.
+
+    | Command | Observed output | Exit code |
+    |---|---|---:|
+    | `gofmt -l .` | no output | 0 |
+    | `go vet ./...` | no output | 0 |
+    | `go build ./...` | no output | 0 |
+    | `git diff --check` | no output | 0 |
+
+  - **Infrastructure:** `podman compose -f ../compose.yaml up -d --wait` exited 0 and reported
+    `rag-postgres-1` healthy. Reads confirmed PostgreSQL `19.0 (Debian 19.0-1.pgdg13+1)`, pgvector
+    `0.8.7`, eight laws and 4,304 chunks. Both eval commands used the real embedding provider and exited
+    0. No migration, ingest or database write ran.
+  - **Condense on:** `CHAT_MODEL=hy4-flash CONDENSE_MODEL=hy4-flash go run ./cmd/eval` exited 0.
+    Single-turn (24 answerable): Hit@1 0.6667, Hit@3 0.8333, Hit@6 1.0000, MRR 0.7653. Follow-ups (5):
+    Hit@1 0.6000, Hit@3 0.8000, Hit@6 0.8000, MRR 0.6667; 1/5 condense fallback. The canonical
+    `E se eu comprei na loja física?` was rewritten to
+    `Posso devolver um produto comprado em uma loja física?` and missed CDC Art. 49 at rank 0.
+  - **Condense off:** `CHAT_MODEL=hy4-flash CONDENSE_MODEL=hy4-flash go run ./cmd/eval --no-condense`
+    exited 0. Single-turn: Hit@1 0.6667, Hit@3 0.8333, Hit@6 0.9583, MRR 0.7583. Follow-ups:
+    Hit@1 0.6000, Hit@3 1.0000, Hit@6 1.0000, MRR 0.8000; no misses and no condense calls. The canonical
+    follow-up retrieved CDC Art. 49 at rank 1.
+  - **Comparison:** condense-on minus condense-off for follow-ups: Hit@1 0.0000, Hit@3 -0.2000,
+    Hit@6 -0.2000, MRR -0.1333, answerable misses +1. Single-turn differences are provider
+    embedding-score drift, not condensing. All four single-turn no-answer cases were false positives in
+    both runs. No retrieval tuning was performed.
+  - **Documentation:** full outputs, comparison table and decision are appended to `docs/EVAL_LOG.md`;
+    raw logs are `p58-eval-condense-on-final.log` and `p58-eval-condense-off-final.log` under
+    `C:\Users\wakim\AppData\Local\Temp\opencode\`.
+  - **Isolation:** no automated test, `go test`, fixture, golden, fake, `httptest`, schema, migration,
+    sqlc query, retrieval tuning, chunking/embed-text change, model/dimension default change,
+    `TOP_K`/`MIN_SCORE` change, CORS change, citation post-check, law filter or later-phase feature was
+    added. Temporary diagnostic CLIs were removed. Podman was stopped afterward and `rag_pgdata`
+    preserved.
+  - **Result:** PLAN task 5.8 is complete with current evidence. The checklist is **30 complete, 11 open
+    (41 total)**. The next step is the **Phase 5 exit review**; 6.1 must not start until the exit
+    criterion is resolved. The Phase 5 exit remains open because the canonical store follow-up did not
+    retrieve its expected CDC Art. 49 with condensing enabled.
 
 - **2026-11-30 — PLAN task 5.7 verification complete (Structured request logging):**
   - **Baseline and scope:** clean `main` and `origin/main` both pointed at

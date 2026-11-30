@@ -33,17 +33,30 @@ type expectedArticle struct {
 	Article string `yaml:"article"`
 }
 
+// evalTurn is one user or assistant message in a follow-up's history.
+type evalTurn struct {
+	Role    string `yaml:"role"`
+	Content string `yaml:"content"`
+}
+
 // evalQuestion uses a pointer for Expect so a missing key can be rejected.
 // An explicit empty list marks a question with no answer in the corpus.
+// History is optional; a non-empty list marks a follow-up question.
 type evalQuestion struct {
-	Q      string             `yaml:"q"`
-	Expect *[]expectedArticle `yaml:"expect"`
+	Q       string             `yaml:"q"`
+	Expect  *[]expectedArticle `yaml:"expect"`
+	History []evalTurn         `yaml:"history"`
+	turns   []rag.Turn         // validated history, filled by loadQuestions
 }
 
 type outcome struct {
-	question string
-	expected []expectedArticle
-	results  []rag.Result
+	question   string
+	expected   []expectedArticle
+	results    []rag.Result
+	history    []rag.Turn
+	standalone string // question actually sent to the retriever
+	condensed  bool   // true when the condensing Complete call was made
+	fallback   bool   // true when Condense returned its fallback with an error
 }
 
 type articleKey struct {
@@ -57,6 +70,7 @@ type runOptions struct {
 	queryMode     bool
 	noInstruction bool
 	noFTS         bool
+	noCondense    bool
 }
 
 func main() {
@@ -65,6 +79,7 @@ func main() {
 	flag.StringVar(&opts.query, "query", "", "inspeciona os chunks recuperados para uma pergunta")
 	flag.BoolVar(&opts.noInstruction, "no-instruction", false, "desativa a instrução nas embeddings da pergunta")
 	flag.BoolVar(&opts.noFTS, "no-fts", false, "desativa a busca full-text e a fusão híbrida")
+	flag.BoolVar(&opts.noCondense, "no-condense", false, "follow-ups: recupera com a pergunta original, sem reescrever")
 	// Article lookup remains accepted as a compatibility flag but stays off
 	// until its later task is implemented.
 	flag.Bool("no-article-lookup", false, "article lookup permanece off (etapa ainda não implementada)")
@@ -90,14 +105,6 @@ func main() {
 
 func run(ctx context.Context, opts runOptions) error {
 	query := strings.TrimSpace(opts.query)
-	var questions []evalQuestion
-	if !opts.queryMode {
-		var err error
-		questions, err = loadQuestions(opts.questionsPath)
-		if err != nil {
-			return err
-		}
-	}
 
 	cfg, err := config.Load()
 	if err != nil {
@@ -108,6 +115,14 @@ func run(ctx context.Context, opts runOptions) error {
 	}
 	if err := cfg.RequireLLM(); err != nil {
 		return err
+	}
+
+	var questions []evalQuestion
+	if !opts.queryMode {
+		questions, err = loadQuestions(opts.questionsPath, cfg.HistoryTurns)
+		if err != nil {
+			return err
+		}
 	}
 
 	pool, err := store.OpenPool(ctx, cfg.DatabaseURL)
@@ -132,7 +147,8 @@ func run(ctx context.Context, opts runOptions) error {
 	}
 	retrievalOptions := rag.Options{Instruction: !opts.noInstruction, FTS: !opts.noFTS}
 	instructionEnabled := retrievalOptions.Instruction && strings.TrimSpace(cfg.EmbedQueryInstruction) != ""
-	printRetrievalConfig(cfg, instructionEnabled, retrievalOptions.FTS)
+	condenseEnabled := !opts.noCondense
+	printRetrievalConfig(cfg, instructionEnabled, retrievalOptions.FTS, condenseEnabled)
 
 	if opts.queryMode {
 		results, err := retriever.Retrieve(ctx, query, retrievalOptions)
@@ -143,24 +159,63 @@ func run(ctx context.Context, opts runOptions) error {
 		return nil
 	}
 
-	var answerable, unanswerable []outcome
+	// Condensing is a real provider call; --query mode never reaches this path.
+	var streamer llm.ChatStreamer
+	if condenseEnabled {
+		streamer, err = llm.NewOpenCodeChatStreamer(cfg)
+		if err != nil {
+			return err
+		}
+	}
+
+	var singleAnswerable, singleUnanswerable []outcome
+	var followAnswerable, followUnanswerable []outcome
+	condenseFallbacks := 0
 	for i, question := range questions {
-		results, err := retriever.Retrieve(ctx, question.Q, retrievalOptions)
+		o := outcome{
+			question:   question.Q,
+			expected:   *question.Expect,
+			standalone: question.Q,
+		}
+		if len(question.turns) > 0 {
+			o.history = question.turns
+			if condenseEnabled {
+				standalone, condenseErr := rag.Condense(
+					ctx, question.Q, question.turns, cfg.HistoryTurns, streamer,
+					fmt.Sprintf("00000000-0000-4000-8000-%012d", i+1),
+				)
+				o.standalone = standalone
+				o.condensed = true
+				if condenseErr != nil {
+					o.fallback = true
+					condenseFallbacks++
+					fmt.Fprintf(os.Stderr, "Aviso: pergunta %d usou fallback no condense.\n", i+1)
+				}
+			}
+		}
+		results, err := retriever.Retrieve(ctx, o.standalone, retrievalOptions)
 		if err != nil {
 			return fmt.Errorf("pergunta %d (%q): %w", i+1, question.Q, err)
 		}
-		o := outcome{question: question.Q, expected: *question.Expect, results: results}
-		if len(o.expected) == 0 {
-			unanswerable = append(unanswerable, o)
+		o.results = results
+		if len(o.history) > 0 {
+			if len(o.expected) == 0 {
+				followUnanswerable = append(followUnanswerable, o)
+			} else {
+				followAnswerable = append(followAnswerable, o)
+			}
+		} else if len(o.expected) == 0 {
+			singleUnanswerable = append(singleUnanswerable, o)
 		} else {
-			answerable = append(answerable, o)
+			singleAnswerable = append(singleAnswerable, o)
 		}
 	}
-	printReport(answerable, unanswerable)
+	printReport("single-turn", singleAnswerable, singleUnanswerable, 0, false)
+	printReport("follow-ups", followAnswerable, followUnanswerable, condenseFallbacks, true)
 	return nil
 }
 
-func printRetrievalConfig(cfg config.Config, instructionEnabled, ftsEnabled bool) {
+func printRetrievalConfig(cfg config.Config, instructionEnabled, ftsEnabled, condenseEnabled bool) {
 	fmt.Printf("Configuração: EMBED_MODEL=%s, EMBED_DIMS=%d, TOP_K=%d, MIN_SCORE=%s, RETRIEVE_CANDIDATES=%d, RRF_K=%d\n",
 		cfg.EmbedModel, cfg.EmbedDims, cfg.TopK, decimal(cfg.MinScore), cfg.RetrieveCandidates, cfg.RRFK)
 	instruction := "off"
@@ -171,12 +226,16 @@ func printRetrievalConfig(cfg config.Config, instructionEnabled, ftsEnabled bool
 	if ftsEnabled {
 		fts = "on"
 	}
-	fmt.Printf("Etapas: instruction=%s, fts=%s, article_lookup=off\n", instruction, fts)
+	condense := "off"
+	if condenseEnabled {
+		condense = "on"
+	}
+	fmt.Printf("Etapas: instruction=%s, fts=%s, article_lookup=off, condense=%s\n", instruction, fts, condense)
 	fmt.Println()
 }
 
 // loadQuestions reads and validates the whole set before any external call.
-func loadQuestions(path string) ([]evalQuestion, error) {
+func loadQuestions(path string, historyTurns int) ([]evalQuestion, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("ler arquivo de perguntas %s: %w", path, err)
@@ -204,6 +263,11 @@ func loadQuestions(path string) ([]evalQuestion, error) {
 		if q.Expect == nil {
 			return nil, fmt.Errorf("pergunta %d (%q): campo expect ausente (use [] quando não há resposta)", i+1, q.Q)
 		}
+		turns, err := parseHistory(q.History, historyTurns, i+1, q.Q)
+		if err != nil {
+			return nil, err
+		}
+		q.turns = turns
 
 		seenArticles := make(map[articleKey]struct{}, len(*q.Expect))
 		for j, expected := range *q.Expect {
@@ -235,6 +299,31 @@ func loadQuestions(path string) ([]evalQuestion, error) {
 		return nil, fmt.Errorf("arquivo %s não contém perguntas respondíveis", path)
 	}
 	return questions, nil
+}
+
+// parseHistory validates an optional follow-up history. The cap is in messages
+// (two per user/assistant pair) so the eval window matches HISTORY_TURNS.
+func parseHistory(history []evalTurn, historyTurns int, index int, question string) ([]rag.Turn, error) {
+	if len(history) == 0 {
+		return nil, nil
+	}
+	if max := 2 * historyTurns; len(history) > max {
+		return nil, fmt.Errorf("pergunta %d (%q): history tem %d mensagens, máximo %d (2*HISTORY_TURNS)",
+			index, question, len(history), max)
+	}
+	turns := make([]rag.Turn, 0, len(history))
+	for j, turn := range history {
+		role := strings.TrimSpace(turn.Role)
+		if role != "user" && role != "assistant" {
+			return nil, fmt.Errorf("pergunta %d (%q): history %d tem role %q inválido (use user ou assistant)",
+				index, question, j+1, turn.Role)
+		}
+		if strings.TrimSpace(turn.Content) == "" {
+			return nil, fmt.Errorf("pergunta %d (%q): history %d tem content vazio", index, question, j+1)
+		}
+		turns = append(turns, rag.Turn{Role: role, Content: turn.Content})
+	}
+	return turns, nil
 }
 
 func makeArticleKey(law, article string) articleKey {
@@ -278,7 +367,7 @@ func firstRelevantRank(results []rag.Result, expected map[articleKey]struct{}) i
 	return 0
 }
 
-func printReport(answerable, unanswerable []outcome) {
+func printReport(label string, answerable, unanswerable []outcome, condenseFallbacks int, reportFallbacks bool) {
 	total := len(answerable)
 	hits := make(map[int]int, len(hitCutoffs))
 	var reciprocal float64
@@ -297,20 +386,28 @@ func printReport(answerable, unanswerable []outcome) {
 		}
 	}
 
-	fmt.Printf("Avaliação de recuperação — %d perguntas respondíveis, %d sem resposta no corpus\n\n",
-		total, len(unanswerable))
+	fmt.Printf("Avaliação de recuperação — %s — %d perguntas respondíveis, %d sem resposta no corpus\n\n",
+		label, total, len(unanswerable))
 	fmt.Println("Métricas (somente perguntas respondíveis):")
-	for _, k := range hitCutoffs {
-		fmt.Printf("  Hit@%d: %s (%d/%d)\n", k, decimal(float64(hits[k])/float64(total)), hits[k], total)
+	if total == 0 {
+		fmt.Println("  Nenhuma pergunta respondível neste conjunto.")
+	} else {
+		for _, k := range hitCutoffs {
+			fmt.Printf("  Hit@%d: %s (%d/%d)\n", k, decimal(float64(hits[k])/float64(total)), hits[k], total)
+		}
+		fmt.Printf("  MRR: %s\n", decimal(reciprocal/float64(total)))
+		status := "atingida"
+		if float64(hits[6])/float64(total) < targetHit6 {
+			status = "não atingida"
+		}
+		fmt.Printf("  Meta Hit@6 ≥ 0,8: %s\n", status)
 	}
-	fmt.Printf("  MRR: %s\n", decimal(reciprocal/float64(total)))
-	status := "atingida"
-	if float64(hits[6])/float64(total) < targetHit6 {
-		status = "não atingida"
+	if reportFallbacks {
+		fmt.Printf("  Fallbacks do condense (pergunta retornada pelo fallback): %d\n", condenseFallbacks)
 	}
-	fmt.Printf("  Meta Hit@6 ≥ 0,8: %s\n\n", status)
+	fmt.Println()
 
-	printRanks(answerable)
+	printRanks(label, answerable)
 
 	fmt.Printf("Erros em perguntas respondíveis (%d):\n", len(misses))
 	if len(misses) == 0 {
@@ -345,11 +442,21 @@ func printReport(answerable, unanswerable []outcome) {
 	}
 }
 
-func printRanks(answerable []outcome) {
-	fmt.Println("Ranks das perguntas respondíveis (artigos deduplicados):")
+func printRanks(label string, answerable []outcome) {
+	fmt.Printf("Ranks das perguntas respondíveis — %s (artigos deduplicados):\n", label)
 	for i, o := range answerable {
 		rank := firstRelevantRank(o.results, expectedKeys(o.expected))
 		fmt.Printf("  [%d] rank=%d — %s\n", i+1, rank, o.question)
+		if len(o.history) > 0 {
+			search := "Busca (pergunta original, sem condense)"
+			if o.condensed {
+				search = "Busca (pergunta isolada)"
+				if o.fallback {
+					search = "Busca (fallback do condense)"
+				}
+			}
+			fmt.Printf("      %s: %s\n", search, o.standalone)
+		}
 		printExpected(o.expected)
 		if rank > 0 {
 			result := deduplicateArticles(o.results)[rank-1]

@@ -65,3 +65,30 @@
   expect: []
 - q: "Qual é o regulamento da temporada de 2026 do campeonato brasileiro de futebol?"
   expect: []
+
+# Follow-up cases: history resolves references before retrieval (PLAN §10).
+- history:
+    - { role: user, content: "Posso devolver um produto comprado pela internet?" }
+    - { role: assistant, content: "Sim, em até 7 dias [CDC, art. 49]." }
+  q: "E se eu comprei na loja física?"
+  expect: [{ law: cdc, article: "Art. 49" }]
+- history:
+    - { role: user, content: "O que a Constituição Federal assegura no art. 5º sobre a igualdade de todos perante a lei?" }
+    - { role: assistant, content: "A CF assegura igualdade sem distinção de qualquer natureza." }
+  q: "E a liberdade de expressão?"
+  expect: [{ law: cf, article: "Art. 5" }]
+- history:
+    - { role: user, content: "Qual é o limite de horas diárias da jornada normal de trabalho na CLT?" }
+    - { role: assistant, content: "A jornada normal não excede 8 horas diárias." }
+  q: "E o intervalo para repouso ou alimentação?"
+  expect: [{ law: clt, article: "Art. 71" }]
+- history:
+    - { role: user, content: "Como o ECA define criança?" }
+    - { role: assistant, content: "Criança é a pessoa até doze anos incompletos." }
+  q: "E a faixa do adolescente?"
+  expect: [{ law: eca, article: "Art. 2" }]
+- history:
+    - { role: user, content: "Quem causa dano a outra pessoa por ato ilícito deve reparar o prejuízo?" }
+    - { role: assistant, content: "Sim, conforme o Código Civil." }
+  q: "E se o dano vier de atividade normalmente desenvolvida?"
+  expect: [{ law: cc, article: "Art. 927" }]

@@ -441,3 +441,77 @@ and P4.5 BACKLOG entry; no duplicate law/article consumed another metric rank.
 **Decision:** retain this as the controlled no-FTS comparison. Hybrid is neutral on Hit@6 and misses
 but worse on earlier-rank metrics and no-answer behavior in this 28-question set. Keep the requested
 hybrid default without tuning and record the regression for 4.7/7.1. The next unchecked task is 4.6.
+
+---
+
+## 2026-11-30 — P5.8 follow-up evaluation (condense on/off)
+
+**Change evaluated:** added five history-bearing follow-up cases to `backend/eval/questions.yaml` and
+taught `cmd/eval` to condense them before retrieval, with a `--no-condense` comparison switch. The
+original 28 cases, retrieval settings, corpus, chunking, embed text, `TOP_K` and `MIN_SCORE` were
+unchanged. No retrieval tuning was performed.
+
+**Dataset:** 24 single-turn answerable, four single-turn no-answer, five follow-up answerable and zero
+follow-up no-answer cases. Every expected article was checked against the parsed text in PostgreSQL
+before the runs.
+
+**Config:** `EMBED_MODEL=qwen3-embedding-8b`, `EMBED_DIMS=1024`, `TOP_K=6`, `MIN_SCORE=0.35`,
+`RETRIEVE_CANDIDATES=20`, `RRF_K=60`, `instruction=on`, `fts=on`, `article_lookup=off`.
+`CHAT_MODEL=hy4-flash` and `CONDENSE_MODEL=hy4-flash` were process-only overrides because the configured
+`hy4-flash-free` model returned provider HTTP 410; repository configuration was unchanged.
+
+**Runs:** both commands ran from `backend/` with the portable Go 1.27.4 toolchain and the real provider,
+exited 0, and used the preserved PostgreSQL 19 + pgvector 0.8.7 corpus (8 laws, 4,304 chunks).
+
+```bash
+CHAT_MODEL=hy4-flash CONDENSE_MODEL=hy4-flash go run ./cmd/eval
+CHAT_MODEL=hy4-flash CONDENSE_MODEL=hy4-flash go run ./cmd/eval --no-condense
+```
+
+Raw output:
+`C:\Users\wakim\AppData\Local\Temp\opencode\p58-eval-condense-on-final.log` and
+`p58-eval-condense-off-final.log`.
+
+### Condense on
+
+| Set | n | Hit@1 | Hit@3 | Hit@6 | MRR |
+|---|---:|---:|---:|---:|---:|
+| single-turn | 24 | 0.6667 (16/24) | 0.8333 (20/24) | 1.0000 (24/24) | 0.7653 |
+| follow-ups | 5 | 0.6000 (3/5) | 0.8000 (4/5) | 0.8000 (4/5) | 0.6667 |
+
+Fallbacks: **1/5** (question 33, CC Art. 927, used the fallback question). The other four follow-ups
+were rewritten by the provider. The eval retains only the fallback count, not the underlying
+`Complete` error, so the cause of that single fallback is not in the evidence. The canonical `E se eu comprei na loja física?` follow-up became
+`Posso devolver um produto comprado em uma loja física?` and missed CDC Art. 49 at rank 0. All four
+single-turn no-answer cases remained false positives.
+
+### Condense off (`--no-condense`)
+
+| Set | n | Hit@1 | Hit@3 | Hit@6 | MRR |
+|---|---:|---:|---:|---:|---:|
+| single-turn | 24 | 0.6667 (16/24) | 0.8333 (20/24) | 0.9583 (23/24) | 0.7583 |
+| follow-ups | 5 | 0.6000 (3/5) | 1.0000 (5/5) | 1.0000 (5/5) | 0.8000 |
+
+No condense call was made. The canonical follow-up retrieved CDC Art. 49 at rank 1. There were no
+follow-up answerable misses; the single-turn set had one, CF Art. 101 at rank 0, which explains its
+23/24 Hit@6. All four single-turn no-answer cases again remained false positives.
+
+### Controlled follow-up comparison
+
+| Measure | Condense on | Condense off | On minus off |
+|---|---:|---:|---:|
+| Hit@1 | 0.6000 | 0.6000 | 0.0000 |
+| Hit@3 | 0.8000 | 1.0000 | -0.2000 |
+| Hit@6 | 0.8000 | 1.0000 | -0.2000 |
+| MRR | 0.6667 | 0.8000 | -0.1333 |
+| Answerable misses | 1 | 0 | +1 |
+| No-answer false positives | 0 | 0 | 0 |
+
+Condensing improved the wording of 4/5 queries but worsened early-rank retrieval and introduced one
+miss in this small set. The single-turn differences between runs come from provider embedding-score
+drift, not from condensing; the controlled comparison is the follow-up block only.
+
+**Decision:** record the regression and keep the specified condense-on behavior for Phase 5 without
+tuning in P5.8. Carry the follow-up retrieval regression to the later quality pass. The canonical
+store follow-up did not retrieve CDC Art. 49 when condensing was enabled, so the Phase 5 exit criterion
+is not marked complete here.

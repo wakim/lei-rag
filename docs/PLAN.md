@@ -1146,12 +1146,20 @@ Commands below are written for `backend/` as the working directory unless stated
   emits exactly one `ask request` record per request with the §3 fields. Real smokes covered success,
   validation failure, retrieval failure, not-found and a follow-up; no history array, Authorization or
   API key was logged. Redacted samples and independent review are recorded in `BACKLOG.md`.
-- [ ] **5.8 Follow-up eval.** Add the 4–5 follow-up cases (§10); `make eval` reports them with and
+- [x] **5.8 Follow-up eval.** Add the 4–5 follow-up cases (§10); `make eval` reports them with and
   without condensing (`--no-condense`). Log in `EVAL_LOG.md`.
+  *Reconciliation note (2026-11-30):* five verified follow-up cases and separate single-turn/follow-up
+  reports were added. Real condense-on and `--no-condense` runs both exited 0; condensing worsened
+  follow-up Hit@3/Hit@6 and introduced one miss, recorded without tuning in `EVAL_LOG.md`. The Phase 5
+  exit criterion remains open because the canonical store follow-up did not retrieve CDC Art. 49 with
+  condensing enabled.
 - **Done when:** `curl -N -X POST localhost:8080/api/ask -H "Content-Type: application/json"
   -d '{"conversation_id":"…","question":"..."}'` streams `meta → sources → token… → done`; an off-topic
   question returns the not-found message without a chat call; the follow-up "E se eu comprei na loja
   física?" (with CDC history) retrieves CDC articles.
+  *Exit interpretation (2026-11-30):* "retrieves CDC articles" means the canonical store follow-up
+  retrieves its expected CDC Art. 49, not merely any CDC chunk. The condense-on eval missed that
+  article, so the exit remains open while the task itself is complete.
 
 ### Phase 6 — Frontend (chat)
 
