@@ -12,14 +12,14 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 6 Frontend - 6.2 SSE client complete; 6.3 not started
-- **PLAN checklist:** 32 complete, 9 open (41 total)
-- **Next task:** Phase 6.3 chat UI; do not start until requested
+- **Current phase:** Phase 6 Frontend - 6.3 chat UI complete; 6.4 not started
+- **PLAN checklist:** 33 complete, 8 open (41 total)
+- **Next task:** Phase 6.4 sources and citations; do not start until requested
 - **In progress:** None
 - **Blocked:** None
-- **Branch:** `phase-6/sse-client` (created from `main` at `1d78e49`; merged to `main` by fast-forward)
+- **Branch:** `phase-6/chat-ui` (created from `main` at `6512bee`; merged to `main` by fast-forward)
 - **Container runtime:** Podman 6.1.4
-- **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (stopped after the 6.2 browser smoke; `rag_pgdata` preserved)
+- **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (stopped after the 6.3 browser smoke; `rag_pgdata` preserved)
 - **Compose file:** `compose.yaml`
 - **Persistent volume:** `rag_pgdata`
 - **Local tooling:** No system-wide Go install; checks use the portable Go 1.27.4 toolchain at
@@ -131,7 +131,7 @@ carried to the Phase 7 quality pass. Phase 5 is complete.
 |---|---|---|---|
 | P6.1 | Done | TanStack Start scaffold | Official TanStack Start template (React, TypeScript, Tailwind, no extra add-ons) pinned to PLAN §2 versions, strict mode, minimal Portuguese home page and `frontend/.env.example` with `VITE_API_URL=http://localhost:8080`. TypeScript 7.0.2 works, so no 6.x fallback. `npm run build` and `npx tsc --noEmit` exited 0; the dev server on port 3000 returned HTTP 200 with the `Lei RAG` page. No chat, SSE, sources panel or API call yet. |
 | P6.2 | Done | SSE client | `frontend/src/lib/ask.ts` exports `ask(request, handlers, signal)`, `AskError` and the wire types; it POSTs JSON to `${VITE_API_URL}/api/ask`, parses split `event:`/`data:` frames from a buffered streaming `TextDecoder`, dispatches `meta`/`sources`/`token`/`done`/`error`, ignores unknown events, treats `done`/handled `error` as terminal and preserves `AbortError`. Real API/browser smoke covered token streaming, accented Portuguese, abort after the first token (API logged `cancelled`), HTTP 400 (`AskError`, status 400) and a real provider `error` event. `npm run build` and `npx tsc --noEmit` exited 0. No chat UI, sources panel or automated test/mock was added. |
-| P6.3 | Pending | Chat UI | Route `/` implements PLAN §9 messages, streaming Markdown, Parar, Nova conversa, history, `conversation_id`, disclaimer and the "Busca:" line. |
+| P6.3 | Done | Chat UI | Route `/` now has user/assistant bubbles, `react-markdown@10.1.0` rendering tokens as they arrive, Enter to send and Shift+Enter for a newline, disabled Enviar while streaming, a Parar button in the streaming answer, Nova conversa (new `conversation_id`), client-side history, the muted "Busca:" line on follow-ups and the footer disclaimer. Stopped answers keep their partial content and are marked "Resposta interrompida." Real browser smoke covered first-turn and follow-up streaming, Markdown bold/lists, a condense rewrite, stop/cancel, Shift+Enter and conversation reset. No sources panel or citation links yet (6.4). |
 | P6.4 | Pending | Sources and citations | Per-message sources panel; `[CDC, art. 49]` links to the matching normalized source (TS port of `lawref`). |
 | P6.5 | Pending | Browser integration checks | No CORS errors appear; preflight `OPTIONS` returns `204` in DevTools. |
 
@@ -175,6 +175,58 @@ link, and the store follow-up shows the rewritten search question.
 ---
 
 ## Recent progress
+
+- **2026-11-30 — PLAN task 6.3 verification complete (chat UI):**
+  - **Baseline and scope:** clean `main` and `origin/main` both pointed at
+    `6512bee493076298342eeeb47fe8c0e478902370`. Work used the new branch `phase-6/chat-ui`.
+    Only `frontend/` and the two documentation files changed; no backend, API contract, CORS, schema,
+    retrieval setting or prompt was touched. Task 6.4 (sources/citations) was not started.
+  - **Implementation:** route `/` now renders the chat layout: user/assistant bubbles, Markdown for
+    assistant tokens, Enter to send, Shift+Enter for a newline, disabled Enviar while streaming, a
+    Parar button on the streaming answer, Nova conversa with a fresh `conversation_id`, history built
+    from the React message state, the muted "Busca:" line on follow-ups, and the footer disclaimer.
+    Stopped answers keep their partial content and gain a "Resposta interrompida." marker. The input
+    auto-grows to 160 px; the first render showed a 2 px textarea scrollbar, fixed by adding the border
+    height to the measured `scrollHeight`. Assistant Markdown uses custom Tailwind components for
+    paragraphs, emphasis, lists, blockquotes, inline/block code, links and headings.
+  - **Dependency:** `react-markdown@10.1.0` added with `--save-exact` (PLAN §2); no other runtime
+    dependency was added.
+  - **Static verification (from `frontend/`):**
+
+    | Command | Observed output | Exit code |
+    |---|---|---:|
+    | `npm install react-markdown@10.1.0 --save-exact` | 80 packages added, 210 audited, 0 vulnerabilities | 0 |
+    | `npm ls react-markdown @tanstack/react-start @tanstack/react-router react react-dom vite typescript tailwindcss --depth=0` | `react-markdown@10.1.0` plus the pinned versions from §2 | 0 |
+    | `npx tsc --noEmit` | no output | 0 |
+    | `npm run build` | 301 client and 58 SSR modules; `routes-*.js` 125.61 kB; built in 224 ms and 105 ms | 0 |
+    | `git diff --check` | no output | 0 |
+
+  - **Real browser/API smoke:** PostgreSQL was started with Podman Compose; the API ran from
+    `backend/` with portable Go 1.27.4 and process-only `CHAT_MODEL=hy4-flash` /
+    `CONDENSE_MODEL=hy4-flash`; the frontend ran on port 3000 with process-only
+    `VITE_API_URL=http://localhost:8080`.
+
+    | Interaction | Observed behavior |
+    |---|---|
+    | Initial page | Empty state, footer disclaimer; Enviar and Nova conversa disabled. |
+    | First send (Enter) | User bubble, "Buscando nas leis…", Parar visible, Enviar disabled, Nova conversa enabled. |
+    | First-turn answer | `Quanto tempo dura o aviso prévio?` streamed Markdown with bold text, a two-item list and citations `[CLT, art. 487]` / `[CF, art. 7]`; no "Busca:" line on a first turn. |
+    | Follow-up | `O que é justa causa na CLT?` showed `Busca: O que é justa causa na Consolidação das Leis do Trabalho (CLT)?`; the API log confirmed the same condense rewrite and `not_found:false`. |
+    | Stop | Clicking Parar mid-answer kept the partial Markdown list, added "Resposta interrompida.", removed Parar, and the API logged `"status":"cancelled"`. |
+    | Shift+Enter | Textarea value became `"linha 1\n"`; Enter still submits. |
+    | Nova conversa | Messages cleared back to the empty state; Enviar and Nova conversa disabled again. |
+    | Console | No uncaught JavaScript or CORS errors across the interactions. |
+
+    The canonical Phase 6 question `Posso devolver um produto comprado pela internet?` still returned
+    the fixed not-found answer in this run even though CDC Art. 49 was the top vector hit; that
+    retrieval/answer limitation is unchanged and is not a UI defect. The UI was therefore verified with
+    answers that did stream Markdown and citations.
+  - **Cleanup and isolation:** frontend, API and PostgreSQL were stopped (`rag_pgdata` preserved); no
+    screenshot or browser artifact was committed. No automated test, Vitest/Jest/Playwright/Cypress,
+    fixture, mock or `go test` was created or run. No sources panel or citation-link behavior (6.4) was
+    implemented.
+  - **Result:** PLAN checklist is now **33 complete, 8 open (41 total)**. Task 6.3 is complete; the
+    next checkbox is **6.4 Sources and citations**, which was not started.
 
 - **2026-11-30 — PLAN task 6.2 verification complete (SSE client):**
   - **Baseline and scope:** clean `main` and `origin/main` both pointed at

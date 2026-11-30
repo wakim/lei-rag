@@ -1188,7 +1188,7 @@ Commands below are written for `backend/` as the working directory unless stated
   throttling: `event:`/`data:` frames split across chunks, multi-byte Portuguese text, stop/cancel, and
   malformed/error events. Record the observed console/network behavior; do not add Vitest or other
   automated tests.
-- [ ] **6.3 Chat UI.** Route `/` with everything in §9 (messages, streaming Markdown, Parar, Nova
+- [x] **6.3 Chat UI.** Route `/` with everything in §9 (messages, streaming Markdown, Parar, Nova
   conversa, history, `conversation_id`, disclaimer, "Busca:" line).
   *Verify:* run `npm run build`, then exercise every interaction manually in the browser, including
   stop/new conversation and a follow-up; record the observed UI behavior and console output.
