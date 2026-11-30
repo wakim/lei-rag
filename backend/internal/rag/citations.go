@@ -1,6 +1,7 @@
 package rag
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 	"unicode"
@@ -17,12 +18,21 @@ const NotFoundSentence = "Não encontrei a resposta nas leis indexadas."
 
 var (
 	// citationRE matches the citation format requested in the answer prompt:
-	// [LAW, art. N] or [LAW, arts. N e M].
-	citationRE = regexp.MustCompile(`\[([A-Za-z]+),\s*arts?\.\s*([^\]]+)\]`)
+	// [LAW, art. N], [LAW, arts. N e M] or [LAW, arts. N a M]. The law token may
+	// have several words ("Lei do Inquilinato") and the article keyword is
+	// matched in any case ("Art.", "arts.").
+	citationRE = regexp.MustCompile(`\[([^\[\],\n]{1,60}?),\s*(?i:arts?)\.\s*([^\]\n]+)\]`)
 	// articleListRE splits the article list of a citation on commas and the
 	// conjunction "e", so "5º e 6º" and "5º, 6º e 7º" are handled alike.
 	articleListRE = regexp.MustCompile(`\s*,\s*|\s+e\s+`)
+	// articleRangeRE splits one list item into a range "5º a 7º" ("ao", "até").
+	articleRangeRE = regexp.MustCompile(`^(.+?)\s+(?:a|ao|até)\s+(.+)$`)
 )
+
+// maxCitationRange is the longest plain numeric range expanded article by
+// article. A longer range, or one with letter suffixes, is checked by its two
+// endpoints only.
+const maxCitationRange = 20
 
 // Citation is one (law, article) pair named inside a bracketed citation.
 type Citation struct {
@@ -48,16 +58,45 @@ func Citations(answer string) []Citation {
 	for _, match := range citationRE.FindAllStringSubmatch(answer, -1) {
 		law := strings.TrimSpace(match[1])
 		for _, raw := range articleListRE.Split(strings.TrimSpace(match[2]), -1) {
-			// The citation regex consumes the "art."/"arts." prefix, so add it
-			// back before normalizing the bare article label.
-			pairs = append(pairs, Citation{
-				Law:     law,
-				Article: lawref.NormalizeArticle("Art. " + raw),
-				Label:   match[0],
-			})
+			for _, article := range citedArticles(raw) {
+				pairs = append(pairs, Citation{
+					Law:     law,
+					Article: article,
+					Label:   match[0],
+				})
+			}
 		}
 	}
 	return pairs
+}
+
+// citedArticles normalizes one list item of a citation. The citation regex
+// consumes the "art."/"arts." prefix, so it is added back before
+// lawref.NormalizeArticle. A range "5º a 7º" of plain numbers expands to every
+// number in it (up to maxCitationRange); other ranges yield their endpoints.
+// An item that does not normalize yields one empty article, which keeps it
+// visible to InvalidCitations.
+func citedArticles(raw string) []string {
+	raw = strings.TrimSpace(raw)
+	parts := articleRangeRE.FindStringSubmatch(raw)
+	if parts == nil {
+		return []string{lawref.NormalizeArticle("Art. " + raw)}
+	}
+	first := lawref.NormalizeArticle("Art. " + parts[1])
+	last := lawref.NormalizeArticle("Art. " + parts[2])
+	if first == "" || last == "" {
+		return []string{""}
+	}
+	from, fromSuffix := lawref.ArticleNumber(first)
+	to, toSuffix := lawref.ArticleNumber(last)
+	if fromSuffix != "" || toSuffix != "" || to < from || to-from >= maxCitationRange {
+		return []string{first, last}
+	}
+	articles := make([]string, 0, to-from+1)
+	for n := from; n <= to; n++ {
+		articles = append(articles, fmt.Sprintf("Art. %d", n))
+	}
+	return articles
 }
 
 // InvalidCitations extracts the citations from answer and returns the original

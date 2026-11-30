@@ -567,6 +567,10 @@ Regras:
 - Não dê aconselhamento jurídico; informe que a resposta é informativa.
 ```
 
+`rag.Citations` (task 9.2) extracts `[SIGLA, art. N]` with a multi-word `SIGLA` (up to 60 characters,
+no comma or bracket), `art.`/`arts.` in any case, lists split on `,`/` e `, and ranges `N a M`
+(`ao`, `até`): plain numeric ranges of up to 20 articles expand, others are checked by endpoints.
+
 User:
 ```
 <contexto>
@@ -1388,9 +1392,12 @@ config and default to off, so the default `/api/ask` behavior and eval baseline 
   characters. *Verify:* real API: 12 messages with an invalid last role → 400 naming `history[12]`;
   50 messages with an invalid first role plus `laws:["xyz"]` → the law 400 (old entry ignored);
   10-message follow-up streams `meta`/`sources`/`token`/`done`. `make check`, `tsc` exit 0.
-- [ ] **9.2 Citation post-check coverage.** `citationRE` accepts multi-word short names (`Lei do
-  Inquilinato`) and `Art.`/`Arts.` in any case; article lists accept ranges (`5º a 7º`). Mirror in
-  `frontend/src/lib/citations.ts`.
+- [x] **9.2 Citation post-check coverage.** `citationRE` accepts multi-word short names (`Lei do
+  Inquilinato`) and `Art.`/`Arts.` in any case; article lists accept ranges (`5º a 7º`; plain numeric
+  ranges up to 20 expand article by article, others check both endpoints). The frontend linker
+  (`citations.ts`) already accepted multi-word names and any case, so it is unchanged.
+  *Verify (2026-11-30):* throwaway program over `Citations`/`InvalidCitations` (removed) and
+  `cmd/eval --answers`: recall 20/24 → 24/24, validity 36/36; details in `EVAL_LOG.md`.
 - [ ] **9.3 Accent-insensitive full-text.** Migration `00003`: `unaccent` + `pt_unaccent` config,
   `chunks.tsv` regenerated with it; FTS queries use `pt_unaccent`. No re-embed.
 - [ ] **9.4 Article ranges.** `arts. 5 a 7 da LGPD` expands by ordinal through

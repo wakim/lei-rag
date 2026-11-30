@@ -1006,3 +1006,35 @@ hnsw.ef_search` reported 80.
 **Decision:** keep the filter. It changes no unfiltered metric and satisfies the API side of the phase
 exit (`cdc` only returns CDC sources and still fills `TOP_K`). The UI checkbox work and its browser
 checks remain for 8.2.
+
+---
+
+## 2026-11-30 — P9.2 citation extraction coverage (answer mode)
+
+**Change evaluated:** `rag.Citations` now accepts multi-word law tokens (the real short name `Lei do
+Inquilinato`), `Art.`/`Arts.` in any case, and ranges (`arts. 5º a 7º`). Retrieval, prompts, models,
+embeddings and chunking unchanged.
+
+**Config:** `EMBED_MODEL=qwen3-embedding-8b`, `EMBED_DIMS=1024`, `TOP_K=6`, `MIN_SCORE=0.68`,
+`RETRIEVE_CANDIDATES=20`, `RRF_K=60`, instruction/FTS/lookup/condense on; process-only
+`CHAT_MODEL=hy4-flash`, `CONDENSE_MODEL=hy4-flash`. Command: `go run ./cmd/eval --answers` (exit 0).
+
+| Set | n | Hit@1 | Hit@3 | Hit@6 | MRR |
+|---|---:|---:|---:|---:|---:|
+| single-turn | 24 | 0.8333 | 1.0000 | 1.0000 | 0.9097 |
+| follow-ups | 5 | 0.6000 | 1.0000 | 1.0000 | 0.7667 |
+
+| Answer metric | Before (7.3 after tuning) | Now |
+|---|---|---|
+| Single-turn citation validity | 31/31 | 36/36 (1.0000) |
+| Single-turn citation recall | 20/24 | **24/24** (1.0000) |
+| Not-found | 4/4 correct, 0/24 wrong | 4/4 correct, 0/24 wrong |
+| Follow-up validity / recall | 7/7, 5/5 | 7/7, 5/5 |
+
+Chat usage: prompt 146,310, completion 54,546 tokens in 33 calls; one condense fallback (question 33).
+
+**Reading:** the extra five cited pairs and the four recovered recall hits come from citations the old
+`[A-Za-z]+` / lowercase-`art.` regex never extracted (e.g. `[Lei do Inquilinato, art. 23]`,
+`[CDC, Art. 49]`); some run-to-run model variance is possible. The earlier "generation failures" in
+recall were at least partly measurement artifacts. **Decision:** keep.
+
