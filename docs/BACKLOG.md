@@ -12,14 +12,14 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 5 API — task 5.4 verified; the existing chat client required no code change
-- **PLAN checklist:** 26 complete, 15 open (41 total)
-- **Next task:** 5.5 `POST /api/ask` (single turn)
+- **Current phase:** Phase 5 API — task 5.5 verified; the existing single-turn `/api/ask` required no code change
+- **PLAN checklist:** 27 complete, 14 open (41 total)
+- **Next task:** 5.6 Conversation memory
 - **In progress:** None
 - **Blocked:** None
-- **Branch:** `phase-5/p53-p54-api-foundation` (created from `main` at `94d4310`; P5.3/P5.4 verified)
+- **Branch:** `phase-5/p55-single-turn-api` (created from `main` at `2071c91`; P5.5 verified)
 - **Container runtime:** Podman 6.1.4
-- **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (stopped after the P5.4 smoke checks; `rag_pgdata` preserved)
+- **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (stopped after the P5.5 smoke checks; `rag_pgdata` preserved)
 - **Compose file:** `compose.yaml`
 - **Persistent volume:** `rag_pgdata`
 - **Local tooling:** No system-wide Go install; checks use the portable Go 1.27.4 toolchain at
@@ -106,7 +106,7 @@ The controlled comparison and complete outputs are recorded in `EVAL_LOG.md` and
 | P5.2 | Done | `POST /api/search` | Existing retrieval-only JSON endpoint audited; no code change was required. Real API/provider smoke passed: six results with exactly seven fields and CDC Art. 49, empty `results: []`, invalid/overlong/malformed/multiple-object 400 responses, and a controlled PostgreSQL-down 500 response. A metadata-only proxy observed `/embeddings` and zero `/chat/completions`. Independent review: PASS, no blocking findings. The inherited P4.2 `source_url`/`law_url` limitation remains unchanged. |
 | P5.3 | Done | Prompt builder | Existing `BuildMessages` audited with no code change: exact PLAN §7 system text, system → history → user ordering, numbered `<contexto>` blocks and clean empty-context output. A real no-history `/api/ask` request returned six sources and streamed `meta → sources → 23 tokens → done`; sanitized proxy metadata confirmed two messages (`system,user`), zero history, six context blocks, exact system text and valid context/question formatting. Independent review: PASS, no blocking findings. No golden files or tests were created. |
 | P5.4 | Done | Chat streaming client | Existing `ChatStreamer` audited with no code change: exact `Stream`/`Complete` signatures, config-driven models with condense fallback, both provider headers, content-only streaming/completion and usage handling. Deliberate real-provider calls passed: Stream returned 8 content tokens and usage with zero reasoning deltas; Complete returned only content and usage with no reasoning field. Sanitized proxy metadata confirmed `hy4-flash-free`, session header and `lei-rag/0.1.0` on both calls. Independent review: PASS, no blocking findings. No tests or fakes were created. |
-| P5.5 | Done | Single-turn `/api/ask` | Validation, retrieval, not-found pre-check, SSE ordering, mid-stream errors and cancellation are covered by fake-backed tests. Real `curl -N` checks passed. Commit `5707e4d`. |
+| P5.5 | Done | Single-turn `/api/ask` | Existing handler audited with no code change. Real API/provider smokes covered eight JSON validation failures, success with exact `meta → sources → 26 tokens → done`, seven-field sources, escaped-newline framing, not-found without chat, disconnect cancellation, controlled database failure and an SSE `error` event from a real provider 401. Sanitized proxy metadata confirmed no secrets were logged. Independent review: PASS, no blocking findings. |
 | P5.6 | Pending | Conversation memory | Implement history truncation, condensing and fallback. |
 | P5.7 | Pending | Structured request logging | One `slog` record per request with the planned fields and no secrets/full history. |
 | P5.8 | Pending | Follow-up evaluation | Add follow-up cases and compare condensing on/off. |
@@ -163,6 +163,104 @@ link, and the store follow-up shows the rewritten search question.
 ---
 
 ## Recent progress
+
+- **2026-11-30 — PLAN task 5.5 verification complete (single-turn `/api/ask`):**
+  - **Baseline and scope:** clean `main` and `origin/main` both pointed at
+    `2071c919f01b8ed60c3cfe18d83760a5e6fbe789`. Work used the requested new branch
+    `phase-5/p55-single-turn-api`. P5.1–P5.4 records were preserved, P5.6/P5.7/P5.8 were not started,
+    and the Phase 5 exit criterion remained open.
+  - **Implementation delegation:** a `general` subagent using `opencode-go/hy4-flash-free` audited
+    `internal/httpapi/ask.go`, `server.go`, `cmd/api/main.go` and the real `llm.ChatStreamer`. No code
+    gap was found and no code file changed. It confirmed JSON decoding and validation, retrieval before
+    SSE, the not-found guard, event ordering, hand-written `writeEvent` framing, JSON/SSE error paths,
+    request-context cancellation and server timeouts (`WriteTimeout: 0`, `ReadHeaderTimeout: 10s`).
+  - **Independent review:** a second `general` subagent using `opencode-go/hy4-flash-free` returned
+    **PASS, no blocking findings**. It confirmed every contract point by source inspection and the real
+    smoke evidence, including strict framing, escaped newline, no-chat not-found, disconnect cancellation,
+    the 401-induced SSE error and the absence of tests/fakes or secret leakage.
+  - **Static verification:** commands ran from `backend/` with portable Go 1.27.4 at
+    `C:\Users\wakim\AppData\Local\Temp\opencode\gotoolchain\go\bin`.
+
+    | Command | Observed output | Exit code |
+    |---|---|---:|
+    | `gofmt -l .` | no output | 0 |
+    | `go vet ./...` | no output | 0 |
+    | `go build ./...` | no output | 0 |
+    | `git diff --check` | no output | 0 |
+
+    A scoped `git diff --exit-code` over HTTP handlers, API wiring, LLM, RAG, store, migrations, eval
+    data and `.env.example` printed nothing and exited 0.
+  - **Infrastructure:** `podman compose -f ../compose.yaml up -d --wait` exited 0 and reported
+    `rag-postgres-1` healthy. Read-only psql exited 0 with PostgreSQL
+    `19.0 (Debian 19.0-1.pgdg13+1)`, pgvector `0.8.7`, eight laws and 4,304 chunks. Temporary API
+    processes used ports 8080 and 8081; a metadata-only forwarding proxy used port 18084. Logs recorded
+    only method, path, model, stream flag, session header, User-Agent, status, message metadata and
+    stream counts. Searches for `authorization`, `bearer` and `api_key` in both provider logs returned
+    zero hits. `.env` was not edited and `OPENCODE_API_KEY` was not read directly, printed or logged.
+  - **JSON validation:** eight real `POST /api/ask` requests returned HTTP 400 with curl exit 0 and plain
+    JSON bodies. Evidence is in `p55-validation-summary.txt`.
+
+    | Case | Body |
+    |---|---|
+    | missing `conversation_id` | `{"error":"O campo conversation_id é obrigatório."}` |
+    | invalid UUID | `{"error":"O campo conversation_id deve ser um UUID válido."}` |
+    | whitespace question | `{"error":"O campo question não pode ser vazio."}` |
+    | 1,001-character question | `{"error":"O campo question deve ter no máximo 1000 caracteres."}` |
+    | malformed JSON | `{"error":"Não foi possível interpretar o JSON da requisição."}` |
+    | two JSON objects | `{"error":"O corpo da requisição deve conter apenas um objeto JSON."}` |
+    | non-empty history | `{"error":"Perguntas de acompanhamento ainda não estão disponíveis. Envie apenas a primeira pergunta."}` |
+    | unknown field | `{"error":"Não foi possível interpretar o JSON da requisição."}` |
+
+  - **Success stream:** a real `curl --no-buffer` request with no history and the question
+    `Qual o prazo para desistir de uma compra feita pela internet? Responda em dois parágrafos.` returned
+    HTTP 200 and curl exit 0. Headers were `Content-Type: text/event-stream`, `Cache-Control: no-cache`,
+    `X-Accel-Buffering: no` and `Transfer-Encoding: chunked`. The raw stream in `p55-ask.sse` had strict
+    `event: …\ndata: …\n\n` framing for all 29 events: `meta → sources → token×26 → done`.
+    `meta.standalone_question` matched the question exactly; the six sources had exactly
+    `n,law,article,path,url,score,content` and included CDC Art. 49. One token contained the escaped
+    newline sequence `{"text":". 49].\n\n"}`. The final event was
+    `{"usage":{"prompt_tokens":3332,"completion_tokens":2970,"cost":0},"latency_ms":22650,"not_found":false}`
+    and the raw stream contained no `reasoning`. Summary: `p55-ask-summary.txt`.
+  - **Active provider observation:** `p55-proxy-normal.log` request 1 was the embedding (HTTP 200), and
+    request 2 was the real chat stream with `model=hy4-flash-free`, `stream=true`,
+    `stream_options_present=true`, `message_roles=system,user`, `history_message_count=0`,
+    `context_block_count=6`, `system_prompt_exact=true`, `context_wrapper_valid=true`,
+    `question_suffix_exact=true`, session UUID and `User-Agent=lei-rag/0.1.0`. Provider status was 200;
+    stream metadata recorded 26 content deltas, zero reasoning deltas and one usage chunk.
+  - **Not-found guard:** a second API process used only a process-level `MIN_SCORE=0.99` override on port
+    8081. An off-topic question returned HTTP 200/curl 0 with `meta → sources:[] → token → done`, the exact
+    token `{"text":"Não encontrei a resposta nas leis indexadas."}` and
+    `{"usage":{"prompt_tokens":0,"completion_tokens":0},"latency_ms":4256,"not_found":true}`. The proxy
+    log advanced by exactly one embeddings request (request 3) and **no** chat request. Evidence:
+    `p55-notfound.sse` and `p55-notfound-summary.txt`.
+  - **Disconnect cancellation:** `curl --no-buffer --max-time 10` against the main API exited 28 after
+    8,782 bytes and stopped after `meta`/`sources`. The proxy recorded request 5 as a real chat stream
+    followed by `upstream_context_cancelled` and `downstream_write_failed`, confirming the upstream call
+    was cancelled by the disconnected client context. Evidence: `p55-disconnect.sse`.
+  - **JSON retrieval failure:** `podman compose -f ../compose.yaml stop postgres` exited 0; the next valid
+    ask request returned HTTP 500 with curl exit 0 and
+    `{"error":"Não foi possível buscar trechos das leis."}`. The proxy recorded only embedding request 6.
+    `podman compose up -d --wait postgres` then exited 0; `/health` returned HTTP 200 again. No fake
+    retriever was used.
+  - **SSE error:** the temporary proxy was used, after explicit user authorization, to inject provider
+    failures without faking a response body. An empty upstream body and truncations at 512 and 100 bytes
+    were treated by the SDK as clean EOF and produced `done`, so those attempts were discarded. The final
+    attempt replaced only the outgoing Authorization value with a fixed invalid value, never logged it,
+    and the real provider returned HTTP 401. The API streamed `meta → sources → error`, HTTP 200, curl 0,
+    with no `done` and no token; the error body was
+    `{"message":"Não foi possível concluir a resposta do modelo."}`. Evidence:
+    `p55-proxy-401.log`, `p55-sse-error-401.sse` and `p55-sse-error-summary.txt`.
+  - **Earlier-task bugs:** the P3.2 `laws.aliases` persistence bug and P4.2 law-root URL limitation remain
+    unchanged and were reported before any potential alteration. No new earlier-task bug was found.
+  - **Isolation and shutdown:** no automated test, `go test`, fixture, golden, fake, `httptest`,
+    recorded-stream server, schema, migration, sqlc query, retrieval tuning, chunking/embed-text change,
+    model/dimension change, `TOP_K`/`MIN_SCORE` default change, CORS change, structured logging, citation
+    post-check, law filter, P5.6/P5.7/P5.8 or later-phase feature was added. Temporary API/proxy processes
+    were stopped and verified absent. `podman compose -f ../compose.yaml down` exited 0, no
+    `rag-postgres-1` container remained, and `podman volume exists rag_pgdata` exited 0 with the volume
+    preserved.
+  - **Result:** PLAN task 5.5 is complete with current evidence. The checklist is **27 complete, 14 open
+    (41 total)**; the next task is **5.6 Conversation memory**. The Phase 5 exit criterion remains open.
 
 - **2026-11-30 — PLAN task 5.4 verification complete (Chat streaming client):**
   - **Baseline and scope:** work continued on `phase-5/p53-p54-api-foundation` after the P5.3 commit

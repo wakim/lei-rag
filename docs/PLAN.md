@@ -1113,7 +1113,7 @@ Commands below are written for `backend/` as the working directory unless stated
   was needed. Deliberate real-provider `Stream` and `Complete` calls returned content and usage, while
   sanitized proxy metadata confirmed configured models, both headers, content-only streaming and no
   exposed reasoning. Independent review and full evidence are recorded in `BACKLOG.md`.
-- [ ] **5.5 `POST /api/ask` (single turn).** Request validation (§3 step 1), retrieval, not-found
+- [x] **5.5 `POST /api/ask` (single turn).** Request validation (§3 step 1), retrieval, not-found
   pre-check, events `meta → sources → token… → done`, `error` event, disconnect cancels upstream.
   `meta.standalone_question` equals the question when there is no history.
   *Verify:* use real `curl -N` requests to confirm the exact `meta → sources → token… → done` sequence,
@@ -1121,6 +1121,10 @@ Commands below are written for `backend/` as the working directory unless stated
   escaped newline, JSON error/SSE error behavior, and disconnect cancellation. Force the not-found
   pre-check in a local smoke process and confirm through a metadata-only proxy/logs that no chat request
   occurs. Record the raw stream and run `make check`; no fake retriever/streamer.
+  *Reconciliation note (2026-11-30):* the existing handler already met this contract; no code change
+  was needed. Real API/provider smokes covered validation, success, not-found without chat, disconnect
+  cancellation, a controlled database failure and an SSE `error` event from a real provider 401. Sanitized
+  proxy metadata and independent review are recorded in `BACKLOG.md`.
 - [ ] **5.6 Conversation memory.** `internal/rag/memory.go`: `TruncateHistory`, `Condense` (§7) with
   5 s timeout and fallback.
   *Verify:* inspect truncation/condense control flow, then use real `/api/ask` requests to confirm that
