@@ -1101,7 +1101,7 @@ Commands below are written for `backend/` as the working directory unless stated
   was needed. Source inspection confirmed the exact system text, ordering and empty-context output.
   A real no-history `/api/ask` request produced six context blocks; sanitized provider metadata and the
   independent review are recorded in `BACKLOG.md`.
-- [ ] **5.4 Chat streaming client.** `ChatStreamer` interface in `internal/llm/llm.go`:
+- [x] **5.4 Chat streaming client.** `ChatStreamer` interface in `internal/llm/llm.go`:
   `Stream(ctx, req ChatRequest, onToken func(string) error) (Usage, error)` and
   `Complete(ctx, req ChatRequest) (string, Usage, error)` (for condense). Headers from §7 "Chat call".
   Only `delta.content` is forwarded. No fake implementation is kept.
@@ -1109,6 +1109,10 @@ Commands below are written for `backend/` as the working directory unless stated
   both `Stream` and `Complete`. Confirm content-only token forwarding, final usage, configured models,
   `x-opencode-session`, and project User-Agent through client output and a metadata-only local proxy or
   provider logs. Record observations and run `make check`; no recorded-stream server or fake.
+  *Reconciliation note (2026-11-30):* the existing client already met this contract; no code change
+  was needed. Deliberate real-provider `Stream` and `Complete` calls returned content and usage, while
+  sanitized proxy metadata confirmed configured models, both headers, content-only streaming and no
+  exposed reasoning. Independent review and full evidence are recorded in `BACKLOG.md`.
 - [ ] **5.5 `POST /api/ask` (single turn).** Request validation (§3 step 1), retrieval, not-found
   pre-check, events `meta → sources → token… → done`, `error` event, disconnect cancels upstream.
   `meta.standalone_question` equals the question when there is no history.

@@ -12,14 +12,14 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 5 API — task 5.3 verified; the existing prompt builder required no code change
-- **PLAN checklist:** 25 complete, 16 open (41 total)
-- **Next task:** 5.4 Chat streaming client
+- **Current phase:** Phase 5 API — task 5.4 verified; the existing chat client required no code change
+- **PLAN checklist:** 26 complete, 15 open (41 total)
+- **Next task:** 5.5 `POST /api/ask` (single turn)
 - **In progress:** None
 - **Blocked:** None
-- **Branch:** `phase-5/p53-p54-api-foundation` (created from `main` at `94d4310`; P5.3 verified, P5.4 next)
+- **Branch:** `phase-5/p53-p54-api-foundation` (created from `main` at `94d4310`; P5.3/P5.4 verified)
 - **Container runtime:** Podman 6.1.4
-- **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (running for the P5.3 smoke checks; `rag_pgdata` preserved)
+- **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (stopped after the P5.4 smoke checks; `rag_pgdata` preserved)
 - **Compose file:** `compose.yaml`
 - **Persistent volume:** `rag_pgdata`
 - **Local tooling:** No system-wide Go install; checks use the portable Go 1.27.4 toolchain at
@@ -105,7 +105,7 @@ The controlled comparison and complete outputs are recorded in `EVAL_LOG.md` and
 | P5.1 | Done | Server skeleton + requested first-turn API reconciliation | Existing router, CORS, `/health`, `/api/laws`, prompt builder, chat streamer and first-turn `/api/ask` were audited against the requested scope; no code change was necessary. Real API/provider smoke passed: allowed/disallowed CORS preflights, health/laws, validation errors, `meta → sources → token… → done` with CDC Art. 49 and usage/latency, no reasoning, not-found without chat, and disconnect cancellation. Independent review: PASS, no blocking findings. The inherited P4.2 `source_url`/`law_url` limitation remains unchanged. |
 | P5.2 | Done | `POST /api/search` | Existing retrieval-only JSON endpoint audited; no code change was required. Real API/provider smoke passed: six results with exactly seven fields and CDC Art. 49, empty `results: []`, invalid/overlong/malformed/multiple-object 400 responses, and a controlled PostgreSQL-down 500 response. A metadata-only proxy observed `/embeddings` and zero `/chat/completions`. Independent review: PASS, no blocking findings. The inherited P4.2 `source_url`/`law_url` limitation remains unchanged. |
 | P5.3 | Done | Prompt builder | Existing `BuildMessages` audited with no code change: exact PLAN §7 system text, system → history → user ordering, numbered `<contexto>` blocks and clean empty-context output. A real no-history `/api/ask` request returned six sources and streamed `meta → sources → 23 tokens → done`; sanitized proxy metadata confirmed two messages (`system,user`), zero history, six context blocks, exact system text and valid context/question formatting. Independent review: PASS, no blocking findings. No golden files or tests were created. |
-| P5.4 | Done | Chat streaming client | `ChatStreamer` provides callback streaming and non-streaming completion; tests cover content-only forwarding, usage, headers and the deterministic fake. |
+| P5.4 | Done | Chat streaming client | Existing `ChatStreamer` audited with no code change: exact `Stream`/`Complete` signatures, config-driven models with condense fallback, both provider headers, content-only streaming/completion and usage handling. Deliberate real-provider calls passed: Stream returned 8 content tokens and usage with zero reasoning deltas; Complete returned only content and usage with no reasoning field. Sanitized proxy metadata confirmed `hy4-flash-free`, session header and `lei-rag/0.1.0` on both calls. Independent review: PASS, no blocking findings. No tests or fakes were created. |
 | P5.5 | Done | Single-turn `/api/ask` | Validation, retrieval, not-found pre-check, SSE ordering, mid-stream errors and cancellation are covered by fake-backed tests. Real `curl -N` checks passed. Commit `5707e4d`. |
 | P5.6 | Pending | Conversation memory | Implement history truncation, condensing and fallback. |
 | P5.7 | Pending | Structured request logging | One `slog` record per request with the planned fields and no secrets/full history. |
@@ -163,6 +163,85 @@ link, and the store follow-up shows the rewritten search question.
 ---
 
 ## Recent progress
+
+- **2026-11-30 — PLAN task 5.4 verification complete (Chat streaming client):**
+  - **Baseline and scope:** work continued on `phase-5/p53-p54-api-foundation` after the P5.3 commit
+    `056eaae`. P5.3 evidence and the P5.1/P5.2 records were preserved. No P5.5 or later task was started,
+    and the Phase 5 exit criterion remained open.
+  - **Implementation delegation:** a `general` subagent using `opencode-go/hy4-flash-free` audited
+    `internal/llm/{llm,chat,chat_client}.go`, config loading and `cmd/api` wiring. No code gap was found
+    and no code file changed. The exact `ChatStreamer` signatures are present; `Stream` uses
+    `cfg.ChatModel`; `Complete` uses `cfg.CondenseModel` with `CHAT_MODEL` fallback; both calls set
+    `x-opencode-session` and `User-Agent: lei-rag/0.1.0`. `Stream` reads only `Delta.Content`, skips empty
+    content and never reads reasoning; `Complete` returns only `Message.Content`. Usage mapping and
+    `stream_options.include_usage` are present.
+  - **Independent review:** a second `general` subagent using `opencode-go/hy4-flash-free` returned
+    **PASS, no blocking findings**. It confirmed every source contract point, the config wiring, the
+    deliberate real-provider evidence and the absence of prohibited artifacts or forbidden changes.
+  - **Static verification:** commands ran from `backend/` with portable Go 1.27.4 at
+    `C:\Users\wakim\AppData\Local\Temp\opencode\gotoolchain\go\bin`.
+
+    | Command | Observed output | Exit code |
+    |---|---|---:|
+    | `gofmt -l .` | no output | 0 |
+    | `go vet ./...` | no output | 0 |
+    | `go build ./...` | no output | 0 |
+    | `git diff --check` | no output | 0 |
+
+    A scoped `git diff --exit-code` over `backend/internal/llm`, config, API wiring, RAG, HTTP handlers,
+    store, migrations, eval data and `.env.example` also printed nothing and exited 0.
+  - **Smoke setup:** a temporary `backend/.p54-smoke/main.go` CLI loaded the real config, constructed the
+    real `OpenCodeChat`, and made one deliberate `Stream` call followed by one deliberate `Complete`
+    call. It was not a test, fake or recorded-stream server and was removed after the run. The command
+    was `go run ./.p54-smoke` from `backend/` with the portable toolchain and a process-only
+    `OPENCODE_BASE_URL` override pointing at the same sanitized local proxy. `.env` was not edited and
+    `OPENCODE_API_KEY` was not read directly, printed or logged.
+  - **Client output:** `GO_RUN_EXIT=0`; raw output is in
+    `C:\Users\wakim\AppData\Local\Temp\opencode\p54-client-smoke.log`.
+
+    ```text
+    chat_model=hy4-flash-free
+    condense_model=hy4-flash-free
+    stream_usage={"prompt_tokens":52,"completion_tokens":353,"cost":0}
+    stream_error=<nil>
+    stream_token_count=8
+    stream_content="O direito de arrependimento garante 7 dias para desistir da compra online, com reembolso integral e sem precisar justificar."
+    complete_usage={"prompt_tokens":64,"completion_tokens":1362,"cost":0}
+    complete_error=<nil>
+    complete_content="O que devo fazer se comprei na loja física?"
+    ```
+
+  - **Sanitized provider metadata:** `p54-client-proxy.log` request 3 was the real `Stream` call:
+    `POST /inference/go/openai/v1/chat/completions`, HTTP 200, `model=hy4-flash-free`, `stream=true`,
+    `stream_options_present=true`, `message_roles=system,user`, the supplied conversation UUID in
+    `x-opencode-session`, and `User-Agent=lei-rag/0.1.0`. Stream metadata recorded
+    `content_delta_count=8`, `reasoning_delta_count=0`, `usage_chunk_count=1` and `done_marker=true`.
+    The eight content deltas match the client's eight callbacks, and the final usage matches the client
+    output. Request 4 was the real `Complete` call: HTTP 200, the same configured model and headers,
+    `stream=false`, `choice_count=1`, `content_present=true`, `reasoning_field_present=false` and
+    `usage_present=true`. The proxy logged no Authorization, request/response bodies, prompts, tokens or
+    secrets.
+  - **Source-level reasoning check:** `chat_client.go:92` forwards only `chunk.Choices[0].Delta.Content`;
+    no reasoning field is read. `chat_client.go:137` returns only `res.Choices[0].Message.Content`.
+    Therefore `Stream` cannot expose reasoning and `Complete` cannot return it, independently of whether
+    a provider response includes such a field.
+  - **Infrastructure and shutdown:** PostgreSQL 19 + pgvector 0.8.7 remained healthy from the P5.3
+    setup while the P5.4 provider calls ran. The temporary API/proxy processes were stopped and verified
+    absent. `podman compose -f ../compose.yaml down` exited 0, `rag-postgres-1` was removed, and
+    `podman volume exists rag_pgdata` exited 0; the persistent volume was preserved.
+  - **Limitations:** `CONDENSE_MODEL` was unset, so both live calls resolved to `hy4-flash-free` through
+    the configured fallback. The distinct-condense-model branch was confirmed by source inspection, not
+    by changing the model for a live call. `Complete` has no in-repository caller until P5.6; the
+    deliberate external smoke call exercised it directly as required.
+  - **Earlier-task bugs:** the P3.2 `laws.aliases` persistence bug and P4.2 law-root URL limitation remain
+    unchanged and were reported before any potential alteration. No new earlier-task bug was found.
+  - **Isolation:** no automated test, `go test`, fixture, golden, fake, `httptest`, recorded-stream server,
+    schema, migration, sqlc query, retrieval tuning, chunking/embed-text change, model/dimension change,
+    `TOP_K`/`MIN_SCORE` change, CORS change, structured logging, citation post-check, law filter, P5.5 or
+    later-phase feature was added.
+  - **Result:** PLAN task 5.4 is complete with current evidence. The checklist is **26 complete, 15 open
+    (41 total)**; the next task is **5.5 `POST /api/ask` (single turn)**. The Phase 5 exit criterion
+    remains open.
 
 - **2026-11-30 — PLAN task 5.3 verification complete (Prompt builder):**
   - **Baseline and scope:** clean `main` and `origin/main` both pointed at
