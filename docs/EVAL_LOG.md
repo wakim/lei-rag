@@ -1038,3 +1038,24 @@ Chat usage: prompt 146,310, completion 54,546 tokens in 33 calls; one condense f
 `[CDC, Art. 49]`); some run-to-run model variance is possible. The earlier "generation failures" in
 recall were at least partly measurement artifacts. **Decision:** keep.
 
+---
+
+## 2026-11-30 — P9.3 accent-insensitive full-text (`pt_unaccent`)
+
+**Change evaluated:** migration `00003_unaccent_fts.sql` (`unaccent` + `pt_unaccent`, regenerated
+`chunks.tsv`, recreated GIN index); `SearchChunksFTS`/`SearchChunksFTSByLaws` use `pt_unaccent`.
+No re-embed. Same config as P9.2 (retrieval only, `go run ./cmd/eval`, exit 0).
+
+| Set | n | Hit@1 | Hit@3 | Hit@6 | MRR |
+|---|---:|---:|---:|---:|---:|
+| single-turn | 24 | 0.8333 | 1.0000 | 1.0000 | 0.9097 |
+| follow-ups | 5 | 0.6000 | 1.0000 | 1.0000 | 0.7667 |
+
+No-answer: 4/4 abstained, 0 false positives. Unchanged, as expected: every eval question is written
+with accents.
+
+**Accent check (SQL):** before, `avis & previ` matched 1 chunk and `avis & prévi` 2; after, both
+`plainto_tsquery('pt_unaccent', 'aviso previo')` and `'aviso prévio'` match 15. `cmd/eval --query`
+for "quanto tempo dura o aviso previo" and "…prévio" now returns the identical list (CLT 487, 488,
+CF 40 p1 [fts], CLT 491, 238 [fts], 490). **Decision:** keep.
+

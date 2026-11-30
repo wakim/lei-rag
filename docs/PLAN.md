@@ -279,7 +279,7 @@ CREATE TABLE chunks (
   embed_text   text NOT NULL,                -- what was actually embedded (with context prefix)
   content_hash text NOT NULL,                -- sha256 of length-prefixed embed_text, model and dims (see below)
   embedding    vector(1024) NOT NULL,
-  tsv          tsvector GENERATED ALWAYS AS (to_tsvector('portuguese', content)) STORED,
+  tsv          tsvector GENERATED ALWAYS AS (to_tsvector('portuguese', content)) STORED, -- pt_unaccent since 00003
   UNIQUE (law_id, article, part)
 );
 
@@ -337,7 +337,11 @@ instead:
 to_tsquery('portuguese', replace(plainto_tsquery('portuguese', $1)::text, ' & ', ' | '))
 ```
 If the question has only stopwords the query is empty and the search returns no rows; that is fine.
-The `portuguese` config does not remove accents (`previo` ≠ `prévio`); `unaccent` is a later option.
+The `portuguese` config does not remove accents (`previo` ≠ `prévio`). Migration `00003_unaccent_fts.sql`
+(task 9.3) adds the `unaccent` extension and a `pt_unaccent` configuration (`COPY = portuguese`, with
+`unaccent, portuguese_stem` for words), regenerates `chunks.tsv` as
+`to_tsvector('pt_unaccent'::regconfig, content)` and recreates `chunks_tsv_gin`; both FTS queries use
+`pt_unaccent`. No embedding changes.
 Task 1.4 reconciled `SearchChunksFTS` to use this OR query. Runtime hybrid retrieval and reciprocal
 rank fusion remain pending in task 4.5 (phase 4).
 
@@ -1398,7 +1402,7 @@ config and default to off, so the default `/api/ask` behavior and eval baseline 
   (`citations.ts`) already accepted multi-word names and any case, so it is unchanged.
   *Verify (2026-11-30):* throwaway program over `Citations`/`InvalidCitations` (removed) and
   `cmd/eval --answers`: recall 20/24 → 24/24, validity 36/36; details in `EVAL_LOG.md`.
-- [ ] **9.3 Accent-insensitive full-text.** Migration `00003`: `unaccent` + `pt_unaccent` config,
+- [x] **9.3 Accent-insensitive full-text.** Migration `00003`: `unaccent` + `pt_unaccent` config,
   `chunks.tsv` regenerated with it; FTS queries use `pt_unaccent`. No re-embed.
 - [ ] **9.4 Article ranges.** `arts. 5 a 7 da LGPD` expands by ordinal through
   `GetChunksByOrdinalRange`, capped at `TOP_K` articles.

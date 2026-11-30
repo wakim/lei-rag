@@ -21,8 +21,8 @@ type Chunk struct {
 	EmbedText   string
 	ContentHash string
 	Embedding   pgvector.Vector
-	Tsv         interface{}
 	SourceUrl   string
+	Tsv         interface{}
 }
 
 type Law struct {

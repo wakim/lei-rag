@@ -332,11 +332,11 @@ SELECT
   l.slug AS law_slug,
   l.short_name AS law_short_name,
   l.url AS law_url,
-  ts_rank_cd(c.tsv, to_tsquery('portuguese', replace(plainto_tsquery('portuguese', $1::text)::text, ' & ', ' | ')))::double precision AS score
+  ts_rank_cd(c.tsv, to_tsquery('pt_unaccent', replace(plainto_tsquery('pt_unaccent', $1::text)::text, ' & ', ' | ')))::double precision AS score
 FROM chunks c
 JOIN laws l ON l.id = c.law_id
-WHERE c.tsv @@ to_tsquery('portuguese', replace(plainto_tsquery('portuguese', $1::text)::text, ' & ', ' | '))
-ORDER BY ts_rank_cd(c.tsv, to_tsquery('portuguese', replace(plainto_tsquery('portuguese', $1::text)::text, ' & ', ' | '))) DESC, c.id
+WHERE c.tsv @@ to_tsquery('pt_unaccent', replace(plainto_tsquery('pt_unaccent', $1::text)::text, ' & ', ' | '))
+ORDER BY ts_rank_cd(c.tsv, to_tsquery('pt_unaccent', replace(plainto_tsquery('pt_unaccent', $1::text)::text, ' & ', ' | '))) DESC, c.id
 LIMIT $2
 `
 
@@ -361,7 +361,8 @@ type SearchChunksFTSRow struct {
 	Score        float64
 }
 
-// Full-text top-k search (phase 8). Convert the AND query produced by
+// Full-text top-k search with the accent-insensitive pt_unaccent config
+// (migration 00003). Convert the AND query produced by
 // plainto_tsquery into an OR query so natural questions can match any word.
 // ts_rank_cd returns real; cast it to double precision so FTS and vector scores
 // share a Go type when merged with RRF.
@@ -406,12 +407,12 @@ SELECT
   l.slug AS law_slug,
   l.short_name AS law_short_name,
   l.url AS law_url,
-  ts_rank_cd(c.tsv, to_tsquery('portuguese', replace(plainto_tsquery('portuguese', $1::text)::text, ' & ', ' | ')))::double precision AS score
+  ts_rank_cd(c.tsv, to_tsquery('pt_unaccent', replace(plainto_tsquery('pt_unaccent', $1::text)::text, ' & ', ' | ')))::double precision AS score
 FROM chunks c
 JOIN laws l ON l.id = c.law_id
 WHERE c.law_id = ANY($2::int[])
-  AND c.tsv @@ to_tsquery('portuguese', replace(plainto_tsquery('portuguese', $1::text)::text, ' & ', ' | '))
-ORDER BY ts_rank_cd(c.tsv, to_tsquery('portuguese', replace(plainto_tsquery('portuguese', $1::text)::text, ' & ', ' | '))) DESC, c.id
+  AND c.tsv @@ to_tsquery('pt_unaccent', replace(plainto_tsquery('pt_unaccent', $1::text)::text, ' & ', ' | '))
+ORDER BY ts_rank_cd(c.tsv, to_tsquery('pt_unaccent', replace(plainto_tsquery('pt_unaccent', $1::text)::text, ' & ', ' | '))) DESC, c.id
 LIMIT $3
 `
 
