@@ -1,5 +1,6 @@
 // Command eval measures retrieval quality against eval/questions.yaml using the
-// real embedding provider and PostgreSQL. No chat model or generation is used.
+// real embedding provider and PostgreSQL. With --answers it also generates
+// each answer through the real chat provider and reports answer quality.
 package main
 
 import (
@@ -57,6 +58,8 @@ type outcome struct {
 	standalone string // question actually sent to the retriever
 	condensed  bool   // true when the condensing Complete call was made
 	fallback   bool   // true when Condense returned its fallback with an error
+	answer     string // generated answer, filled only in --answers mode
+	usage      llm.Usage
 }
 
 type articleKey struct {
@@ -71,6 +74,7 @@ type runOptions struct {
 	noInstruction bool
 	noFTS         bool
 	noCondense    bool
+	answers       bool
 }
 
 func main() {
@@ -80,6 +84,7 @@ func main() {
 	flag.BoolVar(&opts.noInstruction, "no-instruction", false, "desativa a instrução nas embeddings da pergunta")
 	flag.BoolVar(&opts.noFTS, "no-fts", false, "desativa a busca full-text e a fusão híbrida")
 	flag.BoolVar(&opts.noCondense, "no-condense", false, "follow-ups: recupera com a pergunta original, sem reescrever")
+	flag.BoolVar(&opts.answers, "answers", false, "gera respostas com o chat e reporta validade das citações, recall e not-found")
 	// Article lookup remains accepted as a compatibility flag but stays off
 	// until its later task is implemented.
 	flag.Bool("no-article-lookup", false, "article lookup permanece off (etapa ainda não implementada)")
@@ -95,6 +100,10 @@ func main() {
 	})
 	if opts.queryMode && strings.TrimSpace(opts.query) == "" {
 		fmt.Fprintln(os.Stderr, "Erro: --query precisa de uma pergunta não vazia")
+		os.Exit(1)
+	}
+	if opts.queryMode && opts.answers {
+		fmt.Fprintln(os.Stderr, "Erro: --answers não pode ser combinado com --query")
 		os.Exit(1)
 	}
 	if err := run(context.Background(), opts); err != nil {
@@ -125,6 +134,19 @@ func run(ctx context.Context, opts runOptions) error {
 		}
 	}
 
+	// Answer mode resolves the dataset's law slugs through the project catalog
+	// before any provider call, so a typo cannot skew citation recall.
+	var catalog lawCatalog
+	if opts.answers {
+		catalog, err = loadLawCatalog(cfg.LawsFile)
+		if err != nil {
+			return err
+		}
+		if err := validateExpectedLaws(questions, catalog); err != nil {
+			return err
+		}
+	}
+
 	pool, err := store.OpenPool(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return fmt.Errorf("conectar ao banco: %w", err)
@@ -149,6 +171,10 @@ func run(ctx context.Context, opts runOptions) error {
 	instructionEnabled := retrievalOptions.Instruction && strings.TrimSpace(cfg.EmbedQueryInstruction) != ""
 	condenseEnabled := !opts.noCondense
 	printRetrievalConfig(cfg, instructionEnabled, retrievalOptions.FTS, condenseEnabled)
+	if opts.answers {
+		fmt.Printf("Respostas: CHAT_MODEL=%s, CONDENSE_MODEL=%s, prompt e histórico do /api/ask, HISTORY_TURNS=%d\n\n",
+			cfg.ChatModel, cfg.CondenseModel, cfg.HistoryTurns)
+	}
 
 	if opts.queryMode {
 		results, err := retriever.Retrieve(ctx, query, retrievalOptions)
@@ -159,9 +185,11 @@ func run(ctx context.Context, opts runOptions) error {
 		return nil
 	}
 
-	// Condensing is a real provider call; --query mode never reaches this path.
+	// Condensing and answer generation are real provider calls; --query mode
+	// never reaches this path. --answers needs the chat client even with
+	// --no-condense.
 	var streamer llm.ChatStreamer
-	if condenseEnabled {
+	if condenseEnabled || opts.answers {
 		streamer, err = llm.NewOpenCodeChatStreamer(cfg)
 		if err != nil {
 			return err
@@ -171,18 +199,20 @@ func run(ctx context.Context, opts runOptions) error {
 	var singleAnswerable, singleUnanswerable []outcome
 	var followAnswerable, followUnanswerable []outcome
 	condenseFallbacks := 0
+	var answerTotals answerUsage
 	for i, question := range questions {
 		o := outcome{
 			question:   question.Q,
 			expected:   *question.Expect,
 			standalone: question.Q,
 		}
+		conversationID := fmt.Sprintf("00000000-0000-4000-8000-%012d", i+1)
 		if len(question.turns) > 0 {
 			o.history = question.turns
 			if condenseEnabled {
 				standalone, condenseErr := rag.Condense(
 					ctx, question.Q, question.turns, cfg.HistoryTurns, streamer,
-					fmt.Sprintf("00000000-0000-4000-8000-%012d", i+1),
+					conversationID,
 				)
 				o.standalone = standalone
 				o.condensed = true
@@ -198,6 +228,15 @@ func run(ctx context.Context, opts runOptions) error {
 			return fmt.Errorf("pergunta %d (%q): %w", i+1, question.Q, err)
 		}
 		o.results = results
+		if opts.answers {
+			o.answer, o.usage, err = generateAnswer(
+				ctx, streamer, conversationID, question.Q, o.history, cfg.HistoryTurns, results,
+			)
+			if err != nil {
+				return fmt.Errorf("pergunta %d (%q): %w", i+1, question.Q, err)
+			}
+			answerTotals.add(o.usage)
+		}
 		if len(o.history) > 0 {
 			if len(o.expected) == 0 {
 				followUnanswerable = append(followUnanswerable, o)
@@ -212,6 +251,11 @@ func run(ctx context.Context, opts runOptions) error {
 	}
 	printReport("single-turn", singleAnswerable, singleUnanswerable, 0, false)
 	printReport("follow-ups", followAnswerable, followUnanswerable, condenseFallbacks, true)
+	if opts.answers {
+		printAnswerReport("single-turn", singleAnswerable, singleUnanswerable, catalog)
+		printAnswerReport("follow-ups", followAnswerable, followUnanswerable, catalog)
+		printAnswerUsage(answerTotals)
+	}
 	return nil
 }
 

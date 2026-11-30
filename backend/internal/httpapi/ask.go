@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"leirag/internal/llm"
@@ -19,14 +18,12 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
-	"golang.org/x/text/unicode/norm"
 )
 
 const (
 	maxQuestionRunes       = 1000
 	maxHistoryContentRunes = 4000
 	maxRequestBytes        = 1 << 20
-	notFoundText           = "Não encontrei a resposta nas leis indexadas."
 	streamErrorText        = "Não foi possível concluir a resposta do modelo."
 )
 
@@ -251,7 +248,7 @@ func (h *Handler) Ask(c *gin.Context) {
 	log.invalidCitations = invalidCitations
 	done := doneEvent{
 		LatencyMS:        time.Since(started).Milliseconds(),
-		NotFound:         isNotFoundAnswer(answer.String()),
+		NotFound:         rag.IsNotFoundAnswer(answer.String()),
 		InvalidCitations: invalidCitations,
 	}
 	log.notFound = done.NotFound
@@ -310,7 +307,7 @@ func (h *Handler) writeNotFound(ctx context.Context, c *gin.Context, meta metaEv
 	if err := writeActiveEvent(ctx, c.Writer, "sources", []sourceEvent{}); err != nil {
 		return
 	}
-	if err := writeActiveEvent(ctx, c.Writer, "token", tokenEvent{Text: notFoundText}); err != nil {
+	if err := writeActiveEvent(ctx, c.Writer, "token", tokenEvent{Text: rag.NotFoundSentence}); err != nil {
 		return
 	}
 	_ = writeActiveEvent(ctx, c.Writer, "done", doneEvent{
@@ -350,31 +347,6 @@ func writeEvent(w http.ResponseWriter, name string, data any) error {
 	}
 	flusher.Flush()
 	return nil
-}
-
-// isNotFoundAnswer applies the plan's normalization before looking for the
-// fixed sentence in the streamed answer.
-func isNotFoundAnswer(answer string) bool {
-	return strings.Contains(normalizeNotFoundText(answer), normalizeNotFoundText(notFoundText))
-}
-
-func normalizeNotFoundText(text string) string {
-	decomposed := norm.NFKD.String(strings.ToLower(text))
-	cleaned := strings.Map(func(r rune) rune {
-		if unicode.Is(unicode.Mn, r) {
-			return -1
-		}
-		switch r {
-		case '"', '\'', '“', '”', '‘', '’':
-			return -1
-		default:
-			return r
-		}
-	}, decomposed)
-	cleaned = strings.TrimRightFunc(cleaned, func(r rune) bool {
-		return unicode.IsSpace(r) || unicode.IsPunct(r)
-	})
-	return strings.Join(strings.Fields(cleaned), " ")
 }
 
 func jsonError(c *gin.Context, status int, message string) {

@@ -601,3 +601,94 @@ five no-answer follow-up cases had no false positives.
 **Decision:** keep the top-vector guarantee. It fixes the Phase 6 exit query without changing
 `TOP_K`, restores hybrid follow-up recall (Hit@6 1.0000), and slightly improves single-turn MRR
 (0.7653). Phase 6 is complete; Phase 7.1 is next and has not started.
+
+---
+
+## 2026-11-30 — Phase 7.2 answer mode (before tuning)
+
+**Change evaluated:** added `cmd/eval --answers`, which generates one answer per eval question with the
+real chat provider and reports citation validity, citation recall and not-found accuracy separately for
+single-turn and follow-ups. This run is the **before tuning** baseline for Phase 7.3. Retrieval,
+prompt, models, embeddings, chunking, `TOP_K`, `MIN_SCORE`, `RETRIEVE_CANDIDATES`, `RRF_K`, schema,
+SQL and `questions.yaml` were not changed.
+
+**Config:** `EMBED_MODEL=qwen3-embedding-8b`, `EMBED_DIMS=1024`, `TOP_K=6`, `MIN_SCORE=0.35`,
+`RETRIEVE_CANDIDATES=20`, `RRF_K=60`, default `EMBED_QUERY_INSTRUCTION`, `instruction=on`, `fts=on`,
+`article_lookup=off`, `condense=on`, `HISTORY_TURNS=4`. `CHAT_MODEL=hy4-flash` and
+`CONDENSE_MODEL=hy4-flash` were process-only overrides because the configured `hy4-flash-free` model
+returns provider HTTP 410 (as in P5.8 and Phase 6). Repository configuration was not changed.
+
+**Runs:** from `backend/` with portable Go 1.27.4 against the preserved PostgreSQL 19 + pgvector 0.8.7
+corpus (8 laws, 4,304 chunks), real provider, exit 0:
+
+```bash
+CHAT_MODEL=hy4-flash CONDENSE_MODEL=hy4-flash go run ./cmd/eval
+CHAT_MODEL=hy4-flash CONDENSE_MODEL=hy4-flash go run ./cmd/eval --answers
+```
+
+Outputs: `C:\Users\wakim\AppData\Local\Temp\opencode\p72-eval-retrieval.log` and
+`p72-eval-answers.log`.
+
+**Definitions used (also in PLAN §10):**
+
+- Validity: `rag.Citations` lists the `(law, article)` pairs; pairs are deduplicated inside each
+  answer. The denominator is every distinct pair cited in the set; an article label that does not
+  normalize counts as invalid, and a pair is valid only when the same law `short_name` and article are
+  in the retrieved context.
+- Recall: `expect` slugs are resolved to `short_name` via `data/laws.yaml`; a question counts when the
+  answer cites at least one expected pair, even if another citation is invalid.
+- Not-found: `rag.IsNotFoundAnswer`, the same normalization as `/api/ask`. Empty retrieval uses the
+  fixed sentence without a chat call.
+- Usage: answer chat calls only; prompt/completion tokens and cost are shown when the provider reports
+  them. Condense usage is not exposed.
+
+### Retrieval metrics (unchanged)
+
+| Set | n | Hit@1 | Hit@3 | Hit@6 | MRR |
+|---|---:|---:|---:|---:|---:|
+| single-turn | 24 | 0.6667 (16/24) | 0.8333 (20/24) | 1.0000 (24/24) | 0.7653 |
+| follow-ups | 5 | 0.6000 (3/5) | 0.8000 (4/5) | 1.0000 (5/5) | 0.7000 |
+
+Four single-turn no-answer cases remained retrieval false positives and none abstained; the follow-up
+set has no no-answer cases. One condense fallback remained (CC Art. 927 follow-up). These match the
+Phase 6 exit run; a few vector scores drifted slightly between provider calls, without rank changes.
+
+### Answer metrics
+
+| Set | Answers | Validity (distinct pairs) | No citation | Recall | Not-found correct | Not-found wrong |
+|---|---:|---:|---:|---:|---:|---:|
+| single-turn | 28 | 28/28 (1.0000) | 8/28 | 20/24 (0.8333) | 4/4 | 0/24 |
+| follow-ups | 5 | 8/8 (1.0000) | 0/5 | 5/5 (1.0000) | 0/0 | 0/5 |
+
+Usage: **155,621** prompt tokens and **108,872** completion tokens in 33 answer calls; cost
+**0.0000** reported by all 33 calls.
+
+Manual cross-check from the printed cases: single-turn recall 24 − 4 listed uncited expectations =
+20/24; no-citation answers are the four fixed-sentence no-answer cases plus four answerable misses =
+8/28; the problems list contains zero invalid labels, consistent with 28/28 valid pairs; not-found is
+4/4 and 0/24. Follow-ups have five cited answers, eight valid pairs, five recall hits and zero
+problems.
+
+### Observed failures
+
+- **LGPD Art. 18** was retrieved at rank 1 but the answer cited no expected article (and no extractable
+  citation): a generation failure, not a retrieval failure.
+- **Lei do Inquilinato Arts. 3, 23 and 9** were answered without citing the expected article. All three
+  use the only catalog `short_name` the unchanged citation regex cannot match (`Lei do Inquilinato`,
+  with spaces); the eval does not retain answer text, so whether the model cited it in an unmatchable
+  form or did not cite it is not proven.
+- The model produced **no invalid citations**, so the invalid-pair path was not observed end to end.
+  It was verified with a temporary pure-function inspector (deleted) covering valid, wrong-article,
+  unknown-law, multi-article, unparseable-article, dedupe and uppercase-`Art.` cases, plus source
+  inspection of the eval aggregation. No mock or fake endpoint was created.
+- A separate `--answers --no-condense` run over one temporary follow-up case produced a real undue
+  not-found: CDC Art. 49 was retrieved at rank 1, the chat call ran (2,622 prompt / 440 completion
+  tokens), and the answer was the fixed sentence. The answer report showed recall 0/1 and not-found
+  indevido 1/1, confirming the not-found failure path and that the chat client is wired without
+  condense.
+- Known format limitations inherited from 7.1: the citation regex does not match uppercase `Art.` nor
+  multi-word short names. No regex or alias change was made.
+
+**Decision:** record this as the **before tuning** baseline and make **no tuning** in this task. The
+retrieval baseline did not regress, answer mode separates retrieval misses from generation misses, and
+the Phase 7.3 changes (one at a time) will be compared against these numbers.

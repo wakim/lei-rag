@@ -12,14 +12,14 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 7 in progress; 7.1 Citation post-check complete
-- **PLAN checklist:** 35 complete, 6 open (41 total)
-- **Next task:** Phase 7.2 eval answer mode; do not start until requested
+- **Current phase:** Phase 7 in progress; 7.1 Citation post-check and 7.2 eval answer mode complete
+- **PLAN checklist:** 36 complete, 5 open (41 total)
+- **Next task:** Phase 7.3 tuning; do not start until requested
 - **In progress:** None
 - **Blocked:** None
-- **Branch:** `phase-7/citation-post-check` (created from `main` at `ff8df2b`; merged to `main` by fast-forward)
+- **Branch:** `phase-7/eval-answer-mode` (created from `main` at `e9bf562`; merged to `main` by fast-forward)
 - **Container runtime:** Podman 6.1.4
-- **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (stopped after the Phase 7.1 smoke; `rag_pgdata` preserved)
+- **Database:** PostgreSQL 19 + pgvector 0.8.7 in `rag-postgres-1` (stopped after the Phase 7.2 eval; `rag_pgdata` preserved)
 - **Compose file:** `compose.yaml`
 - **Persistent volume:** `rag_pgdata`
 - **Local tooling:** No system-wide Go install; checks use the portable Go 1.27.4 toolchain at
@@ -149,7 +149,7 @@ console errors. Phase 6 is complete.
 | ID | Status | Work item | Acceptance / verification |
 |---|---|---|---|
 | P7.1 | Done | Citation post-check | `internal/rag/citations.go` extracts `[LAW, art./arts. N]`, normalizes law via `short_name` and articles via `lawref`, and returns unmatched original labels. `/api/ask` exposes them in `done.invalid_citations` (omitted when empty) and the `ask request` log. Verified 2026-11-30 with a real valid answer and controlled pure-function cases. |
-| P7.2 | Pending | Eval answer mode | `cmd/eval --answers` reports citation validity, citation recall and not-found accuracy; log a "before tuning" entry. |
+| P7.2 | Done | Eval answer mode | `cmd/eval --answers` reports citation validity, citation recall and not-found accuracy; logs a "before tuning" entry. Verified 2026-11-30 with 33 real answers. |
 | P7.3 | Pending | Retrieval and generation tuning | Tune `MIN_SCORE`, `TOP_K`, `RETRIEVE_CANDIDATES`, embed-text prefix, query instruction and chunk splitting one change at a time using eval results. |
 
 ---
@@ -180,6 +180,92 @@ console errors. Phase 6 is complete.
 ---
 
 ## Recent progress
+
+- **2026-11-30 — PLAN task 7.2 verification complete (eval answer mode):**
+  - **Baseline and scope:** clean `main` and `origin/main` both pointed at
+    `e9bf5627c63556c3806dc4f79e385f3aa20bef2d`. Work used the new branch
+    `phase-7/eval-answer-mode`. Changes are confined to `backend/cmd/eval/main.go`, the new
+    `backend/cmd/eval/answers.go`, `backend/internal/rag/citations.go`,
+    `backend/internal/httpapi/ask.go` (delegation to the relocated not-found helpers only) and the two
+    documentation files. Retrieval, prompt, models, embeddings, chunking, `TOP_K`, `MIN_SCORE`,
+    `RETRIEVE_CANDIDATES`, `RRF_K`, schema, migrations, SQL, CORS, frontend and
+    `backend/eval/questions.yaml` were untouched. Task 7.3 was not started.
+  - **Implementation:** `cmd/eval` accepts `--answers`. Retrieval reporting is unchanged; answer mode
+    additionally generates one answer per question through the real `ChatStreamer`, using
+    `rag.BuildMessages(original question, truncated history, retrieved results)` exactly like
+    `/api/ask`. Follow-ups still retrieve with the standalone (condensed) question but answer with the
+    original question plus history. The chat client is created when `--answers` is on even with
+    `--no-condense`; `--query` together with `--answers` is rejected before any I/O with
+    `Erro: --answers não pode ser combinado com --query` (exit 1). Empty retrieval mirrors the API:
+    the fixed sentence is recorded without a chat call. `rag.Citations` now exposes the per-article
+    `(law, article)` pairs and `InvalidCitations` reuses it without changing its behavior;
+    `rag.NotFoundSentence` / `rag.IsNotFoundAnswer` hold the fixed sentence and the API's normalization,
+    and `/api/ask` delegates to them.
+  - **Definitions adopted (also in PLAN §10):** validity deduplicates pairs inside each answer; its
+    denominator is every distinct cited pair in the set, and an article label that does not normalize
+    counts as invalid. Recall resolves `expect` slugs to `short_name` through `data/laws.yaml` and
+    counts a question when at least one expected pair is cited (even if another citation is invalid).
+    Not-found uses the same normalized substring check as `/api/ask`. Usage covers answer calls:
+    prompt/completion tokens and cost only when the provider reports them; condense usage is not
+    exposed.
+  - **Runs (real provider, PostgreSQL 19 + pgvector 0.8.7, 8 laws, 4,304 chunks):** from `backend/`
+    with portable Go 1.27.4 and process-only `CHAT_MODEL=hy4-flash` / `CONDENSE_MODEL=hy4-flash`
+    because the repository default `hy4-flash-free` still returns HTTP 410. `.env` was not edited.
+    Logs: `C:\Users\wakim\AppData\Local\Temp\opencode\p72-eval-retrieval.log`,
+    `p72-eval-answers.log` and `p72-nocondense.log`.
+    - `go run ./cmd/eval` (exit 0): retrieval was identical to the Phase 6 exit — single-turn
+      Hit@1 0.6667, Hit@3 0.8333, Hit@6 1.0000, MRR 0.7653; follow-ups 0.6000/0.8000/1.0000,
+      MRR 0.7000; four single-turn no-answer false positives; one condense fallback.
+    - `go run ./cmd/eval --answers` (exit 0): 33 answers in 33 chat calls.
+
+      | Set | Validity (pairs) | No citation | Recall | Not-found (correct / wrong) |
+      |---|---|---:|---:|---:|---:|
+      | single-turn | 28/28 (1.0000) | 8/28 | 20/24 (0.8333) | 4/4 / 0/24 |
+      | follow-ups | 8/8 (1.0000) | 0/5 | 5/5 (1.0000) | 0/0 / 0/5 |
+
+      Usage: prompt 155,621, completion 108,872 tokens; cost 0.0000 reported by all 33 calls.
+      Single-turn problems: LGPD Art. 18 and the three Lei do Inquilinato questions (Arts. 3, 23 and 9)
+      cited none of the expected articles. Follow-up problems: none. The four answerable no-citation
+      answers coincide with the four recall misses; the four no-answer answers correctly produced the
+      fixed sentence and no citations.
+    - Manual recalculation from the printed cases: single-turn recall 24 − 4 listed misses = 20/24;
+      full-set no-citation 4 fixed sentences + 4 answerable misses = 8/28; the zero invalid labels in the
+      problems list are consistent with 28/28 valid pairs; not-found 4/4 and 0/24. Follow-ups: 5/5 and
+      8/8 with zero problems.
+    - `--answers --no-condense --questions <temporary single follow-up file>` (exit 0): condense was
+      off, one chat call still ran (2,622 prompt / 440 completion tokens), and the response was an undue
+      fixed sentence despite CDC Art. 49 at retrieval rank 1. The metric reported recall 0/1 and
+      not-found indevido 1/1, a real generation failure.
+  - **Manual pure-function inspector (`go run ./cmd/tmpinspect`, temporary and deleted; exit 0):** the
+    refactored extraction returned pairs for `[CDC, art. 49]`, `[cdc, art. 49]`, `[CF, arts. 5º e 6º]`,
+    thousands and invalid labels; `InvalidCitations` still returned `[]` for valid pairs and the
+    original label for wrong article, unknown law, one-missing multi-article and unparseable article
+    cases, with repeated labels deduplicated. Uppercase `Art.` produced no extraction, the documented
+    7.1 regex limitation.
+  - **Limitations (recorded, no mock):** the real model emitted no invalid citation, so the non-zero
+    invalid-pair path was not observed end to end; it was verified by the pure-function inspector plus
+    source inspection that eval counts unparseable or unmatched pairs as invalid. The citation regex is
+    unchanged from 7.1 and cannot match multi-word short names such as `Lei do Inquilinato` or
+    uppercase `Art.`; the three inquilinato recall misses coincide with that format, but answer text is
+    intentionally not logged, so the exact cause is not proven. The LGPD Art. 18 miss had the article
+    at retrieval rank 1 and no extractable citation, a generation miss.
+  - **Static verification:** raw commands plus `make check` with `SHELL` pointing to Git Bash's `sh`
+    (the plain PowerShell invocation resolved recipes to `cmd.exe`, so the raw commands were used):
+
+    | Command | Observed output | Exit code |
+    |---|---|---:|
+    | `gofmt -l .` | no output | 0 |
+    | `go vet ./...` | no output | 0 |
+    | `go build ./...` | no output | 0 |
+    | `make check` | `go vet ./...`, `go build ./...` (gofmt silent) | 0 |
+    | `git diff --check` | no output | 0 |
+
+  - **Cleanup and isolation:** PostgreSQL was started with Podman Compose and stopped afterwards
+    (`rag_pgdata` preserved); the temporary inspector and temporary questions file were deleted. No
+    automated test, fixture, golden, mock, `httptest`, `go test`, `make test`, re-embed, migration,
+    retrieval or dataset change was made.
+  - **Result:** PLAN checklist is now **36 complete, 5 open (41 total)**. Task 7.2 is complete; the next
+    task is **7.3 tuning**, which was not started.
 
 - **2026-11-30 — PLAN task 7.1 verification complete (citation post-check):**
   - **Baseline and scope:** clean `main` and `origin/main` both pointed at

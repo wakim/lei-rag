@@ -800,6 +800,19 @@ Styling: keep minimal (Tailwind or plain CSS). No component library needed.
     that wrongly got it.
   This separates retrieval failures (right article never retrieved) from generation failures
   (retrieved but not used, or invented).
+- Definitions used from 7.2 on:
+  - *Citation validity:* `rag.Citations` extracts every `(law, article)` pair; pairs are deduplicated
+    inside each answer. The denominator is all distinct pairs cited in the set, and a pair whose
+    article label does not normalize counts as invalid. A pair is valid only when the same law
+    `short_name` and article are in the retrieved context.
+  - *Citation recall:* `expect` slugs are resolved to `short_name` through `data/laws.yaml` (no new
+    aliases). A question counts when its answer cites at least one expected pair, even if another
+    citation is invalid.
+  - *Not-found:* `rag.IsNotFoundAnswer`, the same normalization `/api/ask` uses. Empty retrieval
+    answers with the fixed sentence without a chat call, mirroring the API pre-check.
+  - *Usage:* answer-mode totals cover the answer chat calls; prompt/completion tokens and cost are
+    reported only when the provider sends them. Condense usage is not included because `Condense`
+    discards it.
 - Run after every change to chunking, embedding text, or retrieval. Record results in
   `docs/EVAL_LOG.md` (date, change, metrics). Run answer mode after prompt changes and at the end of
   each phase.
@@ -1237,8 +1250,15 @@ complete.**
   *Verified on 2026-11-30:* the real aviso-prévio answer cited only retrieved CLT Art. 487 and CF Art. 7,
   so `done.invalid_citations` was omitted and the log recorded `[]`; controlled pure-function cases
   covered valid, wrong-article, unknown-law and multi-article citations. Evidence is in `BACKLOG.md`.
-- [ ] **7.2 Eval answer mode** (`--answers`): citation validity, citation recall, not-found accuracy
+- [x] **7.2 Eval answer mode** (`--answers`): citation validity, citation recall, not-found accuracy
   (§10). Log a "before tuning" entry.
+  *Verified on 2026-11-30:* `go run ./cmd/eval --answers` generated 33 answers (28 single-turn + 5
+  follow-ups) with the real provider and the `/api/ask` prompt; retrieval metrics were unchanged.
+  Single-turn: citation validity 28/28 pairs, 20/24 recall, not-found 4/4 correct and 0/24 wrongly
+  not-found. Follow-ups: 8/8 pairs, 5/5 recall, 0 answers wrongly not-found. A `--no-condense` run
+  produced one real undue not-found, `--query --answers` was rejected with exit 1, and the refactored
+  `rag.Citations`/`InvalidCitations` kept the 7.1 behavior in manual pure-function checks. Evidence is
+  in `BACKLOG.md` and `EVAL_LOG.md`.
 - [ ] **7.3 Tuning.** Try `MIN_SCORE`, `TOP_K`, `RETRIEVE_CANDIDATES`, embed-text prefix, query
   instruction and chunk splitting, **one change at a time**, logging each run. Changing the embed-text
   prefix or chunking re-embeds everything: ask the user first.
