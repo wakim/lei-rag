@@ -19,7 +19,7 @@ const (
 	defaultEmbedModel            = "qwen3-embedding-8b"
 	defaultEmbedDims             = 1024
 	defaultEmbedQueryInstruction = "Dada uma pergunta sobre legislação brasileira, encontre os artigos de lei que a respondam"
-	defaultChatModel             = "hy4-flash-free"
+	defaultChatModel             = "hy4-flash"
 	defaultHistoryTurns          = 4
 	defaultTopK                  = 6
 	defaultMinScore              = 0.68

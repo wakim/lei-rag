@@ -114,7 +114,7 @@ The 6.x fallback was not needed, so TypeScript **7.0.2** stays as the frontend v
 |---|---|---|
 | LLM provider | OpenCode Go subscription | OpenAI-compatible base `OPENCODE_BASE_URL` = `https://opencode.ai/inference/go/openai/v1/` |
 | Embedding model | `qwen3-embedding-8b` @ **1024 dims** | Default is 4096 — too large for an HNSW index |
-| Chat model | `hy4-flash-free` | Free model; returns a `reasoning` field to ignore |
+| Chat model | `hy4-flash` | Returns a `reasoning` field to ignore. Replaced `hy4-flash-free` on 2026-11-30 after it left the subscription |
 
 All model names, dimensions and URLs live in config (`.env`), never hard-coded.
 
@@ -142,7 +142,7 @@ All model names, dimensions and URLs live in config (`.env`), never hard-coded.
                                                │◀──────── best articles ──────┘
                                                │
                                                └──prompt + history + context──▶ OpenCode Go /chat/completions
-                                                                                (hy4-flash-free, stream)
+                                                                                (hy4-flash, stream)
             ◀──── SSE: sources → tokens → done ────────────────────────────┘
 ```
 
@@ -989,7 +989,7 @@ has the default below. Startup fails with a clear message naming the missing/inv
 | `EMBED_MODEL` | `qwen3-embedding-8b` | Changing it requires full re-embed |
 | `EMBED_DIMS` | `1024` | Must match `vector(N)` in schema |
 | `EMBED_QUERY_INSTRUCTION` | see §7 | Prefix for query embeddings only; empty disables |
-| `CHAT_MODEL` | `hy4-flash-free` | Free models can disappear — swap here |
+| `CHAT_MODEL` | `hy4-flash` | Models can leave the subscription — swap here |
 | `CONDENSE_MODEL` | empty → use `CHAT_MODEL` | Model for follow-up rewriting |
 | `HISTORY_TURNS` | `4` | Max user/assistant pairs kept from history |
 | `TOP_K` | `6` | |
@@ -1564,8 +1564,8 @@ implementations, `httptest` cases, frontend test runners, `go test`, or Makefile
 
 | Topic | Decision / mitigation |
 |---|---|
-| Free chat model may be removed | `CHAT_MODEL` in config; any chat-completions model in the Go plan works |
-| Free models may use data for training | Acceptable for public-law questions; don't send personal data |
+| Chat model may leave the subscription | `CHAT_MODEL` in config; any chat-completions model in the Go plan works |
+| Provider model terms may change | Acceptable for public-law questions; don't send personal data |
 | Embedding model change | Requires full re-embed; `content_hash` includes model + dims so this happens automatically |
 | 4096-dim default vectors | Use `dimensions: 1024` (verified working) to stay under HNSW's 2000-dim limit |
 | Planalto blocks/changes HTML | Disk cache; cache-only dry runs plus manual browser comparison; browser UA; polite rate |

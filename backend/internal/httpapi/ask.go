@@ -292,6 +292,9 @@ func (h *Handler) Ask(c *gin.Context) {
 		return
 	}
 	if err != nil {
+		// The client only receives the fixed Portuguese message; log the
+		// provider error so a rejected model or upstream failure is diagnosable.
+		slog.Error("chat stream failed", "error", err)
 		_ = writeActiveEvent(ctx, c.Writer, "error", errorEvent{Message: streamErrorText})
 		return
 	}

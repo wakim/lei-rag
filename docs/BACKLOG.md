@@ -231,6 +231,36 @@ Plan: `docs/design/OPTION_B_WORKSPACE_PLAN.md` (§1.4 records the W0 amendments)
 
 ## Recent progress
 
+- **2026-11-30 — Hotfix: `hy4-flash-free` left the OpenCode Go subscription:**
+  - **Symptom:** a question in the running app ended with the SSE `error` event
+    `Não foi possível concluir a resposta do modelo.`; the API log recorded
+    `status":"stream_failed"` with zero tokens and zero cost.
+  - **Root cause:** a deliberate direct request to `POST {OPENCODE_BASE_URL}/chat/completions`
+    with `model=hy4-flash-free` returned HTTP 400
+    `{"error":{"type":"server_error","message":"Model hy4-flash-free isn't included in OpenCode Go. …"}}`.
+    `GET /models` no longer lists it; `hy4-flash` is listed and returned HTTP 200 in a second direct
+    streaming call.
+  - **Fix:** `CHAT_MODEL` and `CONDENSE_MODEL` set to `hy4-flash` in the local `.env` (not tracked),
+    `.env.example`, and the `defaultChatModel` in `backend/internal/config/config.go`. PLAN §2, §11 and
+    §15 and the AGENTS stack note now name `hy4-flash`. `httpapi.Ask` now logs the provider error with
+    `slog.Error("chat stream failed", …)` before sending the fixed client message, so the cause is no
+    longer invisible.
+  - **Verification (from `backend/` with the portable Go 1.27.4 toolchain):**
+
+    | Command | Observed output | Exit code |
+    |---|---|---:|
+    | `gofmt -l .` | no output | 0 |
+    | `go vet ./...` | no output | 0 |
+    | `go build ./...` | no output | 0 |
+
+    `podman compose up -d --force-recreate api` recreated `rag-api-1`; `GET /health` returned HTTP 200.
+    A real `POST /api/ask` for `Quantos dias tem o aviso previo?` returned HTTP 200 in 19.0 s with
+    1 `meta`, 1 `sources`, 47 `token` events and a `done` event
+    (`prompt_tokens=4364`, `completion_tokens=3434`, `not_found=false`), with **no** `error` event. The
+    API log then recorded `"status":"ok"` for the same request.
+  - **Scope:** no schema, migration, sqlc query, retrieval, chunking, prompt, embedding, dimension,
+    `TOP_K`/`MIN_SCORE`, CORS or frontend change.
+
 - **2026-11-30 — PLAN task 8.2 verification complete (UI law filters):**
   - **Baseline and scope:** clean `main` and `origin/main` both pointed at
     `b776047461e7131e5186babd9775cb03e4b69e9e` (short `b776047`). Work used the new branch

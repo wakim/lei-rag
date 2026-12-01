@@ -23,7 +23,7 @@ adding a dependency and don't downgrade without a reason written in the plan.
 - LLM provider: OpenCode Go subscription, OpenAI-compatible API via `github.com/openai/openai-go/v3`
   (base `https://opencode.ai/inference/go/openai/v1/`).
   - Embeddings: `qwen3-embedding-8b` with `dimensions: 1024`.
-  - Chat: `hy4-flash-free` (streaming).
+  - Chat: `hy4-flash` (streaming).
 - Frontend: TanStack Start (React + TypeScript) in `frontend/`. The browser calls the Go API directly
   (`VITE_API_URL`); there is no server-side proxy.
 
