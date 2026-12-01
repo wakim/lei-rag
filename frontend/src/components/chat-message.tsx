@@ -2,26 +2,26 @@ import { useEffect, useRef, useState } from 'react'
 
 import type { ChatMessage } from '../lib/chat'
 import { buildCitationIndex, linkCitations } from '../lib/citations'
+import { plural } from '../lib/format'
 import { MarkdownText } from './markdown'
 import { SourcesPanel } from './sources-panel'
 
 interface ChatMessageViewProps {
   message: ChatMessage
   streaming: boolean
-  onStop: () => void
 }
 
-export function ChatMessageView({ message, streaming, onStop }: ChatMessageViewProps) {
+export function ChatMessageView({ message, streaming }: ChatMessageViewProps) {
   if (message.role === 'user') {
     return <UserMessage message={message} />
   }
-  return <AssistantMessage message={message} streaming={streaming} onStop={onStop} />
+  return <AssistantMessage message={message} streaming={streaming} />
 }
 
 function UserMessage({ message }: { message: ChatMessage }) {
   return (
     <article className="flex justify-end">
-      <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl bg-stone-900 px-4 py-2.5 text-[15px] leading-relaxed text-white">
+      <div className="max-w-[460px] rounded-[10px] rounded-br-[4px] border border-accent/20 bg-accent-soft px-3.5 py-3 text-[14.5px] leading-relaxed break-words whitespace-pre-wrap text-ink">
         {message.content}
       </div>
     </article>
@@ -31,10 +31,11 @@ function UserMessage({ message }: { message: ChatMessage }) {
 interface AssistantMessageProps {
   message: ChatMessage
   streaming: boolean
-  onStop: () => void
 }
 
-function AssistantMessage({ message, streaming, onStop }: AssistantMessageProps) {
+// The active source stays local to the message until the source inspector
+// lifts it to the page (PLAN 10.6). Stop lives in the composer.
+function AssistantMessage({ message, streaming }: AssistantMessageProps) {
   const sources = message.sources ?? []
   const [sourcesOpen, setSourcesOpen] = useState(false)
   const [expandedSources, setExpandedSources] = useState<number[]>([])
@@ -44,6 +45,8 @@ function AssistantMessage({ message, streaming, onStop }: AssistantMessageProps)
   const citationIndex = buildCitationIndex(sources)
   const content = linkCitations(message.content, citationIndex)
   const waiting = streaming && message.content === '' && !message.error
+  // A stream stopped before any token has nothing to put in the bubble.
+  const hasBody = message.content !== '' || waiting || Boolean(message.error) || sources.length > 0
 
   useEffect(() => {
     if (activeSource === null || !sourcesOpen) {
@@ -76,45 +79,54 @@ function AssistantMessage({ message, streaming, onStop }: AssistantMessageProps)
     }
   }
 
+  // Never show a number before the sources event arrives.
+  let searched = ''
+  if (message.sources) {
+    searched = ` · buscou em ${plural(sources.length, 'dispositivo', 'dispositivos')}`
+  } else if (streaming) {
+    searched = ' · buscando nas leis…'
+  }
+
   return (
-    <article className="flex justify-start">
-      <div className="min-w-0 max-w-full rounded-2xl border border-stone-200 bg-white px-4 py-3 text-[15px] text-stone-800">
-        <p className="mb-1 text-xs font-medium text-stone-500">Lei RAG</p>
-        {message.content ? (
-          <MarkdownText text={content} onCitationClick={handleCitation} />
-        ) : null}
-        {waiting ? <p className="text-sm text-stone-500">Buscando nas leis…</p> : null}
-        {message.stopped ? (
-          <p className="mt-2 text-xs text-stone-500">Resposta interrompida.</p>
-        ) : null}
-        {message.error ? (
-          <p role="alert" className="mt-2 text-sm text-red-700">
-            {message.error}
-          </p>
-        ) : null}
-        {streaming ? (
-          <button
-            type="button"
-            onClick={onStop}
-            className="mt-3 text-sm font-medium text-stone-600 underline underline-offset-2 hover:text-stone-900"
-          >
-            Parar
-          </button>
+    <article className="flex items-start gap-2.5">
+      <div className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-md bg-accent-soft text-[9px] font-bold tracking-wide text-accent-ink">
+        LR
+      </div>
+      <div className="min-w-0 flex-1">
+        <p className="mb-1.5 text-[11px] text-faint">
+          <b className="font-semibold text-muted">Lei RAG</b>
+          {searched}
+        </p>
+        {hasBody ? (
+          <div className="rounded-[10px] rounded-bl-[4px] border border-line bg-surface px-3.5 py-3 text-[14.5px] leading-[1.65] text-ink">
+            {message.content ? (
+              <MarkdownText text={content} onCitationClick={handleCitation} />
+            ) : null}
+            {waiting ? <p className="text-[13.5px] text-muted">Buscando nas leis…</p> : null}
+            {message.error ? (
+              <p role="alert" className={`text-sm text-danger ${message.content ? 'mt-2' : ''}`}>
+                {message.error}
+              </p>
+            ) : null}
+            <SourcesPanel
+              sources={sources}
+              open={sourcesOpen}
+              expanded={expandedSources}
+              active={activeSource}
+              onToggleOpen={() => setSourcesOpen((open) => !open)}
+              onToggleSource={handleToggleSource}
+              registerSource={registerSource}
+            />
+          </div>
         ) : null}
         {message.isFollowUp && message.standaloneQuestion ? (
-          <p className="mt-3 border-t border-stone-200 pt-2 text-xs text-stone-500">
-            Busca: <span className="text-stone-700">{message.standaloneQuestion}</span>
+          <p className="mt-2 text-[11px] text-faint">
+            Busca: <span className="text-muted">{message.standaloneQuestion}</span>
           </p>
         ) : null}
-        <SourcesPanel
-          sources={sources}
-          open={sourcesOpen}
-          expanded={expandedSources}
-          active={activeSource}
-          onToggleOpen={() => setSourcesOpen((open) => !open)}
-          onToggleSource={handleToggleSource}
-          registerSource={registerSource}
-        />
+        {message.stopped && !message.error ? (
+          <p className="mt-2 text-[11px] text-faint">Resposta interrompida.</p>
+        ) : null}
       </div>
     </article>
   )

@@ -2,7 +2,8 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent } from 'react'
 
-import { ChatMessageView } from '../components/chat-message'
+import { ChatThread } from '../components/chat-thread'
+import { Composer } from '../components/composer'
 import { ConversationList } from '../components/conversation-list'
 import { ConversationRail } from '../components/conversation-rail'
 import { ThemeToggle } from '../components/theme-toggle'
@@ -271,6 +272,11 @@ function Home() {
     }
   }
 
+  function handlePickQuestion(question: string) {
+    setInput(question)
+    textareaRef.current?.focus()
+  }
+
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault()
@@ -291,8 +297,6 @@ function Home() {
     stickToBottomRef.current =
       element.scrollHeight - element.scrollTop - element.clientHeight < 80
   }
-
-  const lastMessage = messages[messages.length - 1]
 
   const title = messages.length > 0 ? conversationTitle(messages) : 'Nova consulta'
   const userTurns = messages.filter((message) => message.role === 'user').length
@@ -362,54 +366,26 @@ function Home() {
             />
           ) : null}
 
-          <div
-            ref={scrollRef}
+          <ChatThread
+            messages={messages}
+            streaming={streaming}
+            onPickQuestion={handlePickQuestion}
+            scrollRef={scrollRef}
+            bottomRef={bottomRef}
             onScroll={handleScroll}
-            className="scroll-thin min-h-0 flex-1 overflow-y-auto"
-          >
-            <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col gap-5 px-4 py-6">
-              {messages.length === 0 ? (
-                <EmptyState />
-              ) : (
-                messages.map((message) => (
-                  <ChatMessageView
-                    key={message.id}
-                    message={message}
-                    streaming={streaming && message.id === lastMessage?.id}
-                    onStop={handleStop}
-                  />
-                ))
-              )}
-              <div ref={bottomRef} />
-            </div>
-          </div>
+          />
 
-          <footer className="shrink-0 border-t border-stone-200 bg-white">
-            <div className="mx-auto w-full max-w-3xl px-4 py-3">
-              <form onSubmit={handleSubmit} className="flex items-end gap-2">
-                <textarea
-                  ref={textareaRef}
-                  value={input}
-                  onChange={(event) => setInput(event.target.value)}
-                  onKeyDown={handleKeyDown}
-                  rows={1}
-                  aria-label="Sua pergunta"
-                  placeholder="Pergunte sobre as leis…"
-                  className="max-h-40 min-h-11 flex-1 resize-none rounded-xl border border-stone-300 bg-white px-3 py-2.5 text-sm leading-6 outline-none transition-colors placeholder:text-stone-400 focus:border-stone-500 focus:ring-2 focus:ring-stone-200"
-                />
-                <button
-                  type="submit"
-                  disabled={!input.trim() || streaming}
-                  className="shrink-0 rounded-xl bg-stone-900 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-stone-700 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  Enviar
-                </button>
-              </form>
-              <p className="mt-2 text-center text-xs text-stone-500">
-                Respostas informativas; não substituem orientação jurídica.
-              </p>
-            </div>
-          </footer>
+          <Composer
+            value={input}
+            streaming={streaming}
+            laws={laws}
+            selectedCount={selectedLaws.size}
+            textareaRef={textareaRef}
+            onChange={setInput}
+            onStop={handleStop}
+            onSubmit={handleSubmit}
+            onKeyDown={handleKeyDown}
+          />
         </main>
 
         <aside
@@ -427,21 +403,6 @@ function Home() {
           </div>
         </aside>
       </div>
-    </div>
-  )
-}
-
-function EmptyState() {
-  return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center">
-      <p className="text-sm font-medium text-stone-500">Consulta de legislação</p>
-      <h2 className="max-w-lg font-serif text-2xl font-semibold text-stone-900 sm:text-3xl">
-        Pergunte sobre as leis federais brasileiras
-      </h2>
-      <p className="max-w-md text-sm leading-relaxed text-stone-600">
-        Respostas com base na Constituição Federal, CDC, CLT, Código Civil, Código Penal, LGPD,
-        ECA e Lei do Inquilinato.
-      </p>
     </div>
   )
 }
