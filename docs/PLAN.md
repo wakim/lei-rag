@@ -815,29 +815,45 @@ Run both checks manually against the local API and inspect the status and header
 
 ## 9. Frontend (`frontend/`, TanStack Start)
 
-Single route `/`, chat layout:
-- Message list (user + assistant bubbles); input at the bottom, "Enviar" button (Enter sends,
-  Shift+Enter new line), disabled while streaming.
-- Assistant message renders tokens as they arrive (Markdown), with a "Parar" button (AbortController).
-  A stopped answer is kept in history as-is.
-- Each assistant message has its own sources: law, article, path, score, expandable article text,
-  link to Planalto. Citations `[CDC, art. 49]` link to the matching source.
+Single route `/`, a three-column **workspace** (Phase 10; spec in
+`docs/design/OPTION_B_WORKSPACE_PLAN.md`):
+- **Left rail** (`conversation-rail.tsx`): brand, "Nova consulta" (clears messages and generates a new
+  `conversation_id` with `crypto.randomUUID()`), the "Conversas" list and the law list.
+- **Center**: header (title from the first question or "Nova consulta", "N perguntas · N fontes",
+  "x de y leis", light/dark toggle), the scrolling thread (`chat-thread.tsx`, empty state with example
+  questions that only fill the composer), and the composer (`composer.tsx`: Enter sends, Shift+Enter
+  new line, IME respected, auto-grows to 160 px, send turns into "Parar resposta" while streaming).
+- **Right inspector** (`source-inspector.tsx`, >= 1120 px): the active source (law, article, path,
+  score, full excerpt, Planalto link) and "Outras fontes" of the same answer. The page owns
+  `activeSource`; a new answer auto-selects its first source, a citation chip or a source row selects
+  another, and opening/starting a conversation resets it.
+- Responsive: 3 columns >= 1120 px, rail + center >= 880 px, single column below with the rail in a
+  native `<dialog>` drawer (menu button, "Fechar painel", Esc, backdrop; closes after a choice). Below
+  1120 px each answer's inline sources panel replaces the inspector.
+- Assistant message renders tokens as they arrive (Markdown). A stopped answer is kept in history
+  as-is and shows "Resposta interrompida.".
+- Each assistant message has its own sources: law, article, path, score (`similaridade 0,842`, or
+  "busca textual" when `score === 0`), expandable article text, link to Planalto. Citations
+  `[CDC, art. 49]` render as chips without brackets that select the matching source.
 - Small muted line "Busca: {standalone_question}" under follow-up answers (from the `meta` event) —
   useful to see what condensing did.
-- "Nova conversa" button: clears messages and generates a new `conversation_id` (`crypto.randomUUID()`).
+- Theme: light/dark tokens in `styles.css` (`data-theme` on `<html>`), `lib/theme.ts` and an inline
+  init script in `<head>` so there is no flash; the choice is stored in `localStorage["leirag-theme"]`;
+  with no stored choice the OS preference is followed.
 - Conversation state lives in React state and, since task 9.8, in this browser's `localStorage`
   (`lib/conversations.ts`, the only module touching it): key `lei-rag:conversations:v1` (newest first,
   capped at 50, oldest dropped when storage is full) and `lei-rag:active-conversation:v1`. A reload
-  reopens the active conversation; a "Conversas (N)" button lists saved conversations to reopen or
-  delete. Storage is read after mount (never during SSR) and written only after a question was sent,
-  so opening a conversation never changes its date. Each stored conversation also keeps the rolling
-  summary state of task 9.9. Nothing is stored on the server.
+  reopens the active conversation; the rail lists saved conversations to reopen or delete (deleting the
+  active one starts a new conversation). Storage is read after mount (never during SSR) and written
+  only after a question was sent, so opening a conversation never changes its date. Each stored
+  conversation also keeps the rolling summary state of task 9.9. Nothing is stored on the server.
 - Footer disclaimer: "Respostas informativas; não substituem orientação jurídica."
-- Law filter: a "Leis:" row of checkboxes above the composer, loaded from `GET /api/laws` on mount.
-  All laws start checked; a proper subset sends exactly those slugs in `laws[]` with every ask. When
-  every law is checked the payload is `laws: []`, which the API treats as no filter and keeps the
-  unfiltered retrieval path. The last checked box cannot be unchecked, so the UI never produces an
-  ambiguous empty selection. A failed `GET /api/laws` leaves the filter off and offers a retry.
+- Law filter: the "Leis" checklist in the rail (`law-list.tsx`) with "N trechos indexados" counts,
+  loaded from `GET /api/laws` on mount. All laws start checked; a proper subset sends exactly those
+  slugs in `laws[]` with every ask. When every law is checked the payload is `laws: []`, which the API
+  treats as no filter and keeps the unfiltered retrieval path. The last checked law cannot be
+  unchecked, so the UI never produces an ambiguous empty selection. A failed `GET /api/laws` leaves the
+  filter off and offers a retry. The selection is not persisted.
 
 Data flow:
 - The browser calls the Go API **directly**: `fetch(`${import.meta.env.VITE_API_URL}/api/ask`, …)`.
@@ -868,7 +884,8 @@ Sources and citations (`src/lib/lawref.ts`, `src/lib/citations.ts`, phase 6.4):
   law + article and turns a matching `[LAW, art. N]` into an in-page link. Clicking it opens the panel,
   expands and scrolls to that source and highlights it. Unmatched citations stay plain text.
 
-Styling: keep minimal (Tailwind or plain CSS). No component library needed.
+Styling: Tailwind CSS 4 with the design tokens in `styles.css` (no `dark:` variants, no component
+library, inline SVG icons in `components/icons.tsx`).
 
 ---
 
@@ -1491,23 +1508,25 @@ config and default to off, so the default `/api/ask` behavior and eval baseline 
 Full spec: `docs/design/OPTION_B_WORKSPACE_PLAN.md` (read §1.4 first: the W0 audit found the task 9.8
 browser store, which is reused as-is). Frontend only; no new dependency, route or API change.
 
-- [ ] **10.1 Theme foundation** (W1). Tokens for both themes, `lib/theme.ts`, `icons.tsx`,
+- [x] **10.1 Theme foundation** (W1). Tokens for both themes, `lib/theme.ts`, `icons.tsx`,
   `theme-toggle.tsx`, no-flash init script. *Verify:* `tsc`/`build` exit 0; toggle persists across
   reload with no flash; OS preference on first visit; console clean.
-- [ ] **10.2 Workspace shell and header** (W2). 3-column grid, header with title/subtitle/scope/theme
+- [x] **10.2 Workspace shell and header** (W2). 3-column grid, header with title/subtitle/scope/theme
   toggle. *Verify:* 1440/1000/800 px → 3/2/1 columns, no page scrollbar.
-- [ ] **10.3 Law list in the rail** (W3). `law-list.tsx` replaces `law-filter.tsx`; counts, locked
+- [x] **10.3 Law list in the rail** (W3). `law-list.tsx` replaces `law-filter.tsx`; counts, locked
   last law. *Verify:* only CDC → `laws:["cdc"]`, CDC-only sources, scope "1 de N".
-- [ ] **10.4 Thread, empty state, composer, bubbles** (W4). *Verify:* streaming, Enter/Shift+Enter,
+- [x] **10.4 Thread, empty state, composer, bubbles** (W4). *Verify:* streaming, Enter/Shift+Enter,
   auto-grow, stop keeps partial text, "Busca:" line, header title.
-- [ ] **10.5 Citation chips and inline sources** (W5). *Verify:* chips without brackets open and
+- [x] **10.5 Citation chips and inline sources** (W5). *Verify:* chips without brackets open and
   highlight the source; "busca textual" for `score === 0`.
-- [ ] **10.6 Source inspector** (W6). *Verify:* ≥ 1120 px inspector follows chips and "Outras fontes";
+- [x] **10.6 Source inspector** (W6). *Verify:* ≥ 1120 px inspector follows chips and "Outras fontes";
   below it the inline panel is used.
-- [ ] **10.7 Conversation rail, drawer, responsive polish** (W7). Rail lists the existing store
+- [x] **10.7 Conversation rail, drawer, responsive polish** (W7). Rail lists the existing store
   (open/delete); `<dialog>` drawer below 880 px. *Verify:* design plan §1.4 A7 and drawer checks.
-- [ ] **10.8 Docs, accessibility and final pass** (W8). PLAN §9 rewritten for the workspace UI.
+- [x] **10.8 Docs, accessibility and final pass** (W8). PLAN §9 rewritten for the workspace UI.
   *Verify:* design plan §9 behavior matrix with the real API; console clean; CORS preflight unchanged.
+  *Verified 2026-11-30* in the browser against the real API and database (details in `BACKLOG.md`,
+  P10.8). **Phase 10 is complete.**
 
 ### Later / optional (not scheduled)
 - Cross-encoder reranking (needs a reranker endpoint or a local runtime outside PLAN §2).

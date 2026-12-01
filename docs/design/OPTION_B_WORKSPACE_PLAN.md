@@ -1,6 +1,6 @@
 # Workspace UI (Option B) — implementation plan
 
-Status: **in progress** — W0 done 2026-11-30, see §1.4 (overrides the persistence parts below)
+Status: **done** 2026-11-30 (PLAN Phase 10, tasks 10.1–10.8); §1.4 records the W0 amendments
 Target: `frontend/` (TanStack Start, React 19, Tailwind CSS 4)
 Reference design: [`chat-options.html`](./chat-options.html) — open it and select **B · Workspace**
 Author: design exploration session, 2026-11-30
