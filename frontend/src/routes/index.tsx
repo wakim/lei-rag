@@ -6,6 +6,7 @@ import { ChatThread } from '../components/chat-thread'
 import { Composer } from '../components/composer'
 import { ConversationList } from '../components/conversation-list'
 import { ConversationRail } from '../components/conversation-rail'
+import { SourceInspector } from '../components/source-inspector'
 import { ThemeToggle } from '../components/theme-toggle'
 import { ask, AskError } from '../lib/ask'
 import { historyWindow, type ChatMessage } from '../lib/chat'
@@ -45,6 +46,10 @@ function Home() {
   // Set when a question is sent, so opening or restoring a conversation never
   // rewrites it (and never bumps its date).
   const dirtyRef = useRef(false)
+  // Source shown in the inspector (task 10.6): which answer owns it and its number.
+  const [activeSource, setActiveSource] = useState<{ messageId: string; n: number } | null>(
+    null,
+  )
 
   const abortRef = useRef<AbortController | null>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
@@ -147,6 +152,7 @@ function Home() {
     }
 
     setInput('')
+    setActiveSource(null) // let the new answer's first source take over
     stickToBottomRef.current = true
     dirtyRef.current = true
     setMessages((current) => [...current, userMessage, assistantMessage])
@@ -175,11 +181,16 @@ function Home() {
               standaloneQuestion: meta.standalone_question,
             }))
           },
-          onSources: (sources) =>
+          onSources: (sources) => {
             patchMessage(assistantId, (message) => ({
               ...message,
               sources,
-            })),
+            }))
+            if (sources.length > 0) {
+              // Never override a source the user already picked.
+              setActiveSource((current) => current ?? { messageId: assistantId, n: sources[0].n })
+            }
+          },
           onToken: (text) =>
             patchMessage(assistantId, (message) => ({
               ...message,
@@ -238,6 +249,7 @@ function Home() {
     setConversationId(crypto.randomUUID())
     setSummary('')
     setSummarizedCount(0)
+    setActiveSource(null)
     stickToBottomRef.current = true
     textareaRef.current?.focus()
   }
@@ -248,6 +260,7 @@ function Home() {
     setMessages(restoreMessages(conversation.messages))
     setSummary(conversation.summary ?? '')
     setSummarizedCount(conversation.summarizedCount ?? 0)
+    setActiveSource(null)
     stickToBottomRef.current = true
   }
 
@@ -277,6 +290,10 @@ function Home() {
     textareaRef.current?.focus()
   }
 
+  function handleActivateSource(messageId: string, n: number) {
+    setActiveSource({ messageId, n })
+  }
+
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault()
@@ -300,6 +317,11 @@ function Home() {
 
   const title = messages.length > 0 ? conversationTitle(messages) : 'Nova consulta'
   const userTurns = messages.filter((message) => message.role === 'user').length
+
+  const activeMessage = activeSource
+    ? (messages.find((message) => message.id === activeSource.messageId) ?? null)
+    : lastAssistantWithSources(messages)
+  const activeN = activeSource?.n ?? activeMessage?.sources?.[0]?.n ?? null
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-canvas text-ink">
@@ -373,6 +395,7 @@ function Home() {
             scrollRef={scrollRef}
             bottomRef={bottomRef}
             onScroll={handleScroll}
+            onActivateSource={handleActivateSource}
           />
 
           <Composer
@@ -388,23 +411,28 @@ function Home() {
           />
         </main>
 
-        <aside
-          aria-label="Fonte ativa"
-          className="inspector scroll-thin flex min-h-0 flex-col gap-3.5 overflow-y-auto border-l border-line bg-surface p-4"
-        >
-          <p className="text-[10px] tracking-[0.13em] text-faint uppercase">Fonte ativa</p>
-          <div className="grid flex-1 place-items-center rounded-lg border border-dashed border-line-strong p-4 text-center">
-            <div>
-              <p className="text-[13px] text-muted">Selecione uma citação para ver o dispositivo.</p>
-              <p className="mt-1 text-[11px] text-faint">
-                Clique em uma citação na resposta ou em uma fonte da lista.
-              </p>
-            </div>
-          </div>
-        </aside>
+        <SourceInspector
+          message={activeMessage}
+          activeN={activeN}
+          onSelect={(n) => {
+            if (activeMessage) {
+              handleActivateSource(activeMessage.id, n)
+            }
+          }}
+        />
       </div>
     </div>
   )
+}
+
+// The newest answer that has sources; the inspector falls back to it when
+// nothing is selected. (Array.prototype.findLast is not in the ES2022 lib.)
+function lastAssistantWithSources(messages: ChatMessage[]): ChatMessage | null {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const message = messages[i]
+    if (message.role === 'assistant' && message.sources?.length) return message
+  }
+  return null
 }
 
 function isAbortError(error: unknown): boolean {

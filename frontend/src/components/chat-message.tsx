@@ -9,13 +9,16 @@ import { SourcesPanel } from './sources-panel'
 interface ChatMessageViewProps {
   message: ChatMessage
   streaming: boolean
+  onActivateSource: (n: number) => void
 }
 
-export function ChatMessageView({ message, streaming }: ChatMessageViewProps) {
+export function ChatMessageView({ message, streaming, onActivateSource }: ChatMessageViewProps) {
   if (message.role === 'user') {
     return <UserMessage message={message} />
   }
-  return <AssistantMessage message={message} streaming={streaming} />
+  return (
+    <AssistantMessage message={message} streaming={streaming} onActivateSource={onActivateSource} />
+  )
 }
 
 function UserMessage({ message }: { message: ChatMessage }) {
@@ -31,11 +34,12 @@ function UserMessage({ message }: { message: ChatMessage }) {
 interface AssistantMessageProps {
   message: ChatMessage
   streaming: boolean
+  onActivateSource: (n: number) => void
 }
 
-// The active source stays local to the message until the source inspector
-// lifts it to the page (PLAN 10.6). Stop lives in the composer.
-function AssistantMessage({ message, streaming }: AssistantMessageProps) {
+// The page owns the inspector selection (task 10.6); this message keeps its own
+// inline panel state for narrow screens. Stop lives in the composer.
+function AssistantMessage({ message, streaming, onActivateSource }: AssistantMessageProps) {
   const sources = message.sources ?? []
   const [sourcesOpen, setSourcesOpen] = useState(false)
   const [expandedSources, setExpandedSources] = useState<number[]>([])
@@ -63,6 +67,7 @@ function AssistantMessage({ message, streaming }: AssistantMessageProps) {
       current.includes(n) ? current : [...current, n],
     )
     setActiveSource(n)
+    onActivateSource(n)
   }
 
   function handleToggleSource(n: number) {
@@ -108,16 +113,18 @@ function AssistantMessage({ message, streaming }: AssistantMessageProps) {
                 {message.error}
               </p>
             ) : null}
-            <SourcesPanel
-              sources={sources}
-              open={sourcesOpen}
-              expanded={expandedSources}
-              active={activeSource}
-              onToggleOpen={() => setSourcesOpen((open) => !open)}
-              onToggleSource={handleToggleSource}
-              onSelectSource={handleCitation}
-              registerSource={registerSource}
-            />
+            <div className="inline-sources">
+              <SourcesPanel
+                sources={sources}
+                open={sourcesOpen}
+                expanded={expandedSources}
+                active={activeSource}
+                onToggleOpen={() => setSourcesOpen((open) => !open)}
+                onToggleSource={handleToggleSource}
+                onSelectSource={handleCitation}
+                registerSource={registerSource}
+              />
+            </div>
           </div>
         ) : null}
         {message.isFollowUp && message.standaloneQuestion ? (

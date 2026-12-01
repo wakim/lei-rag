@@ -10,6 +10,7 @@ interface ChatThreadProps {
   scrollRef: RefObject<HTMLDivElement | null>
   bottomRef: RefObject<HTMLDivElement | null>
   onScroll: () => void
+  onActivateSource: (messageId: string, n: number) => void
 }
 
 // ChatThread is the scrolling message list of the center column. The page owns
@@ -21,6 +22,7 @@ export function ChatThread({
   scrollRef,
   bottomRef,
   onScroll,
+  onActivateSource,
 }: ChatThreadProps) {
   const lastId = messages[messages.length - 1]?.id
   return (
@@ -34,6 +36,7 @@ export function ChatThread({
               key={message.id}
               message={message}
               streaming={streaming && message.id === lastId}
+              onActivateSource={(n) => onActivateSource(message.id, n)}
             />
           ))
         )}
