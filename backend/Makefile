@@ -28,8 +28,9 @@ ARGS ?=
 
 .PHONY: db-up db-down migrate sqlc ingest api eval check images app-up app-down
 
+# Only PostgreSQL: the host-mode flow runs the API with `go run ./cmd/api`.
 db-up:
-	podman compose -f ../compose.yaml up -d --wait
+	podman compose -f ../compose.yaml up -d --wait postgres
 
 # Plain "down" removes containers and networks but keeps the named pgdata volume.
 db-down:
@@ -39,15 +40,17 @@ db-down:
 # .containerignore. The frontend bundles VITE_API_URL at build time.
 images:
 	podman build -t localhost/lei-rag-api:local -f Containerfile .
+	podman build -t localhost/lei-rag-migrate:local -f Containerfile --target migrate .
 	podman build -t localhost/lei-rag-frontend:local -f ../frontend/Containerfile \
 		--build-arg VITE_API_URL=http://localhost:8080 ../frontend
 
-# Start/stop only the application containers; PostgreSQL is managed by db-up/db-down.
+# Start/stop only the application containers. Plain `docker compose up` / `podman
+# compose up` starts PostgreSQL too, and both build missing images automatically.
 app-up:
-	podman compose -f ../compose.yaml --profile app up -d --wait api frontend
+	podman compose -f ../compose.yaml up -d --wait api frontend
 
 app-down:
-	podman compose -f ../compose.yaml --profile app rm -s -f api frontend
+	podman compose -f ../compose.yaml rm -s -f api frontend migrate
 
 migrate:
 	go tool goose -dir migrations postgres "$$DATABASE_URL" up

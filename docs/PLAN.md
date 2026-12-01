@@ -1502,6 +1502,9 @@ config and default to off, so the default `/api/ask` behavior and eval baseline 
 - [x] **9.11 Ingest deletion guard.** `ingest` aborts a law whose sync would delete more than
   `--max-delete-ratio` of its stored chunks.
 - [x] **9.12 Container images.** Containerfiles for the API and frontend and Compose services.
+  `docker compose up` starts everything: missing images are built by Compose, a one-shot `migrate`
+  service applies goose before the API starts, and `make db-up` targets PostgreSQL only. Ingest
+  stays a host step.
 
 ### Phase 10 — Workspace UI (approved 2026-11-30)
 
@@ -1578,7 +1581,7 @@ implementations, `httptest` cases, frontend test runners, `go test`, or Makefile
 | Fixed `MIN_SCORE` too strict or too loose | Keep it loose as a pre-filter; the LLM's fixed not-found sentence is the second layer, both measured by eval |
 | Good retrieval, bad answer goes unnoticed | Eval answer mode measures citation validity/recall separately from Hit@k |
 | Container runtime | Podman with `compose.yaml`; Docker-specific commands and filenames are legacy |
-| Application images (9.12) | `backend/Containerfile` (golang:1.27 build → `gcr.io/distroless/static-debian12:nonroot`, copies `data/laws.yaml`) and `frontend/Containerfile` (`node:26.13.1-slim`, `VITE_API_URL` build arg, served by `vite preview` because TanStack Start builds a fetch handler, not a Node server). Built with `make images` (`podman build` honors `.containerignore`; the Docker Compose provider would not). Compose services `api`/`frontend` use profile `app` and prebuilt `localhost/...:local` images, so `make db-up` still starts only PostgreSQL; `make app-up`/`app-down`. Migrations stay a host step (`make migrate`). |
+| Application images (9.12) | `backend/Containerfile` (golang:1.27 build → `gcr.io/distroless/static-debian12:nonroot`, copies `data/laws.yaml`) and `frontend/Containerfile` (`node:26.13.1-slim`, `VITE_API_URL` build arg, served by `vite preview` because TanStack Start builds a fetch handler, not a Node server). `backend/Containerfile` also has a `migrate` target (goose + `migrations/`), run by the one-shot Compose service `migrate`. All services start with plain `docker compose up`/`podman compose up`, which builds missing images automatically; `make images` builds them ahead of time with `podman build` (honors `.containerignore`). Migrations also stay a host step for host-mode development (`make migrate`). |
 | CF ADCT corpus | Keep ADCT articles in the CF law with `-ADCT` suffixes (`A-ADCT` when the source article also has an intrinsic suffix); the main body still ends at Art. 250 |
 | Current `sources` contract | Seven legacy fields; `match` and nullable scores require an explicit later contract revision |
 | Chunk content hash | SHA-256 over length-prefixed `embed_text`, `model` and `dims`, matching the persisted hashes |

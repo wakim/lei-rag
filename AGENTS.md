@@ -54,18 +54,22 @@ further work. Makefile targets, run from `backend/`:
 
 | Target | Raw command (run from `backend/`) |
 |---|---|
-| `make db-up` | `podman compose -f ../compose.yaml up -d --wait` |
+| `make db-up` | `podman compose -f ../compose.yaml up -d --wait postgres` |
 | `make db-down` | `podman compose -f ../compose.yaml down` (keeps the volume) |
 | `make migrate` | `go tool goose -dir migrations postgres "$DATABASE_URL" up` |
 | `make sqlc` | `go tool sqlc generate` |
 | `make ingest` | `go run ./cmd/ingest` (flags: `--law cdc --dry-run --refetch --max-delete-ratio 0.2`; pass with `ARGS="..."`) |
 | `make api` | `go run ./cmd/api` |
 | `make eval` | `go run ./cmd/eval` (flags: see PLAN §10; `ARGS="..."`) |
-| `make images` | `podman build` of `localhost/lei-rag-api:local` and `localhost/lei-rag-frontend:local` |
-| `make app-up` / `make app-down` | start/remove the `api` + `frontend` containers (Compose profile `app`) |
+| `make images` | `podman build` of `localhost/lei-rag-api:local`, `localhost/lei-rag-migrate:local` and `localhost/lei-rag-frontend:local` |
+| `make app-up` / `make app-down` | start/remove the `api` + `frontend` containers (plus the one-shot `migrate` service) |
 | `make check` | `gofmt -l .` (must print nothing) + `go vet ./...` + `go build ./...` |
 
 Frontend (from `frontend/`): `npm install`, `npm run dev`, `npm run build`.
+
+Without `make`, `docker compose up` (or `podman compose up`) from the repo root builds any missing
+images, applies the goose migrations through the one-shot `migrate` service, then starts PostgreSQL,
+the API and the frontend (`http://localhost:3000`). Ingest remains a host step (`make ingest`).
 
 ### Windows notes
 The dev machine is Windows 11 (PowerShell + Git Bash, Podman Desktop).

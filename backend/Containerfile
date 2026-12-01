@@ -7,7 +7,7 @@ RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/api ./cmd/api
 
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM gcr.io/distroless/static-debian12:nonroot AS api
 WORKDIR /app
 COPY --from=build /out/api /app/api
 COPY data/laws.yaml /app/data/laws.yaml
@@ -15,3 +15,20 @@ ENV API_ADDR=:8080 LAWS_FILE=data/laws.yaml
 EXPOSE 8080
 USER nonroot
 ENTRYPOINT ["/app/api"]
+
+# One-shot migration image used by the Compose service "migrate": goose plus the
+# SQL files. The database URL is passed as the service command, e.g.
+#   goose -dir /app/migrations postgres postgres://... up
+FROM golang:1.27 AS migrate-build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/goose github.com/pressly/goose/v3/cmd/goose
+
+FROM gcr.io/distroless/static-debian12:nonroot AS migrate
+WORKDIR /app
+COPY --from=migrate-build /out/goose /app/goose
+COPY migrations /app/migrations
+USER nonroot
+ENTRYPOINT ["/app/goose"]
+CMD ["-h"]

@@ -16,12 +16,35 @@ services:
       timeout: 5s
       retries: 10
 
-  # Application images (task 9.12). They use the "app" profile, so `make db-up`
-  # still starts only PostgreSQL. Build the images with `podman build` (which
-  # honors .containerignore) through `make images`, apply migrations from the
-  # host (`make migrate`), then start them with `make app-up`.
+  # One-shot goose runner (task 9.12): `docker compose up` applies the migrations
+  # before the API starts. The host-mode development flow still uses `make migrate`.
+  # Ingest stays a host step: it fetches Planalto and calls the embedding provider.
+  migrate:
+    build:
+      context: ./backend
+      dockerfile: Containerfile
+      target: migrate
+    image: localhost/lei-rag-migrate:local
+    pull_policy: never
+    command:
+      [
+        "-dir",
+        "/app/migrations",
+        "postgres",
+        "postgres://rag:rag@postgres:5432/rag?sslmode=disable",
+        "up",
+      ]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # `docker compose up` builds the images when they are missing; `make images`
+  # builds them ahead of time. VITE_API_URL is bundled into the frontend at build
+  # time, so it can be overridden for another host.
   api:
-    profiles: ["app"]
+    build:
+      context: ./backend
+      dockerfile: Containerfile
     image: localhost/lei-rag-api:local
     pull_policy: never
     env_file:
@@ -36,9 +59,15 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
 
   frontend:
-    profiles: ["app"]
+    build:
+      context: ./frontend
+      dockerfile: Containerfile
+      args:
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:8080}
     image: localhost/lei-rag-frontend:local
     pull_policy: never
     ports:

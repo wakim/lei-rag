@@ -77,6 +77,20 @@ Other targets (from `backend/`): `make check` (gofmt, vet, build), `make eval`, 
 `make app-up` / `make app-down` (API and frontend containers). Without `make`, the raw commands are
 listed in [`AGENTS.md`](AGENTS.md).
 
+### Everything in containers
+
+With Podman or Docker plus Compose, no make is needed:
+
+```bash
+cp .env.example .env       # fill in OPENCODE_API_KEY
+docker compose up          # or docker-compose up
+```
+
+Compose builds any missing image, runs the goose migrations once, then starts PostgreSQL, the API
+(`http://localhost:8080`) and the frontend (`http://localhost:3000`). Ingest is still a deliberate
+host step — run `make ingest` in `backend/` once so there is text to answer from. `docker compose
+down` stops everything and keeps the database volume.
+
 ## Documentation
 
 - [`docs/PLAN.md`](docs/PLAN.md) — design, schema, API contract and the phased roadmap.
