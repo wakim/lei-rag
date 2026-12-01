@@ -12,10 +12,10 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 9 (later/optional items, approved 2026-11-30)
-- **PLAN checklist:** Phases 1–8 complete (41/41); Phase 9 in progress
-- **Next task:** see Phase 9 below
-- **In progress:** Phase 9 on `phase-9/later-optional`
+- **Current phase:** Phase 9 complete (later/optional items approved 2026-11-30)
+- **PLAN checklist:** 53 complete, 0 open (Phases 1–8: 41; Phase 9: 12)
+- **Next task:** none; unscheduled items remain under PLAN §13 "Later / optional"
+- **In progress:** None (`phase-9/later-optional`, not merged)
 - **Blocked:** None
 - **Branch:** `phase-8/law-filter-ui` (created from `main` at `b776047`; merged to `main` by fast-forward)
 - **Container runtime:** Podman 6.1.4
@@ -199,13 +199,13 @@ and the local `.env` still pins 0.35). Logs live in the session scratchpad.
 
 | ID | Status | Work item |
 |---|---|---|
-| O.1 | Pending | LLM or cross-encoder reranking |
-| O.2 | Pending | Server-side conversation storage |
-| O.3 | Pending | Summarization for older conversation turns |
-| O.4 | Pending | Neighbor-article context expansion |
-| O.5 | Pending | More laws through Senado APIs and scheduled ingestion |
-| O.6 | Pending | Rate limiting |
-| O.7 | Pending | Container images for the API and frontend |
+| O.1 | Done (LLM, P9.7) / Pending (cross-encoder) | LLM or cross-encoder reranking |
+| O.2 | Done in the browser (P9.8) / Pending (server tables) | Server-side conversation storage |
+| O.3 | Done (P9.9) | Summarization for older conversation turns |
+| O.4 | Done (P9.6) | Neighbor-article context expansion |
+| O.5 | Pending (deletion guard done, P9.11) | More laws through Senado APIs and scheduled ingestion |
+| O.6 | Done (P9.10) | Rate limiting |
+| O.7 | Done (P9.12) | Container images for the API and frontend |
 
 ---
 
