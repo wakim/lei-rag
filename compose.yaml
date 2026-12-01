@@ -45,6 +45,7 @@ services:
     build:
       context: ./backend
       dockerfile: Containerfile
+      target: api
     image: localhost/lei-rag-api:local
     pull_policy: never
     env_file:

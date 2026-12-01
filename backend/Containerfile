@@ -1,20 +1,16 @@
-# API image (task 9.12). Build context: backend/.
-# Migrations are not run here: apply them from the host with `make migrate`.
+# Build context: backend/. Two images come from this file:
+#   api     (default/last stage) — the HTTP API, built with `--target api`
+#   migrate — goose plus the SQL files, built with `--target migrate`
+# The api stage is last on purpose: a plain `podman build` must produce the API,
+# not goose. `make images` and compose pass the target explicitly as well.
+# Migrations are not run by the API image: apply them with `make migrate` or the
+# one-shot Compose service "migrate".
 FROM docker.io/library/golang:1.27 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/api ./cmd/api
-
-FROM gcr.io/distroless/static-debian12:nonroot AS api
-WORKDIR /app
-COPY --from=build /out/api /app/api
-COPY data/laws.yaml /app/data/laws.yaml
-ENV API_ADDR=:8080 LAWS_FILE=data/laws.yaml
-EXPOSE 8080
-USER nonroot
-ENTRYPOINT ["/app/api"]
 
 # One-shot migration image used by the Compose service "migrate": goose plus the
 # SQL files. The database URL is passed as the service command, e.g.
@@ -32,3 +28,12 @@ COPY migrations /app/migrations
 USER nonroot
 ENTRYPOINT ["/app/goose"]
 CMD ["-h"]
+
+FROM gcr.io/distroless/static-debian12:nonroot AS api
+WORKDIR /app
+COPY --from=build /out/api /app/api
+COPY data/laws.yaml /app/data/laws.yaml
+ENV API_ADDR=:8080 LAWS_FILE=data/laws.yaml
+EXPOSE 8080
+USER nonroot
+ENTRYPOINT ["/app/api"]

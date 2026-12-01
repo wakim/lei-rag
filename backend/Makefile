@@ -39,7 +39,7 @@ db-down:
 # Container images for the API and frontend (task 9.12). podman build honors
 # .containerignore. The frontend bundles VITE_API_URL at build time.
 images:
-	podman build -t localhost/lei-rag-api:local -f Containerfile .
+	podman build -t localhost/lei-rag-api:local -f Containerfile --target api .
 	podman build -t localhost/lei-rag-migrate:local -f Containerfile --target migrate .
 	podman build -t localhost/lei-rag-frontend:local -f ../frontend/Containerfile \
 		--build-arg VITE_API_URL=http://localhost:8080 ../frontend
