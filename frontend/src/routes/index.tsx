@@ -4,6 +4,7 @@ import type { FormEvent, KeyboardEvent } from 'react'
 
 import { ChatMessageView } from '../components/chat-message'
 import { ConversationList } from '../components/conversation-list'
+import { ConversationRail } from '../components/conversation-rail'
 import { LawFilter } from '../components/law-filter'
 import { ThemeToggle } from '../components/theme-toggle'
 import { ask, AskError } from '../lib/ask'
@@ -18,6 +19,7 @@ import {
   saveConversation,
 } from '../lib/conversations'
 import type { StoredConversation } from '../lib/conversations'
+import { countUniqueSources, plural } from '../lib/format'
 import { fetchLaws, lawFilterPayload } from '../lib/laws'
 import type { LawFilterStatus, LawSummary } from '../lib/laws'
 
@@ -293,100 +295,141 @@ function Home() {
 
   const lastMessage = messages[messages.length - 1]
 
+  const title = messages.length > 0 ? conversationTitle(messages) : 'Nova consulta'
+  const userTurns = messages.filter((message) => message.role === 'user').length
+
   return (
-    <div className="flex h-dvh flex-col bg-stone-50 text-stone-900">
-      <header className="border-b border-stone-200 bg-white">
-        <div className="mx-auto flex w-full max-w-3xl items-center justify-between gap-4 px-4 py-3">
-          <div>
-            <h1 className="font-serif text-xl font-semibold">Lei RAG</h1>
-            <p className="text-xs text-stone-500">Consulta de leis federais brasileiras</p>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setShowConversations((current) => !current)}
-              aria-expanded={showConversations}
-              className="rounded-lg border border-stone-300 px-3 py-1.5 text-sm font-medium text-stone-700 transition-colors hover:bg-stone-100"
-            >
-              Conversas ({conversations.length})
-            </button>
-            <button
-              type="button"
-              onClick={handleNewConversation}
-              disabled={messages.length === 0 && !streaming}
-              className="rounded-lg border border-stone-300 px-3 py-1.5 text-sm font-medium text-stone-700 transition-colors hover:bg-stone-100 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              Nova conversa
-            </button>
-            <ThemeToggle />
-          </div>
-        </div>
-      </header>
-      {showConversations ? (
-        <ConversationList
-          conversations={conversations}
-          activeId={conversationId}
-          disabled={streaming}
-          onOpen={handleOpenConversation}
-          onDelete={handleDeleteConversation}
-        />
-      ) : null}
-
-      <main
-        ref={scrollRef}
-        onScroll={handleScroll}
-        className="min-h-0 flex-1 overflow-y-auto"
-      >
-        <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col gap-5 px-4 py-6">
-          {messages.length === 0 ? (
-            <EmptyState />
-          ) : (
-            messages.map((message) => (
-              <ChatMessageView
-                key={message.id}
-                message={message}
-                streaming={streaming && message.id === lastMessage?.id}
-                onStop={handleStop}
-              />
-            ))
-          )}
-          <div ref={bottomRef} />
-        </div>
-      </main>
-
-      <footer className="border-t border-stone-200 bg-white">
-        <div className="mx-auto w-full max-w-3xl px-4 py-3">
-          <LawFilter
-            laws={laws}
-            selected={selectedLaws}
-            status={lawsStatus}
-            onToggle={handleToggleLaw}
-            onRetry={handleRetryLaws}
+    <div className="flex h-dvh flex-col overflow-hidden bg-canvas text-ink">
+      <div className="workspace-grid min-h-0 flex-1">
+        <aside className="rail-desktop scroll-thin min-h-0 overflow-y-auto border-r border-line bg-rail">
+          <ConversationRail
+            hasMessages={messages.length > 0}
+            streaming={streaming}
+            onNewConversation={handleNewConversation}
           />
-          <form onSubmit={handleSubmit} className="flex items-end gap-2">
-            <textarea
-              ref={textareaRef}
-              value={input}
-              onChange={(event) => setInput(event.target.value)}
-              onKeyDown={handleKeyDown}
-              rows={1}
-              aria-label="Sua pergunta"
-              placeholder="Pergunte sobre as leis…"
-              className="max-h-40 min-h-11 flex-1 resize-none rounded-xl border border-stone-300 bg-white px-3 py-2.5 text-sm leading-6 outline-none transition-colors placeholder:text-stone-400 focus:border-stone-500 focus:ring-2 focus:ring-stone-200"
+        </aside>
+
+        <main className="flex min-h-0 min-w-0 flex-col bg-canvas">
+          <header className="flex shrink-0 items-center justify-between gap-4 border-b border-line bg-surface px-[26px] py-3">
+            <div className="min-w-0">
+              <p className="max-w-[52vw] truncate text-[13.5px] font-semibold text-ink" title={title}>
+                {title}
+              </p>
+              {messages.length > 0 ? (
+                <p className="mt-0.5 text-[11px] text-faint max-[560px]:hidden">
+                  {plural(userTurns, 'pergunta', 'perguntas')} ·{' '}
+                  {plural(countUniqueSources(messages), 'fonte', 'fontes')}
+                </p>
+              ) : null}
+            </div>
+            <div className="flex shrink-0 items-center gap-3.5 text-[11.5px] text-muted">
+              {lawsStatus === 'ready' && laws.length > 0 ? (
+                <span className="max-[560px]:hidden">
+                  <span className="mr-1.5 inline-block size-[5px] rounded-full bg-accent align-[1px]" />
+                  {selectedLaws.size} de {laws.length} leis
+                </span>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => setShowConversations((current) => !current)}
+                aria-expanded={showConversations}
+                className="focus-ring rounded-[7px] border border-line-strong px-2.5 py-1 text-[12px] font-medium text-muted transition-colors duration-150 hover:text-ink"
+              >
+                Conversas ({conversations.length})
+              </button>
+              <button
+                type="button"
+                onClick={handleNewConversation}
+                disabled={messages.length === 0 && !streaming}
+                className="focus-ring rounded-[7px] border border-line-strong px-2.5 py-1 text-[12px] font-medium text-muted transition-colors duration-150 hover:text-ink disabled:cursor-not-allowed disabled:opacity-40 min-[880px]:hidden"
+              >
+                Nova consulta
+              </button>
+              <ThemeToggle />
+            </div>
+          </header>
+          {showConversations ? (
+            <ConversationList
+              conversations={conversations}
+              activeId={conversationId}
+              disabled={streaming}
+              onOpen={handleOpenConversation}
+              onDelete={handleDeleteConversation}
             />
-            <button
-              type="submit"
-              disabled={!input.trim() || streaming}
-              className="shrink-0 rounded-xl bg-stone-900 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-stone-700 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              Enviar
-            </button>
-          </form>
-          <p className="mt-2 text-center text-xs text-stone-500">
-            Respostas informativas; não substituem orientação jurídica.
-          </p>
-        </div>
-      </footer>
+          ) : null}
+
+          <div
+            ref={scrollRef}
+            onScroll={handleScroll}
+            className="scroll-thin min-h-0 flex-1 overflow-y-auto"
+          >
+            <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col gap-5 px-4 py-6">
+              {messages.length === 0 ? (
+                <EmptyState />
+              ) : (
+                messages.map((message) => (
+                  <ChatMessageView
+                    key={message.id}
+                    message={message}
+                    streaming={streaming && message.id === lastMessage?.id}
+                    onStop={handleStop}
+                  />
+                ))
+              )}
+              <div ref={bottomRef} />
+            </div>
+          </div>
+
+          <footer className="shrink-0 border-t border-stone-200 bg-white">
+            <div className="mx-auto w-full max-w-3xl px-4 py-3">
+              <LawFilter
+                laws={laws}
+                selected={selectedLaws}
+                status={lawsStatus}
+                onToggle={handleToggleLaw}
+                onRetry={handleRetryLaws}
+              />
+              <form onSubmit={handleSubmit} className="flex items-end gap-2">
+                <textarea
+                  ref={textareaRef}
+                  value={input}
+                  onChange={(event) => setInput(event.target.value)}
+                  onKeyDown={handleKeyDown}
+                  rows={1}
+                  aria-label="Sua pergunta"
+                  placeholder="Pergunte sobre as leis…"
+                  className="max-h-40 min-h-11 flex-1 resize-none rounded-xl border border-stone-300 bg-white px-3 py-2.5 text-sm leading-6 outline-none transition-colors placeholder:text-stone-400 focus:border-stone-500 focus:ring-2 focus:ring-stone-200"
+                />
+                <button
+                  type="submit"
+                  disabled={!input.trim() || streaming}
+                  className="shrink-0 rounded-xl bg-stone-900 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-stone-700 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Enviar
+                </button>
+              </form>
+              <p className="mt-2 text-center text-xs text-stone-500">
+                Respostas informativas; não substituem orientação jurídica.
+              </p>
+            </div>
+          </footer>
+        </main>
+
+        <aside
+          aria-label="Fonte ativa"
+          className="inspector scroll-thin flex min-h-0 flex-col gap-3.5 overflow-y-auto border-l border-line bg-surface p-4"
+        >
+          <p className="text-[10px] tracking-[0.13em] text-faint uppercase">Fonte ativa</p>
+          <div className="grid flex-1 place-items-center rounded-lg border border-dashed border-line-strong p-4 text-center">
+            <div>
+              <p className="text-[13px] text-muted">Selecione uma citação para ver o dispositivo.</p>
+              <p className="mt-1 text-[11px] text-faint">
+                Clique em uma citação na resposta ou em uma fonte da lista.
+              </p>
+            </div>
+          </div>
+        </aside>
+      </div>
     </div>
   )
 }
