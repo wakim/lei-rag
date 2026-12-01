@@ -553,6 +553,18 @@ results; a neighbor must share its anchor's `path` (no chapter or CF/ADCT crossi
 enabled (shape unchanged). Neighbors carry internal `match=neighbor` and `score: 0`, sit after the
 ranked list (rank metrics unchanged) and count as retrieved for the citation post-check.
 
+### LLM reranking (task 9.7, opt-in)
+
+`RERANK_CANDIDATES` (default 0 = off): RRF keeps `max(TOP_K, RERANK_CANDIDATES)` candidates, then
+`rag.LLMReranker` sends one non-streaming `Complete` call (CONDENSE_MODEL, temperature 0, own session
+id) with the question and each candidate truncated to 600 characters, asking for a JSON array of
+candidate numbers by relevance. Omitted numbers keep their RRF order after the ranked ones; a failure
+or `RERANK_TIMEOUT_SECONDS` (45) timeout logs a warning and keeps the plain RRF list. The list is then
+cut to `TOP_K`; direct article hits still go first; `MIN_SCORE` still filters before fusion. The
+best-vector guarantee applies to the pool, and the reranker may move it below `TOP_K`. `score` stays
+the vector cosine. `/api/search` stays embedding-only: it uses a copy of the retriever without the
+reranker. Cross-encoders remain out of scope.
+
 ### Not-found handling (two layers)
 - **Before chat/generation:** if there are no direct article hits and the best *vector* cosine score
   < `MIN_SCORE`, answer "not found" without calling the chat model. RRF scores are ranks, not similarities,
@@ -955,6 +967,9 @@ has the default below. Startup fails with a clear message naming the missing/inv
 | `NEIGHBOR_RADIUS` | `0` | Adjacent articles read around each anchor; 0 disables neighbor expansion (§7) |
 | `NEIGHBOR_ANCHORS` | `2` | How many top results are expanded |
 | `NEIGHBOR_MAX` | `2` | Max chunks appended after `TOP_K` |
+| `RERANK_CANDIDATES` | `0` | RRF candidates reordered by the LLM reranker; 0 disables (§7) |
+| `RERANK_TIMEOUT_SECONDS` | `45` | Rerank call timeout; on timeout the RRF order is kept |
+| `HISTORY_SUMMARY_MAX_CHARS` | `0` | Rolling summary size for older turns; 0 disables (§7, task 9.9) |
 | `RATE_LIMIT_PER_MINUTE` | `0` | Per-client requests/minute on `/api/ask` and `/api/search`; 0 disables (§8) |
 | `RATE_LIMIT_BURST` | `0` | Bucket size; 0 = `RATE_LIMIT_PER_MINUTE` |
 | `TRUSTED_PROXIES` | empty | Comma-separated proxy addresses allowed to set the client IP via forwarding headers; empty trusts none |
@@ -1440,8 +1455,8 @@ config and default to off, so the default `/api/ask` behavior and eval baseline 
   change. *Verify:* `--query` on the §7 ADCT rows; `make eval` unchanged.
 - [x] **9.6 Neighbor expansion (opt-in).** `NEIGHBOR_RADIUS` (default 0) adds adjacent articles of the
   top results through `GetNeighbors`.
-- [ ] **9.7 LLM reranking (opt-in).** `RERANK_ENABLED` (default false) reorders RRF candidates with one
-  non-streaming chat call; fallback to RRF order on failure.
+- [x] **9.7 LLM reranking (opt-in).** `RERANK_CANDIDATES` (default 0 = off) reorders RRF candidates
+  with one non-streaming chat call; fallback to RRF order on failure or timeout.
 - [ ] **9.8 Browser conversation list.** Conversations persisted in `localStorage`, with a list to
   reopen or delete them.
 - [ ] **9.9 Older-turn summarization (opt-in).** `HISTORY_SUMMARY_ENABLED` (default false) folds

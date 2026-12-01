@@ -1109,3 +1109,31 @@ only), appended after `TOP_K`. Otherwise same config as P9.2. Command:
 **Reading:** no measurable gain on this eval (recall was already 24/24); answers cite more articles
 (all valid) and get longer (+59% completion tokens). **Decision:** keep the stage, default off.
 
+---
+
+## 2026-11-30 — P9.7 LLM reranking (12 candidates)
+
+**Change evaluated:** listwise LLM reranker over the top 12 RRF candidates, then cut to `TOP_K=6`
+(`RERANK_CANDIDATES=12`, `RERANK_TIMEOUT_SECONDS=45`, reranker on `CONDENSE_MODEL=hy4-flash`,
+temperature 0). Otherwise same config as P9.2. Command: `RERANK_CANDIDATES=12 go run ./cmd/eval`
+(retrieval only, exit 0, 671 s wall time; zero `rerank failed` warnings).
+
+| Set | n | Hit@1 | Hit@3 | Hit@6 | MRR |
+|---|---:|---:|---:|---:|---:|
+| single-turn (off, P9.5) | 24 | 0.8333 | 1.0000 | 1.0000 | 0.9097 |
+| single-turn (rerank 12) | 24 | **1.0000** | 1.0000 | 1.0000 | **1.0000** |
+| follow-ups (off) | 5 | 0.6000 | 1.0000 | 1.0000 | 0.7667 |
+| follow-ups (rerank 12) | 5 | **1.0000** | 1.0000 | 1.0000 | **1.0000** |
+
+No-answer: 4/4 abstained (the `MIN_SCORE` guard runs before reranking), 0 false positives.
+
+First attempt with a fixed 8 s timeout fell back on every call (`context deadline exceeded`): the
+model reasons before answering. Each rerank call takes roughly 20–30 s, so the timeout became
+configurable (45 s). `--query` examples: "O trabalhador tem direito a férias anuais…" CLT 142, **129**
+→ **129**, 142; "O ECA permite que menores de 14 anos trabalhem…" CLT 428, 405, **ECA 60** →
+**ECA 60** first.
+
+**Reading:** every remaining rank miss is fixed, but on a 29-question set with Hit@3 already at 1.0
+the gain is all at rank 1, and latency rises by ~20 s per question before the first SSE byte.
+**Decision:** keep the stage, default off; worth enabling only with a faster reranking model.
+

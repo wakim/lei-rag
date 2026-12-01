@@ -3,6 +3,7 @@ package rag
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"math"
 	"strings"
 
@@ -25,6 +26,9 @@ type Options struct {
 	// Neighbors optionally appends adjacent articles after the ranked list
 	// (task 9.6); the zero value disables it.
 	Neighbors NeighborConfig
+	// Rerank reorders the fused candidates with the configured Reranker
+	// (task 9.7); it has no effect when no reranker is set.
+	Rerank bool
 }
 
 // Result is one retrieved chunk with the fields needed to cite it and link
@@ -64,6 +68,8 @@ type Retriever struct {
 	retrieveCandidates int
 	rrfK               int
 	neighbors          NeighborConfig
+	reranker           Reranker
+	rerankCandidates   int
 }
 
 // NewRetriever wires an Embedder, a store.Queries and the connection pool into
@@ -131,6 +137,38 @@ func (r *Retriever) SetNeighbors(cfg NeighborConfig) error {
 	}
 	r.neighbors = cfg
 	return nil
+}
+
+// SetReranker enables reranking for Search: the top `candidates` fused results
+// (at least TopK) are reordered by reranker before the TopK cut. A nil
+// reranker or non-positive candidates disables it.
+func (r *Retriever) SetReranker(reranker Reranker, candidates int) {
+	if reranker == nil || candidates <= 0 {
+		r.reranker, r.rerankCandidates = nil, 0
+		return
+	}
+	r.reranker, r.rerankCandidates = reranker, candidates
+}
+
+// fuse merges vector and full-text candidates with RRF and, when requested,
+// reranks a larger RRF pool before cutting to TopK. A rerank failure is
+// logged and the plain RRF list is used, so retrieval never fails because of
+// the extra call. The best-vector guarantee of MergeRRF applies to the pool;
+// the reranker may then move that candidate below TopK.
+func (r *Retriever) fuse(ctx context.Context, question string, vector, fts []Result, rerank bool) []Result {
+	if !rerank || r.reranker == nil {
+		return MergeRRF(vector, fts, r.rrfK, r.topK)
+	}
+	pool := MergeRRF(vector, fts, r.rrfK, max(r.topK, r.rerankCandidates))
+	reranked, err := r.reranker.Rerank(ctx, question, pool)
+	if err != nil {
+		slog.Warn("rerank failed; keeping RRF order", "error", err)
+		return MergeRRF(vector, fts, r.rrfK, r.topK)
+	}
+	if len(reranked) > r.topK {
+		reranked = reranked[:r.topK]
+	}
+	return reranked
 }
 
 // UnknownLawError reports a request law slug that is not in the indexed
@@ -206,7 +244,7 @@ func (r *Retriever) Retrieve(ctx context.Context, question string, opts Options)
 		if len(results) == 0 && len(direct) == 0 {
 			return []Result{}, nil
 		}
-		fused := MergeRRF(results, nil, r.rrfK, r.topK)
+		fused := r.fuse(ctx, question, results, nil, opts.Rerank)
 		return r.expandNeighbors(ctx, mergeDirectHits(direct, fused, r.topK), opts.Neighbors)
 	}
 
@@ -236,7 +274,7 @@ func (r *Retriever) Retrieve(ctx context.Context, question string, opts Options)
 	if len(vectorOutcome.results) == 0 && len(direct) == 0 {
 		return []Result{}, nil
 	}
-	fused := MergeRRF(vectorOutcome.results, ftsOutcome.results, r.rrfK, r.topK)
+	fused := r.fuse(ctx, question, vectorOutcome.results, ftsOutcome.results, opts.Rerank)
 	return r.expandNeighbors(ctx, mergeDirectHits(direct, fused, r.topK), opts.Neighbors)
 }
 
@@ -546,5 +584,6 @@ func (r *Retriever) Search(ctx context.Context, question string, lawIDs []int32)
 		ArticleLookup: true,
 		LawIDs:        lawIDs,
 		Neighbors:     r.neighbors,
+		Rerank:        r.reranker != nil,
 	})
 }

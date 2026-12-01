@@ -90,12 +90,22 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// /api/search stays embedding-only (PLAN §8): it gets a copy of the
+	// retriever taken before the optional reranker (task 9.7) is attached.
+	searchRetriever := *retriever
+	if cfg.RerankCandidates > 0 {
+		reranker, err := rag.NewLLMReranker(streamer, time.Duration(cfg.RerankTimeoutSeconds)*time.Second)
+		if err != nil {
+			return err
+		}
+		retriever.SetReranker(reranker, cfg.RerankCandidates)
+	}
 
 	router, err := httpapi.NewRouter(httpapi.Dependencies{
 		DB:                 pool,
 		Laws:               queries,
 		Ask:                httpapi.NewHandler(retriever, streamer, cfg.HistoryTurns),
-		Search:             retriever,
+		Search:             &searchRetriever,
 		CORSAllowedOrigins: cfg.CORSAllowedOrigins,
 		RateLimitPerMinute: cfg.RateLimitPerMinute,
 		RateLimitBurst:     cfg.RateLimitBurst,

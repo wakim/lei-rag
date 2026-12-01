@@ -32,6 +32,9 @@ const (
 	defaultNeighborRadius        = 0
 	defaultNeighborAnchors       = 2
 	defaultNeighborMax           = 2
+	defaultRerankCandidates      = 0
+	defaultRerankTimeoutSeconds  = 45
+	defaultHistorySummaryChars   = 0
 	defaultRateLimitPerMinute    = 0
 	defaultRateLimitBurst        = 0
 )
@@ -58,6 +61,9 @@ type Config struct {
 	NeighborRadius        int
 	NeighborAnchors       int
 	NeighborMax           int
+	RerankCandidates      int
+	RerankTimeoutSeconds  int
+	HistorySummaryChars   int
 	RateLimitPerMinute    int
 	RateLimitBurst        int
 	TrustedProxies        []string
@@ -114,6 +120,15 @@ func Load() (Config, error) {
 	if cfg.NeighborMax, err = e.integer("NEIGHBOR_MAX", defaultNeighborMax); err != nil {
 		return Config{}, err
 	}
+	if cfg.RerankCandidates, err = e.integer("RERANK_CANDIDATES", defaultRerankCandidates); err != nil {
+		return Config{}, err
+	}
+	if cfg.RerankTimeoutSeconds, err = e.integer("RERANK_TIMEOUT_SECONDS", defaultRerankTimeoutSeconds); err != nil {
+		return Config{}, err
+	}
+	if cfg.HistorySummaryChars, err = e.integer("HISTORY_SUMMARY_MAX_CHARS", defaultHistorySummaryChars); err != nil {
+		return Config{}, err
+	}
 	if cfg.RateLimitPerMinute, err = e.integer("RATE_LIMIT_PER_MINUTE", defaultRateLimitPerMinute); err != nil {
 		return Config{}, err
 	}
@@ -149,6 +164,15 @@ func (c Config) validate() error {
 	}
 	if c.NeighborRadius < 0 || c.NeighborAnchors < 0 || c.NeighborMax < 0 {
 		return fmt.Errorf("NEIGHBOR_RADIUS, NEIGHBOR_ANCHORS and NEIGHBOR_MAX must not be negative")
+	}
+	if c.RerankTimeoutSeconds <= 0 {
+		return fmt.Errorf("RERANK_TIMEOUT_SECONDS must be greater than 0, got %d", c.RerankTimeoutSeconds)
+	}
+	if c.RerankCandidates < 0 {
+		return fmt.Errorf("RERANK_CANDIDATES must not be negative, got %d", c.RerankCandidates)
+	}
+	if c.HistorySummaryChars < 0 || c.HistorySummaryChars > 4000 {
+		return fmt.Errorf("HISTORY_SUMMARY_MAX_CHARS must be between 0 and 4000, got %d", c.HistorySummaryChars)
 	}
 	if c.RateLimitPerMinute < 0 || c.RateLimitBurst < 0 {
 		return fmt.Errorf("RATE_LIMIT_PER_MINUTE and RATE_LIMIT_BURST must not be negative")

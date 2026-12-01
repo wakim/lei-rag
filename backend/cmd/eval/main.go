@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"leirag/internal/config"
 	"leirag/internal/lawref"
@@ -191,6 +192,19 @@ func run(ctx context.Context, opts runOptions) error {
 			Radius: cfg.NeighborRadius, Anchors: cfg.NeighborAnchors, Max: cfg.NeighborMax,
 		},
 	}
+	// Optional LLM reranking (task 9.7): one extra chat call per retrieval.
+	if cfg.RerankCandidates > 0 {
+		rerankStreamer, err := llm.NewOpenCodeChatStreamer(cfg)
+		if err != nil {
+			return err
+		}
+		reranker, err := rag.NewLLMReranker(rerankStreamer, time.Duration(cfg.RerankTimeoutSeconds)*time.Second)
+		if err != nil {
+			return err
+		}
+		retriever.SetReranker(reranker, cfg.RerankCandidates)
+		retrievalOptions.Rerank = true
+	}
 	instructionEnabled := retrievalOptions.Instruction && strings.TrimSpace(cfg.EmbedQueryInstruction) != ""
 	condenseEnabled := !opts.noCondense
 	printRetrievalConfig(cfg, instructionEnabled, retrievalOptions.FTS, retrievalOptions.ArticleLookup, condenseEnabled, lawSlugs)
@@ -306,8 +320,8 @@ func printRetrievalConfig(cfg config.Config, instructionEnabled, ftsEnabled, loo
 	if condenseEnabled {
 		condense = "on"
 	}
-	fmt.Printf("Etapas: instruction=%s, fts=%s, article_lookup=%s, condense=%s, neighbors=raio %d/âncoras %d/máx %d\n",
-		instruction, fts, lookup, condense, cfg.NeighborRadius, cfg.NeighborAnchors, cfg.NeighborMax)
+	fmt.Printf("Etapas: instruction=%s, fts=%s, article_lookup=%s, condense=%s, neighbors=raio %d/âncoras %d/máx %d, rerank_candidates=%d\n",
+		instruction, fts, lookup, condense, cfg.NeighborRadius, cfg.NeighborAnchors, cfg.NeighborMax, cfg.RerankCandidates)
 	fmt.Println()
 }
 
