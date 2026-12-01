@@ -115,6 +115,7 @@ function AssistantMessage({ message, streaming }: AssistantMessageProps) {
               active={activeSource}
               onToggleOpen={() => setSourcesOpen((open) => !open)}
               onToggleSource={handleToggleSource}
+              onSelectSource={handleCitation}
               registerSource={registerSource}
             />
           </div>
