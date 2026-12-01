@@ -1,5 +1,6 @@
 import { HeadContent, Scripts, createRootRoute } from '@tanstack/react-router'
 
+import { THEME_INIT_SCRIPT } from '../lib/theme'
 import appCss from '../styles.css?url'
 
 export const Route = createRootRoute({
@@ -28,8 +29,11 @@ export const Route = createRootRoute({
 
 function RootDocument({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="pt-BR">
+    // The init script sets data-theme before hydration; React must not flag it.
+    <html lang="pt-BR" suppressHydrationWarning>
       <head>
+        {/* Runs before first paint so a stored dark theme never flashes light. */}
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
         <HeadContent />
       </head>
       <body>

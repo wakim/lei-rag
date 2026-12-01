@@ -5,6 +5,7 @@ import type { FormEvent, KeyboardEvent } from 'react'
 import { ChatMessageView } from '../components/chat-message'
 import { ConversationList } from '../components/conversation-list'
 import { LawFilter } from '../components/law-filter'
+import { ThemeToggle } from '../components/theme-toggle'
 import { ask, AskError } from '../lib/ask'
 import { historyWindow, type ChatMessage } from '../lib/chat'
 import {
@@ -317,6 +318,7 @@ function Home() {
             >
               Nova conversa
             </button>
+            <ThemeToggle />
           </div>
         </div>
       </header>
