@@ -10,10 +10,16 @@ export interface AskRequest {
   question: string
   history?: AskHistoryEntry[]
   laws?: string[]
+  // Rolling summary returned by an earlier meta event (task 9.9).
+  history_summary?: string
 }
 
 export interface AskMeta {
   standalone_question: string
+  // Present only when the server folded the first summarized_messages
+  // history messages it received into a new rolling summary.
+  history_summary?: string
+  summarized_messages?: number
 }
 
 export interface AskSource {

@@ -23,6 +23,7 @@ import (
 const (
 	maxQuestionRunes       = 1000
 	maxHistoryContentRunes = 4000
+	maxHistorySummaryRunes = 4000
 	// maxHistoryMessages bounds how many of the most recent history messages
 	// the server reads. Older messages are ignored rather than rejected, so a
 	// long conversation never turns into a 400; TruncateHistory then keeps the
@@ -38,6 +39,9 @@ type askRequest struct {
 	History        []askHistoryEntry `json:"history"`
 	// Laws optionally restricts retrieval to these indexed law slugs.
 	Laws []string `json:"laws"`
+	// HistorySummary is the rolling summary the server returned in an earlier
+	// meta event (task 9.9). It is ignored when summarization is disabled.
+	HistorySummary string `json:"history_summary"`
 }
 
 type askHistoryEntry struct {
@@ -47,6 +51,11 @@ type askHistoryEntry struct {
 
 type metaEvent struct {
 	StandaloneQuestion string `json:"standalone_question"`
+	// HistorySummary and SummarizedMessages are set only when this request
+	// folded its oldest history messages into a new summary (task 9.9): the
+	// client stores the summary and stops sending that many leading messages.
+	HistorySummary     string `json:"history_summary,omitempty"`
+	SummarizedMessages int    `json:"summarized_messages,omitempty"`
 }
 
 type sourceEvent struct {
@@ -85,6 +94,7 @@ type askLog struct {
 	usage              llm.Usage
 	notFound           bool
 	invalidCitations   []string
+	summarizedMessages int
 	started            time.Time
 }
 
@@ -101,6 +111,7 @@ func (l *askLog) attrs() []any {
 		"completion_tokens", l.usage.CompletionTokens,
 		"not_found", l.notFound,
 		"invalid_citations", l.invalidCitations,
+		"summarized_messages", l.summarizedMessages,
 	}
 	if l.usage.Cost != nil {
 		attrs = append(attrs, "cost", *l.usage.Cost)
@@ -125,6 +136,8 @@ type Handler struct {
 	retriever    Searcher
 	streamer     llm.ChatStreamer
 	historyTurns int
+	// summaryMaxRunes enables older-turn summarization when positive (task 9.9).
+	summaryMaxRunes int
 }
 
 // NewHandler wires the retrieval and generation dependencies into an API
@@ -132,6 +145,12 @@ type Handler struct {
 // from request history for condensing and the answer prompt.
 func NewHandler(retriever Searcher, streamer llm.ChatStreamer, historyTurns int) *Handler {
 	return &Handler{retriever: retriever, streamer: streamer, historyTurns: historyTurns}
+}
+
+// EnableSummary turns on older-turn summarization: history messages beyond the
+// HISTORY_TURNS window are folded into a rolling summary of at most maxRunes.
+func (h *Handler) EnableSummary(maxRunes int) {
+	h.summaryMaxRunes = maxRunes
 }
 
 // Ask handles a question with optional conversation history. Validation and
@@ -193,11 +212,34 @@ func (h *Handler) Ask(c *gin.Context) {
 		}
 		truncated = rag.TruncateHistory(history, h.historyTurns)
 	}
+	// Optional rolling summary (task 9.9): messages that fall outside the window
+	// are folded into it; a failed summary call keeps the previous one and
+	// folds nothing, so the client simply sends those messages again.
+	var summary string
+	var meta metaEvent
+	if h.summaryMaxRunes > 0 {
+		summary = strings.TrimSpace(req.HistorySummary)
+		if keep := 2 * h.historyTurns; len(history) > keep {
+			dropped := history[:len(history)-keep]
+			folded, err := rag.SummarizeHistory(ctx, summary, dropped, h.summaryMaxRunes, h.streamer, req.ConversationID)
+			if err != nil {
+				// Only the error is logged, never the conversation text.
+				slog.Warn("history summary failed; keeping the previous summary", "error", err)
+			} else {
+				summary = folded
+				meta.HistorySummary = folded
+				meta.SummarizedMessages = len(dropped)
+				log.summarizedMessages = len(dropped)
+			}
+		}
+	}
+
 	standaloneQuestion := question
 	if len(history) > 0 {
-		standaloneQuestion, _ = rag.Condense(ctx, question, truncated, h.historyTurns, h.streamer, req.ConversationID)
+		standaloneQuestion, _ = rag.CondenseWithSummary(ctx, question, summary, truncated, h.historyTurns, h.streamer, req.ConversationID)
 	}
 	log.standaloneQuestion = standaloneQuestion
+	meta.StandaloneQuestion = standaloneQuestion
 
 	started := time.Now()
 	results, err := h.retriever.Search(ctx, standaloneQuestion, lawIDs)
@@ -207,7 +249,6 @@ func (h *Handler) Ask(c *gin.Context) {
 		return
 	}
 	log.chunkIDs, log.scores = chunkLogFields(results)
-	meta := metaEvent{StandaloneQuestion: standaloneQuestion}
 	if len(results) == 0 {
 		log.status = "not_found"
 		log.notFound = true
@@ -225,7 +266,7 @@ func (h *Handler) Ask(c *gin.Context) {
 		return
 	}
 
-	promptMessages := rag.BuildMessages(question, truncated, results)
+	promptMessages := rag.BuildMessagesWithSummary(question, summary, truncated, results)
 	messages := make([]llm.ChatMessage, len(promptMessages))
 	for i, message := range promptMessages {
 		messages[i] = llm.ChatMessage{Role: message.Role, Content: message.Content}
@@ -297,6 +338,9 @@ func validateAsk(req askRequest) (string, string) {
 	}
 	if utf8.RuneCountInString(question) > maxQuestionRunes {
 		return "", fmt.Sprintf("O campo question deve ter no máximo %d caracteres.", maxQuestionRunes)
+	}
+	if utf8.RuneCountInString(req.HistorySummary) > maxHistorySummaryRunes {
+		return "", fmt.Sprintf("O campo history_summary deve ter no máximo %d caracteres.", maxHistorySummaryRunes)
 	}
 
 	recent := recentHistory(req.History)

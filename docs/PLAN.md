@@ -656,6 +656,17 @@ request; the server is stateless. Reload = new conversation. (Server-side tables
 `conversations`/`messages` are a later option.)
 
 Window: the server truncates to the last `HISTORY_TURNS` pairs regardless of what the client sends.
+
+**Rolling summary (task 9.9, opt-in).** With `HISTORY_SUMMARY_MAX_CHARS` > 0, when the received history
+is longer than the window, `rag.SummarizeHistory` folds the messages that fall outside it into the
+previous summary (one `Complete` call, CONDENSE_MODEL, 30 s timeout; bracketed citations stripped;
+cut to the limit). The summary goes into the condense prompt as a `<resumo>` block before
+`<historico>`, and into the answer prompt as a second system message ("Resumo da conversa anterior
+(apenas contexto da conversa; não é fonte para citações): …"). The server stays stateless: it returns
+the new summary in `meta` (`history_summary`, `summarized_messages` = how many leading history
+messages it folded) and the client sends it back as `history_summary`, dropping those messages from
+later `history`. A failed summary call logs a warning, keeps the previous summary and folds nothing.
+Disabled (default), the field is ignored and the prompts are exactly the ones above.
 Any history length is accepted: the server reads at most the last 40 messages (older ones are ignored
 without validation) and keeps the `HISTORY_TURNS` window. The frontend sends at most the last 20
 non-empty messages, each cut to 4,000 characters, so a long conversation never produces a 400.
@@ -693,7 +704,9 @@ Request:
 }
 ```
 `conversation_id` required (UUID); `history` optional (empty = first turn); `laws` optional (phase 8)
-and restricts retrieval to those slugs. An unknown or empty slug returns JSON 400 before condensing,
+and restricts retrieval to those slugs; `history_summary` optional (≤ 4,000 chars, task 9.9, see §7).
+When summarization folds history, `meta` also carries `history_summary` and `summarized_messages`
+(both omitted otherwise). An unknown or empty slug returns JSON 400 before condensing,
 retrieval or any chat call; `/api/search` applies the same validation.
 
 Response: `Content-Type: text/event-stream`
@@ -1459,7 +1472,7 @@ config and default to off, so the default `/api/ask` behavior and eval baseline 
   with one non-streaming chat call; fallback to RRF order on failure or timeout.
 - [ ] **9.8 Browser conversation list.** Conversations persisted in `localStorage`, with a list to
   reopen or delete them.
-- [ ] **9.9 Older-turn summarization (opt-in).** `HISTORY_SUMMARY_ENABLED` (default false) folds
+- [x] **9.9 Older-turn summarization (opt-in).** `HISTORY_SUMMARY_MAX_CHARS` (default 0 = off) folds
   messages beyond the window into a rolling summary carried by the client.
 - [x] **9.10 Rate limiting (opt-in).** Per-IP token bucket on `/api/ask` and `/api/search`
   (`RATE_LIMIT_PER_MINUTE`, default 0 = off).

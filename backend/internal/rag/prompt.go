@@ -64,8 +64,22 @@ func BuildPrompt(question string, results []Result) Prompt {
 // retrieval context required by the answer path. History is preserved as given;
 // truncation and question condensing are handled separately.
 func BuildMessages(question string, history []Turn, results []Result) []Message {
-	messages := make([]Message, 0, len(history)+2)
+	return BuildMessagesWithSummary(question, "", history, results)
+}
+
+// summaryMessagePrefix introduces the rolling conversation summary (task 9.9)
+// as a second system message. It is conversation context, never a source.
+const summaryMessagePrefix = "Resumo da conversa anterior (apenas contexto da conversa; não é fonte para citações):\n"
+
+// BuildMessagesWithSummary is BuildMessages with an optional rolling summary
+// of turns that left the history window, sent as a second system message
+// before the recent history. An empty summary produces exactly BuildMessages.
+func BuildMessagesWithSummary(question, summary string, history []Turn, results []Result) []Message {
+	messages := make([]Message, 0, len(history)+3)
 	messages = append(messages, Message{Role: "system", Content: messageSystemPrompt})
+	if summary = strings.TrimSpace(summary); summary != "" {
+		messages = append(messages, Message{Role: "system", Content: summaryMessagePrefix + summary})
+	}
 	for _, turn := range history {
 		messages = append(messages, Message{Role: turn.Role, Content: turn.Content})
 	}

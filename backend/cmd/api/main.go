@@ -101,10 +101,15 @@ func run(ctx context.Context) error {
 		retriever.SetReranker(reranker, cfg.RerankCandidates)
 	}
 
+	askHandler := httpapi.NewHandler(retriever, streamer, cfg.HistoryTurns)
+	if cfg.HistorySummaryChars > 0 {
+		askHandler.EnableSummary(cfg.HistorySummaryChars)
+	}
+
 	router, err := httpapi.NewRouter(httpapi.Dependencies{
 		DB:                 pool,
 		Laws:               queries,
-		Ask:                httpapi.NewHandler(retriever, streamer, cfg.HistoryTurns),
+		Ask:                askHandler,
 		Search:             &searchRetriever,
 		CORSAllowedOrigins: cfg.CORSAllowedOrigins,
 		RateLimitPerMinute: cfg.RateLimitPerMinute,

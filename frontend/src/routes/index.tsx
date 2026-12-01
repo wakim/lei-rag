@@ -5,7 +5,7 @@ import type { FormEvent, KeyboardEvent } from 'react'
 import { ChatMessageView } from '../components/chat-message'
 import { LawFilter } from '../components/law-filter'
 import { ask, AskError } from '../lib/ask'
-import { historyFrom, type ChatMessage } from '../lib/chat'
+import { historyWindow, type ChatMessage } from '../lib/chat'
 import { fetchLaws, lawFilterPayload } from '../lib/laws'
 import type { LawFilterStatus, LawSummary } from '../lib/laws'
 
@@ -16,6 +16,10 @@ function Home() {
   const [input, setInput] = useState('')
   const [streaming, setStreaming] = useState(false)
   const [conversationId, setConversationId] = useState(() => crypto.randomUUID())
+  // Rolling summary of older turns and how many non-empty messages it covers
+  // (task 9.9). Both stay empty when the API has summarization disabled.
+  const [summary, setSummary] = useState('')
+  const [summarizedCount, setSummarizedCount] = useState(0)
   const [laws, setLaws] = useState<LawSummary[]>([])
   const [selectedLaws, setSelectedLaws] = useState<Set<string>>(() => new Set())
   const [lawsStatus, setLawsStatus] = useState<LawFilterStatus>('loading')
@@ -75,7 +79,7 @@ function Home() {
       return
     }
 
-    const history = historyFrom(messages)
+    const { history, start } = historyWindow(messages, summarizedCount)
     const assistantId = crypto.randomUUID()
     const userMessage: ChatMessage = {
       id: crypto.randomUUID(),
@@ -104,13 +108,19 @@ function Home() {
           question,
           history,
           laws: lawFilterPayload(laws, selectedLaws),
+          history_summary: summary || undefined,
         },
         {
-          onMeta: (meta) =>
+          onMeta: (meta) => {
+            if (meta.history_summary && meta.summarized_messages) {
+              setSummary(meta.history_summary)
+              setSummarizedCount(start + meta.summarized_messages)
+            }
             patchMessage(assistantId, (message) => ({
               ...message,
               standaloneQuestion: meta.standalone_question,
-            })),
+            }))
+          },
           onSources: (sources) =>
             patchMessage(assistantId, (message) => ({
               ...message,
@@ -172,6 +182,8 @@ function Home() {
     setInput('')
     setStreaming(false)
     setConversationId(crypto.randomUUID())
+    setSummary('')
+    setSummarizedCount(0)
     stickToBottomRef.current = true
     textareaRef.current?.focus()
   }
