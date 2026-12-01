@@ -1,6 +1,6 @@
 # Workspace UI (Option B) — implementation plan
 
-Status: **planned, not started**
+Status: **in progress** — W0 done 2026-11-30, see §1.4 (overrides the persistence parts below)
 Target: `frontend/` (TanStack Start, React 19, Tailwind CSS 4)
 Reference design: [`chat-options.html`](./chat-options.html) — open it and select **B · Workspace**
 Author: design exploration session, 2026-11-30
@@ -104,6 +104,88 @@ is written. Definitions:
 - If W0 finds nothing: use `localStorage`. It becomes the v1 store, and `lib/conversations.ts` is the
   only module that touches it. If server-side storage is added later, replace the load/save functions
   there and keep the rest of the UI unchanged.
+
+### 1.4 W0 result and plan amendments (2026-11-30) — read before §3–§16
+
+The W0 audit (§13) ran on branch `phase-10/workspace-ui`. Evidence is in `docs/BACKLOG.md` (Phase 10,
+row P10.0). Result: **an existing client-side store already used by the app** — task 9.8
+(`frontend/src/lib/conversations.ts` + `components/conversation-list.tsx`, PLAN §9) and the rolling
+summary of task 9.9. No server tables or endpoints exist. Per D1 the existing store is used **as-is**.
+This section overrides every conflicting sentence below; where §3.2, §4.4, §4.9, §4.16, §13 W7 or
+Appendix E disagree with it, this section wins.
+
+**A1 — Phase numbering.** PLAN §13 already has Phase 9 (9.1–9.12, all done). This work is registered as
+**Phase 10 — Workspace UI**, tasks **10.1–10.8** (= W1–W8). Branch `phase-10/workspace-ui`. BACKLOG
+rows are `P10.1`…`P10.8`.
+
+**A2 — Store contract (do not change `lib/conversations.ts` semantics).** The real module exports
+`StoredConversation { id, title, updatedAt, messages, summary?, summarizedCount? }`,
+`conversationTitle(messages)`, `loadConversations()`, `saveConversation(c)` (upsert, newest first,
+cap 50, drops oldest on quota), `deleteConversation(id)`, `loadActiveId()`, `saveActiveId(id)` and
+`restoreMessages(messages)`. Keys: `lei-rag:conversations:v1` and `lei-rag:active-conversation:v1`.
+Do **not** create `loadWorkspace`/`saveWorkspace`, the `leirag-workspace` key, `Conversation`,
+`archiveConversation`, `newConversation`, `titleFromQuestion` or `MAX_STORED_MESSAGES`. Appendix E is
+void. The theme key `leirag-theme` (§4.2) is unaffected.
+
+**A3 — Page state (replaces the persistence parts of §3.2 and §4.16).** Keep the existing `Home` state
+and effects verbatim: `conversations: StoredConversation[]`, `hydrated`, `dirtyRef`, `summary`,
+`summarizedCount`, the load-after-mount effect, the save effect (only after a sent question, never
+while streaming), `openStored`, `handleOpenConversation`, `handleDeleteConversation`,
+`handleNewConversation`, and the `history_summary`/`summarized_messages` handling in `handleSend`.
+There is no `archive` and no `title` state: the header title is derived —
+`messages.length > 0 ? conversationTitle(messages) : 'Nova consulta'`. Add only what the design
+needs: `activeSource` (reset to `null` in `openStored`/`handleNewConversation`/delete-of-active), the
+dialog ref, and the theme. `showConversations` and the "Conversas (N)" toggle go away in W7 (the rail
+replaces them).
+
+**A4 — Rail (replaces §4.9 props/item 3).**
+
+```ts
+interface ConversationRailProps {
+  conversations: StoredConversation[]   // newest first, from state
+  activeId: string
+  hasMessages: boolean
+  streaming: boolean
+  laws: LawSummary[]
+  selected: ReadonlySet<string>
+  lawsStatus: LawFilterStatus
+  onNewConversation: () => void
+  onOpenConversation: (id: string) => void
+  onDeleteConversation: (id: string) => void
+  onToggleLaw: (slug: string) => void
+  onRetryLaws: () => void
+  onClose?: () => void
+}
+```
+
+- "Conversas" section is always shown. Items are `conversations` in order; the item whose `id ===
+  activeId` gets `aria-current="true"` and the surface background/border and is not clickable to open.
+  If the active conversation has messages but is not in the list yet, nothing extra is rendered (it is
+  saved after the first answer starts).
+- Each item has a delete icon button (`TrashIcon` or `XIcon` from `icons.tsx`),
+  `aria-label="Excluir a conversa \"{title}\""`, `title` same text, visible on hover/focus-within of
+  the row and always visible on touch widths. Deleting keeps the existing behavior (deleting the
+  active one starts a new conversation). Open/delete are disabled while streaming.
+- No timestamps (D4). Empty list string: `Nenhuma conversa salva ainda.` Under the label, one faint
+  line: `Salvas neste navegador.`
+- `conversation-list.tsx` is deleted in W7 once the rail renders the list.
+
+**A5 — API contract addition (§2.1).** Since task 9.9, `/api/ask` also accepts optional
+`history_summary`, and the `meta` event may carry `history_summary` and `summarized_messages`. Keep
+that code path untouched.
+
+**A6 — Current sizes (§2).** `routes/index.tsx` is 414 lines, `lib/chat.ts` 41 (adds
+`historyWindow`), `lib/conversations.ts` 130 and is **not** new; `components/conversation-list.tsx` (69)
+exists.
+
+**A7 — W7 Verify (replaces the storage checks).** Two conversations, switch back and forth, continue
+each: each keeps its own history and `conversation_id`. Reload restores the active one (via
+`lei-rag:active-conversation:v1`) and the list. Inspect `localStorage["lei-rag:conversations:v1"]`:
+array, newest first, no `streaming` field. Delete inactive/active behave as in P9.8. Drawer checks are
+unchanged.
+
+**A8 — Strings.** `Rail empty` becomes `Nenhuma conversa salva ainda.`; add `Salvas neste navegador.`
+and `Excluir a conversa "{title}"`.
 
 ---
 

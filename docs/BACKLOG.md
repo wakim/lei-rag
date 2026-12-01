@@ -12,9 +12,9 @@ checklist in `PLAN.md` §13 aligned.
 
 ## Progress snapshot
 
-- **Current phase:** Phase 9 complete (later/optional items approved 2026-11-30)
+- **Current phase:** Phase 10 — Workspace UI (in progress on `phase-10/workspace-ui`)
 - **PLAN checklist:** 53 complete, 0 open (Phases 1–8: 41; Phase 9: 12)
-- **Next task:** none; unscheduled items remain under PLAN §13 "Later / optional"
+- **Next task:** 10.1 Theme foundation
 - **In progress:** None (`phase-9/later-optional`, not merged)
 - **Blocked:** None
 - **Branch:** `phase-8/law-filter-ui` (created from `main` at `b776047`; merged to `main` by fast-forward)
@@ -192,6 +192,17 @@ and the local `.env` still pins 0.35). Logs live in the session scratchpad.
 | P9.7 | Done | LLM reranking (opt-in) | `internal/rag/rerank.go` (`Reranker`, `LLMReranker`, listwise JSON-array prompt, 600-char candidates, tolerant parser) and `Retriever.fuse`/`SetReranker`; config `RERANK_CANDIDATES` (0 = off), `RERANK_TIMEOUT_SECONDS` (45). `cmd/api` attaches it only to the ask retriever (`/api/search` gets a pre-rerank copy, so it stays embedding-only); `cmd/eval` prints `rerank_candidates`. A fixed 8 s timeout fell back on every call (`context deadline exceeded`); measured calls take ~20â€“30 s. `RERANK_CANDIDATES=12 go run ./cmd/eval` exit 0 in 671 s, zero fallbacks: single-turn Hit@1 0.8333 â†’ 1.0000, MRR 0.9097 â†’ 1.0000; follow-ups Hit@1 0.6 â†’ 1.0, MRR 0.7667 â†’ 1.0; no-answer 4/4. Default off because of latency. `config.go` in this commit also carries the `HISTORY_SUMMARY_MAX_CHARS` setting used by 9.9. `make check` exit 0. |
 | P9.9 | Done | Older-turn summarization (opt-in) | `rag.SummarizeHistory` (rolling, citations stripped, rune cap, 30 s timeout), `CondenseWithSummary` (`<resumo>` block) and `BuildMessagesWithSummary` (second system message); `Handler.EnableSummary` from `HISTORY_SUMMARY_MAX_CHARS` (0 = off, â‰¤ 4000); request `history_summary` (â‰¤ 4,000 runes, else 400) and `meta.history_summary`/`summarized_messages` (omitted unless folded); failures log `history summary failed` (error only). Frontend keeps `summary`/`summarizedCount`, sends `history_summary`, and `historyWindow` skips folded messages. Real API on :8082 (`HISTORY_TURNS=2`, 800 chars): first attempt with the 5 s condense timeout silently folded nothing â†’ added the warning and a 30 s summary timeout; then 6-message history â†’ `summarized_messages:2`, summary mentions the 30-month lease, standalone question gained "contrato de 30 meses", sources led by Lei do Inquilinato Art. 4; second cycle with the returned summary + window â†’ summary extended incrementally, Art. 4 first; 4,001-char summary â†’ 400. `make check`, `tsc` exit 0. Browser check of the frontend flow is recorded with P9.8. |
 | P9.8 | Done | Browser conversation list | `lib/conversations.ts` (load/save/delete, cap 50, quota fallback, active id, `restoreMessages` marks interrupted answers stopped), `components/conversation-list.tsx`, `index.tsx` hydration after mount, save only after a sent question (`dirtyRef`), "Conversas (N)" toggle, open/delete (deleting the active one starts a new conversation). Browser pane against a dev server on :3100 and the API on :8082 (`HISTORY_TURNS=2`, `HISTORY_SUMMARY_MAX_CHARS=800`): four chained questions â†’ 1 stored conversation, 8 messages, 6 sources per answer, `summarizedCount: 2` with the summary from the 4th ask (`summarized_messages:2`); reload restored it (19 citation links) and the 5th ask sent the summary + unsummarized window (its summary call timed out at 30 s and fell back: previous summary kept, count not advanced); "Nova conversa" + one ask â†’ `Conversas (2)`; reopening the older one left both `updatedAt` values unchanged (first draft bumped them on hydration; fixed with `dirtyRef`); deleting the inactive one â†’ 1, deleting the active one â†’ 0 with empty state; zero console errors. `npx tsc --noEmit` and `npm run build` exit 0. Overlaps the separate Workspace UI plan in `docs/design/` (not part of this commit). |
+
+---
+
+## Phase 10 — Workspace UI (Option B)
+
+Plan: `docs/design/OPTION_B_WORKSPACE_PLAN.md` (§1.4 records the W0 amendments). Branch
+`phase-10/workspace-ui` from `main` at `8a85d02`. Frontend checks use the portable Node 26.13.1 toolchain.
+
+| ID | Status | Work item | Acceptance / verification |
+|---|---|---|---|
+| P10.0 | Done | W0 storage audit (gate) | `rg -n -i "conversation\|message" backend/migrations backend/internal/store/queries backend/internal/store` → no matches (exit 1). `rg -n "conversation\|/api/" backend/internal/httpapi backend/cmd/api` → only `conversation_id` validation in `ask.go` and the `/api/laws`, `/api/ask`, `/api/search` routes; no conversation endpoints. `rg -n "localStorage\|indexedDB\|…" frontend/src` → `lib/conversations.ts` lines 34/56/71/87/95 only (used by `routes/index.tsx`). `rg` over PLAN/BACKLOG → PLAN §9 and task 9.8 describe the browser store; server tables listed as later/optional. **Decision (D1): existing client-side store, used as-is**; no `leirag-workspace` key. Plan amended (§1.4: Phase 10 numbering, store contract, rail with delete, no title/archive state). |
 
 ---
 

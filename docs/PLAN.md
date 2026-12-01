@@ -1486,6 +1486,29 @@ config and default to off, so the default `/api/ask` behavior and eval baseline 
   `--max-delete-ratio` of its stored chunks.
 - [x] **9.12 Container images.** Containerfiles for the API and frontend and Compose services.
 
+### Phase 10 — Workspace UI (approved 2026-11-30)
+
+Full spec: `docs/design/OPTION_B_WORKSPACE_PLAN.md` (read §1.4 first: the W0 audit found the task 9.8
+browser store, which is reused as-is). Frontend only; no new dependency, route or API change.
+
+- [ ] **10.1 Theme foundation** (W1). Tokens for both themes, `lib/theme.ts`, `icons.tsx`,
+  `theme-toggle.tsx`, no-flash init script. *Verify:* `tsc`/`build` exit 0; toggle persists across
+  reload with no flash; OS preference on first visit; console clean.
+- [ ] **10.2 Workspace shell and header** (W2). 3-column grid, header with title/subtitle/scope/theme
+  toggle. *Verify:* 1440/1000/800 px → 3/2/1 columns, no page scrollbar.
+- [ ] **10.3 Law list in the rail** (W3). `law-list.tsx` replaces `law-filter.tsx`; counts, locked
+  last law. *Verify:* only CDC → `laws:["cdc"]`, CDC-only sources, scope "1 de N".
+- [ ] **10.4 Thread, empty state, composer, bubbles** (W4). *Verify:* streaming, Enter/Shift+Enter,
+  auto-grow, stop keeps partial text, "Busca:" line, header title.
+- [ ] **10.5 Citation chips and inline sources** (W5). *Verify:* chips without brackets open and
+  highlight the source; "busca textual" for `score === 0`.
+- [ ] **10.6 Source inspector** (W6). *Verify:* ≥ 1120 px inspector follows chips and "Outras fontes";
+  below it the inline panel is used.
+- [ ] **10.7 Conversation rail, drawer, responsive polish** (W7). Rail lists the existing store
+  (open/delete); `<dialog>` drawer below 880 px. *Verify:* design plan §1.4 A7 and drawer checks.
+- [ ] **10.8 Docs, accessibility and final pass** (W8). PLAN §9 rewritten for the workspace UI.
+  *Verify:* design plan §9 behavior matrix with the real API; console clean; CORS preflight unchanged.
+
 ### Later / optional (not scheduled)
 - Cross-encoder reranking (needs a reranker endpoint or a local runtime outside PLAN §2).
 - Server-side conversation storage (`conversations` / `messages` tables); needs authentication first.
