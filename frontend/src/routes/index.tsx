@@ -5,7 +5,6 @@ import type { FormEvent, KeyboardEvent } from 'react'
 import { ChatMessageView } from '../components/chat-message'
 import { ConversationList } from '../components/conversation-list'
 import { ConversationRail } from '../components/conversation-rail'
-import { LawFilter } from '../components/law-filter'
 import { ThemeToggle } from '../components/theme-toggle'
 import { ask, AskError } from '../lib/ask'
 import { historyWindow, type ChatMessage } from '../lib/chat'
@@ -305,7 +304,12 @@ function Home() {
           <ConversationRail
             hasMessages={messages.length > 0}
             streaming={streaming}
+            laws={laws}
+            selected={selectedLaws}
+            lawsStatus={lawsStatus}
             onNewConversation={handleNewConversation}
+            onToggleLaw={handleToggleLaw}
+            onRetryLaws={handleRetryLaws}
           />
         </aside>
 
@@ -382,13 +386,6 @@ function Home() {
 
           <footer className="shrink-0 border-t border-stone-200 bg-white">
             <div className="mx-auto w-full max-w-3xl px-4 py-3">
-              <LawFilter
-                laws={laws}
-                selected={selectedLaws}
-                status={lawsStatus}
-                onToggle={handleToggleLaw}
-                onRetry={handleRetryLaws}
-              />
               <form onSubmit={handleSubmit} className="flex items-end gap-2">
                 <textarea
                   ref={textareaRef}

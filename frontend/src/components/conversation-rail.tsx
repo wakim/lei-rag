@@ -1,19 +1,30 @@
+import type { LawFilterStatus, LawSummary } from '../lib/laws'
 import { PlusIcon } from './icons'
+import { LawList } from './law-list'
 
 interface ConversationRailProps {
   hasMessages: boolean
   streaming: boolean
+  laws: LawSummary[]
+  selected: ReadonlySet<string>
+  lawsStatus: LawFilterStatus
   onNewConversation: () => void
+  onToggleLaw: (slug: string) => void
+  onRetryLaws: () => void
 }
 
 // ConversationRail is the left column of the workspace. The conversation list
-// and the law list move in here in later tasks (PLAN 10.3 and 10.7); until
-// then their sections are placeholders. The rail is rendered twice later
-// (desktop + drawer), so it must not use DOM ids.
+// moves in here in PLAN 10.7; until then its section is a placeholder. The
+// rail is rendered twice later (desktop + drawer), so it must not use DOM ids.
 export function ConversationRail({
   hasMessages,
   streaming,
+  laws,
+  selected,
+  lawsStatus,
   onNewConversation,
+  onToggleLaw,
+  onRetryLaws,
 }: ConversationRailProps) {
   return (
     <div className="flex h-full min-h-0 flex-col gap-[18px] p-4">
@@ -43,10 +54,15 @@ export function ConversationRail({
         <div aria-hidden="true" className="mt-2 h-24 rounded-lg border border-dashed border-line-strong" />
       </section>
 
-      <section aria-label="Leis" className="mt-auto">
-        <p className="text-[10px] tracking-[0.13em] text-faint uppercase">Leis</p>
-        <div aria-hidden="true" className="mt-2 h-40 rounded-lg border border-dashed border-line-strong" />
-      </section>
+      <div className="mt-auto">
+        <LawList
+          laws={laws}
+          selected={selected}
+          status={lawsStatus}
+          onToggle={onToggleLaw}
+          onRetry={onRetryLaws}
+        />
+      </div>
     </div>
   )
 }
