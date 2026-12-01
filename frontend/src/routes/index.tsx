@@ -3,9 +3,20 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent } from 'react'
 
 import { ChatMessageView } from '../components/chat-message'
+import { ConversationList } from '../components/conversation-list'
 import { LawFilter } from '../components/law-filter'
 import { ask, AskError } from '../lib/ask'
 import { historyWindow, type ChatMessage } from '../lib/chat'
+import {
+  conversationTitle,
+  deleteConversation,
+  loadActiveId,
+  loadConversations,
+  restoreMessages,
+  saveActiveId,
+  saveConversation,
+} from '../lib/conversations'
+import type { StoredConversation } from '../lib/conversations'
 import { fetchLaws, lawFilterPayload } from '../lib/laws'
 import type { LawFilterStatus, LawSummary } from '../lib/laws'
 
@@ -15,7 +26,7 @@ function Home() {
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [input, setInput] = useState('')
   const [streaming, setStreaming] = useState(false)
-  const [conversationId, setConversationId] = useState(() => crypto.randomUUID())
+  const [conversationId, setConversationId] = useState<string>(() => crypto.randomUUID())
   // Rolling summary of older turns and how many non-empty messages it covers
   // (task 9.9). Both stay empty when the API has summarization disabled.
   const [summary, setSummary] = useState('')
@@ -23,6 +34,14 @@ function Home() {
   const [laws, setLaws] = useState<LawSummary[]>([])
   const [selectedLaws, setSelectedLaws] = useState<Set<string>>(() => new Set())
   const [lawsStatus, setLawsStatus] = useState<LawFilterStatus>('loading')
+  // Conversations saved in this browser (task 9.8). Storage is read once after
+  // mount (never during SSR) and written whenever a stream is not running.
+  const [conversations, setConversations] = useState<StoredConversation[]>([])
+  const [showConversations, setShowConversations] = useState(false)
+  const [hydrated, setHydrated] = useState(false)
+  // Set when a question is sent, so opening or restoring a conversation never
+  // rewrites it (and never bumps its date).
+  const dirtyRef = useRef(false)
 
   const abortRef = useRef<AbortController | null>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
@@ -50,6 +69,37 @@ function Home() {
     void loadLaws(controller.signal)
     return () => controller.abort()
   }, [loadLaws])
+
+  useEffect(() => {
+    const saved = loadConversations()
+    setConversations(saved)
+    const active = saved.find((conversation) => conversation.id === loadActiveId())
+    if (active) {
+      openStored(active)
+    }
+    setHydrated(true)
+  }, [])
+
+  useEffect(() => {
+    if (!hydrated || streaming) {
+      return
+    }
+    saveActiveId(conversationId)
+    if (messages.length === 0 || !dirtyRef.current) {
+      return
+    }
+    dirtyRef.current = false
+    setConversations(
+      saveConversation({
+        id: conversationId,
+        title: conversationTitle(messages),
+        updatedAt: Date.now(),
+        messages,
+        summary,
+        summarizedCount,
+      }),
+    )
+  }, [hydrated, streaming, conversationId, messages, summary, summarizedCount])
 
   useEffect(() => {
     const textarea = textareaRef.current
@@ -95,6 +145,7 @@ function Home() {
 
     setInput('')
     stickToBottomRef.current = true
+    dirtyRef.current = true
     setMessages((current) => [...current, userMessage, assistantMessage])
     setStreaming(true)
 
@@ -188,6 +239,36 @@ function Home() {
     textareaRef.current?.focus()
   }
 
+  function openStored(conversation: StoredConversation) {
+    dirtyRef.current = false
+    setConversationId(conversation.id)
+    setMessages(restoreMessages(conversation.messages))
+    setSummary(conversation.summary ?? '')
+    setSummarizedCount(conversation.summarizedCount ?? 0)
+    stickToBottomRef.current = true
+  }
+
+  function handleOpenConversation(id: string) {
+    if (streaming) {
+      return
+    }
+    const conversation = conversations.find((item) => item.id === id)
+    if (conversation) {
+      openStored(conversation)
+      setShowConversations(false)
+    }
+  }
+
+  function handleDeleteConversation(id: string) {
+    if (streaming) {
+      return
+    }
+    setConversations(deleteConversation(id))
+    if (id === conversationId) {
+      handleNewConversation()
+    }
+  }
+
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault()
@@ -219,16 +300,35 @@ function Home() {
             <h1 className="font-serif text-xl font-semibold">Lei RAG</h1>
             <p className="text-xs text-stone-500">Consulta de leis federais brasileiras</p>
           </div>
-          <button
-            type="button"
-            onClick={handleNewConversation}
-            disabled={messages.length === 0 && !streaming}
-            className="rounded-lg border border-stone-300 px-3 py-1.5 text-sm font-medium text-stone-700 transition-colors hover:bg-stone-100 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            Nova conversa
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowConversations((current) => !current)}
+              aria-expanded={showConversations}
+              className="rounded-lg border border-stone-300 px-3 py-1.5 text-sm font-medium text-stone-700 transition-colors hover:bg-stone-100"
+            >
+              Conversas ({conversations.length})
+            </button>
+            <button
+              type="button"
+              onClick={handleNewConversation}
+              disabled={messages.length === 0 && !streaming}
+              className="rounded-lg border border-stone-300 px-3 py-1.5 text-sm font-medium text-stone-700 transition-colors hover:bg-stone-100 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Nova conversa
+            </button>
+          </div>
         </div>
       </header>
+      {showConversations ? (
+        <ConversationList
+          conversations={conversations}
+          activeId={conversationId}
+          disabled={streaming}
+          onOpen={handleOpenConversation}
+          onDelete={handleDeleteConversation}
+        />
+      ) : null}
 
       <main
         ref={scrollRef}

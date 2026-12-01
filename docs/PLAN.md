@@ -825,7 +825,13 @@ Single route `/`, chat layout:
 - Small muted line "Busca: {standalone_question}" under follow-up answers (from the `meta` event) —
   useful to see what condensing did.
 - "Nova conversa" button: clears messages and generates a new `conversation_id` (`crypto.randomUUID()`).
-- Conversation state lives in React state only (no persistence in v1).
+- Conversation state lives in React state and, since task 9.8, in this browser's `localStorage`
+  (`lib/conversations.ts`, the only module touching it): key `lei-rag:conversations:v1` (newest first,
+  capped at 50, oldest dropped when storage is full) and `lei-rag:active-conversation:v1`. A reload
+  reopens the active conversation; a "Conversas (N)" button lists saved conversations to reopen or
+  delete. Storage is read after mount (never during SSR) and written only after a question was sent,
+  so opening a conversation never changes its date. Each stored conversation also keeps the rolling
+  summary state of task 9.9. Nothing is stored on the server.
 - Footer disclaimer: "Respostas informativas; não substituem orientação jurídica."
 - Law filter: a "Leis:" row of checkboxes above the composer, loaded from `GET /api/laws` on mount.
   All laws start checked; a proper subset sends exactly those slugs in `laws[]` with every ask. When
@@ -1470,7 +1476,7 @@ config and default to off, so the default `/api/ask` behavior and eval baseline 
   top results through `GetNeighbors`.
 - [x] **9.7 LLM reranking (opt-in).** `RERANK_CANDIDATES` (default 0 = off) reorders RRF candidates
   with one non-streaming chat call; fallback to RRF order on failure or timeout.
-- [ ] **9.8 Browser conversation list.** Conversations persisted in `localStorage`, with a list to
+- [x] **9.8 Browser conversation list.** Conversations persisted in `localStorage`, with a list to
   reopen or delete them.
 - [x] **9.9 Older-turn summarization (opt-in).** `HISTORY_SUMMARY_MAX_CHARS` (default 0 = off) folds
   messages beyond the window into a rolling summary carried by the client.
