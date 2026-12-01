@@ -4,8 +4,8 @@ import type { FormEvent, KeyboardEvent } from 'react'
 
 import { ChatThread } from '../components/chat-thread'
 import { Composer } from '../components/composer'
-import { ConversationList } from '../components/conversation-list'
 import { ConversationRail } from '../components/conversation-rail'
+import { MenuIcon } from '../components/icons'
 import { SourceInspector } from '../components/source-inspector'
 import { ThemeToggle } from '../components/theme-toggle'
 import { ask, AskError } from '../lib/ask'
@@ -41,7 +41,6 @@ function Home() {
   // Conversations saved in this browser (task 9.8). Storage is read once after
   // mount (never during SSR) and written whenever a stream is not running.
   const [conversations, setConversations] = useState<StoredConversation[]>([])
-  const [showConversations, setShowConversations] = useState(false)
   const [hydrated, setHydrated] = useState(false)
   // Set when a question is sent, so opening or restoring a conversation never
   // rewrites it (and never bumps its date).
@@ -56,6 +55,8 @@ function Home() {
   const scrollRef = useRef<HTMLDivElement>(null)
   const stickToBottomRef = useRef(true)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  // Mobile drawer (< 880 px) that holds a second ConversationRail.
+  const railDialogRef = useRef<HTMLDialogElement>(null)
 
   const loadLaws = useCallback(async (signal?: AbortSignal) => {
     setLawsStatus('loading')
@@ -271,7 +272,6 @@ function Home() {
     const conversation = conversations.find((item) => item.id === id)
     if (conversation) {
       openStored(conversation)
-      setShowConversations(false)
     }
   }
 
@@ -306,6 +306,17 @@ function Home() {
     void handleSend()
   }
 
+  function openRail() {
+    const dialog = railDialogRef.current
+    if (dialog && !dialog.open) {
+      dialog.showModal()
+    }
+  }
+
+  function closeRail() {
+    railDialogRef.current?.close()
+  }
+
   function handleScroll() {
     const element = scrollRef.current
     if (!element) {
@@ -328,6 +339,8 @@ function Home() {
       <div className="workspace-grid min-h-0 flex-1">
         <aside className="rail-desktop scroll-thin min-h-0 overflow-y-auto border-r border-line bg-rail">
           <ConversationRail
+            conversations={conversations}
+            activeId={conversationId}
             hasMessages={messages.length > 0}
             streaming={streaming}
             laws={laws}
@@ -336,21 +349,34 @@ function Home() {
             onNewConversation={handleNewConversation}
             onToggleLaw={handleToggleLaw}
             onRetryLaws={handleRetryLaws}
+            onOpenConversation={handleOpenConversation}
+            onDeleteConversation={handleDeleteConversation}
           />
         </aside>
 
         <main className="flex min-h-0 min-w-0 flex-col bg-canvas">
-          <header className="flex shrink-0 items-center justify-between gap-4 border-b border-line bg-surface px-[26px] py-3">
-            <div className="min-w-0">
-              <p className="max-w-[52vw] truncate text-[13.5px] font-semibold text-ink" title={title}>
-                {title}
-              </p>
-              {messages.length > 0 ? (
-                <p className="mt-0.5 text-[11px] text-faint max-[560px]:hidden">
-                  {plural(userTurns, 'pergunta', 'perguntas')} ·{' '}
-                  {plural(countUniqueSources(messages), 'fonte', 'fontes')}
+          <header className="flex shrink-0 items-center justify-between gap-4 border-b border-line bg-surface px-[26px] py-3 max-[639px]:px-4">
+            <div className="flex min-w-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={openRail}
+                aria-label="Abrir painel de conversas"
+                title="Abrir painel de conversas"
+                className="focus-ring -ml-1 grid size-8 shrink-0 place-items-center rounded-md text-muted transition-colors duration-150 hover:bg-canvas hover:text-ink min-[880px]:hidden"
+              >
+                <MenuIcon className="size-[18px]" />
+              </button>
+              <div className="min-w-0">
+                <p className="max-w-[52vw] truncate text-[13.5px] font-semibold text-ink" title={title}>
+                  {title}
                 </p>
-              ) : null}
+                {messages.length > 0 ? (
+                  <p className="mt-0.5 text-[11px] text-faint max-[560px]:hidden">
+                    {plural(userTurns, 'pergunta', 'perguntas')} ·{' '}
+                    {plural(countUniqueSources(messages), 'fonte', 'fontes')}
+                  </p>
+                ) : null}
+              </div>
             </div>
             <div className="flex shrink-0 items-center gap-3.5 text-[11.5px] text-muted">
               {lawsStatus === 'ready' && laws.length > 0 ? (
@@ -359,35 +385,9 @@ function Home() {
                   {selectedLaws.size} de {laws.length} leis
                 </span>
               ) : null}
-              <button
-                type="button"
-                onClick={() => setShowConversations((current) => !current)}
-                aria-expanded={showConversations}
-                className="focus-ring rounded-[7px] border border-line-strong px-2.5 py-1 text-[12px] font-medium text-muted transition-colors duration-150 hover:text-ink"
-              >
-                Conversas ({conversations.length})
-              </button>
-              <button
-                type="button"
-                onClick={handleNewConversation}
-                disabled={messages.length === 0 && !streaming}
-                className="focus-ring rounded-[7px] border border-line-strong px-2.5 py-1 text-[12px] font-medium text-muted transition-colors duration-150 hover:text-ink disabled:cursor-not-allowed disabled:opacity-40 min-[880px]:hidden"
-              >
-                Nova consulta
-              </button>
               <ThemeToggle />
             </div>
           </header>
-          {showConversations ? (
-            <ConversationList
-              conversations={conversations}
-              activeId={conversationId}
-              disabled={streaming}
-              onOpen={handleOpenConversation}
-              onDelete={handleDeleteConversation}
-            />
-          ) : null}
-
           <ChatThread
             messages={messages}
             streaming={streaming}
@@ -421,6 +421,46 @@ function Home() {
           }}
         />
       </div>
+
+      {/* Drawer for < 880 px: native modal dialog (focus trap, Esc, inert page).
+          A click on the dialog element itself is a click on the backdrop. */}
+      <dialog
+        ref={railDialogRef}
+        aria-label="Conversas e leis"
+        className="rail-dialog"
+        onClick={(event) => {
+          if (event.target === event.currentTarget) {
+            closeRail()
+          }
+        }}
+      >
+        <div className="scroll-thin h-full overflow-y-auto">
+          <ConversationRail
+            conversations={conversations}
+            activeId={conversationId}
+            hasMessages={messages.length > 0}
+            streaming={streaming}
+            laws={laws}
+            selected={selectedLaws}
+            lawsStatus={lawsStatus}
+            onToggleLaw={handleToggleLaw}
+            onRetryLaws={handleRetryLaws}
+            onNewConversation={() => {
+              closeRail()
+              handleNewConversation()
+            }}
+            onOpenConversation={(id) => {
+              closeRail()
+              handleOpenConversation(id)
+            }}
+            onDeleteConversation={(id) => {
+              closeRail()
+              handleDeleteConversation(id)
+            }}
+            onClose={closeRail}
+          />
+        </div>
+      </dialog>
     </div>
   )
 }
